@@ -7,18 +7,28 @@
 // and lightBudgetOf turns it into the screen-average contribution the spec
 // caps, so the caps are checked by the tests rather than by eye.
 
+import { earLevelDb } from '../audio/earLevel';
+
 /**
  * The reaction strength (`VIZ_GAIN`) on the scale of the approved mock's
- * "反応" slider. Every pattern multiplies the band readings by it, the clock's
- * `bars` included (decided 2026-11-16).
+ * "反応" slider. Every pattern reads the bands through vizReading at this
+ * gain, the clock's `bars` included (decided 2026-11-16).
  */
 export const VIZ_GAIN = 1.15;
 /**
- * Where the band meter before build 15 sat on the same slider: its mapping
- * (the band envelope straight to the rule's reach) is this gain. At VIZ_GAIN
- * the same band reading reaches VIZ_GAIN / VIZ_GAIN_REFERENCE ≈ 2.6 × as far.
+ * The reach mapping (revised 2026-11-23 after the build 15a review): at
+ * VIZ_GAIN a band at VIZ_FLOOR_DB dBFS stands at the base and one at
+ * VIZ_FLOOR_DB + VIZ_SPAN_DB at full reach, linear in dB between. The floor
+ * is 4 dB over the beat's silence level (SILENCE_RMS ≈ −72 dBFS), so the
+ * noise of a room that is only just not silent leaves the row at its base;
+ * the top is where loud music's bands go, so ordinary music moves through the
+ * middle of the travel instead of pinning the top. 1/30 of the travel per dB
+ * is about 2.4 × the old meter's slope at a band of −50 dBFS (the mock's
+ * 1.15 against the old 0.45 asked for about 2.6 ×).
  */
-export const VIZ_GAIN_REFERENCE = 0.45;
+export const VIZ_FLOOR_DB = -68;
+/** The dB the travel spans at VIZ_GAIN. */
+export const VIZ_SPAN_DB = 30;
 
 /** Opacity cap of a foot pattern's elements (the band meter's 0.7). */
 export const FOOT_OPACITY_MAX = 0.7;
@@ -31,21 +41,30 @@ export const FLASH_LIGHT_MAX_255 = 2;
 /** The share of the screen one flash may touch. */
 export const FLASH_AREA_MAX_FRACTION = 0.1;
 
-/** The multiplier a gain puts on a band reading; a broken gain answers nothing. */
+/**
+ * How steep a gain makes the reach against VIZ_GAIN's (1 at VIZ_GAIN; the
+ * slider scales the dB slope from the floor). A broken gain answers nothing.
+ */
 export function vizGainScale(gain: number): number {
   'worklet';
   if (!Number.isFinite(gain) || gain <= 0) return 0;
-  return gain / VIZ_GAIN_REFERENCE;
+  return gain / VIZ_GAIN;
 }
 
 /**
- * A band reading (0..1) as a pattern answers it at `gain`: linear on the
- * mock's scale, clamped to 0..1, so a loud band saturates instead of
- * overshooting. A reading that is not a number answers nothing; +∞ is full.
+ * A band reading (the ear's 0..1, earLevel.ts) as a pattern answers it at
+ * `gain`: back to dBFS, then (dB − VIZ_FLOOR_DB) / VIZ_SPAN_DB × the gain's
+ * scale, clamped to 0..1, so a loud band saturates instead of overshooting.
+ * The same mapping for every pattern and every stage. A reading that is not
+ * a number answers nothing; +∞ is full.
  */
 export function vizReading(band: number, gain: number = VIZ_GAIN): number {
   'worklet';
-  const v = band * vizGainScale(gain);
+  const scale = vizGainScale(gain);
+  if (scale <= 0) return 0;
+  if (band === Infinity) return 1;
+  if (!(band > 0)) return 0;
+  const v = ((earLevelDb(band) - VIZ_FLOOR_DB) / VIZ_SPAN_DB) * scale;
   if (!Number.isFinite(v)) return v === Infinity ? 1 : 0;
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }

@@ -2,12 +2,16 @@ import { File, Paths } from 'expo-file-system';
 
 import { isVisualizerKey } from './patterns';
 import type { VisualizerKey } from './patterns';
+import { PATTERN_RULES_VERSION } from './selectPattern';
 
 // The songs' chosen patterns, kept so the same song shows the same pattern
 // when it is recognized again, in this session or after a restart (design
-// spec §9.1, §9.4 decided 2026-11-16). One file beside the settings
-// (settingsStore.ts), holding the pattern key per ShazamKit trackId and
-// nothing else: no feature values, no audio, no title or lyrics.
+// spec §9.1, §9.4 decision 4, revised 2026-11-23). One file beside the
+// settings (settingsStore.ts), holding the pattern key per ShazamKit trackId
+// and the version of the selection rules that chose them, nothing else: no
+// feature values, no audio, no title or lyrics. A file written under other
+// rules (or before versions, build 15a) reads as no patterns, so its songs
+// are observed again under the current rules.
 
 /** How many songs are remembered; the one chosen or recalled longest ago is forgotten first. */
 export const PATTERN_MEMORY_LIMIT = 256;
@@ -25,8 +29,15 @@ function patternFile(): File {
   return new File(Paths.document, PATTERN_FILE_NAME);
 }
 
-/** Only well-formed entries survive: a string trackId to a known key. Anything else is dropped. */
-export function parsePatternEntries(text: string): Record<string, VisualizerKey> {
+/**
+ * Only well-formed entries written under `version` (the current rules by
+ * default) survive: a string trackId to a known key. Anything else is
+ * dropped; a file of another version, or without one, is no patterns.
+ */
+export function parsePatternEntries(
+  text: string,
+  version: number = PATTERN_RULES_VERSION,
+): Record<string, VisualizerKey> {
   const out: Record<string, VisualizerKey> = {};
   let parsed: unknown;
   try {
@@ -34,8 +45,10 @@ export function parsePatternEntries(text: string): Record<string, VisualizerKey>
   } catch {
     return out;
   }
-  const patterns =
-    parsed !== null && typeof parsed === 'object' ? (parsed as { patterns?: unknown }).patterns : undefined;
+  if (parsed === null || typeof parsed !== 'object') return out;
+  const content = parsed as { version?: unknown; patterns?: unknown };
+  if (content.version !== version) return out;
+  const patterns = content.patterns;
   if (patterns === null || typeof patterns !== 'object' || Array.isArray(patterns)) return out;
   for (const [trackId, key] of Object.entries(patterns as Record<string, unknown>)) {
     if (trackId !== '' && isVisualizerKey(key)) out[trackId] = key;
@@ -43,13 +56,16 @@ export function parsePatternEntries(text: string): Record<string, VisualizerKey>
   return out;
 }
 
-/** The file's whole content: the keys by trackId, nothing more. */
-export function serializePatternEntries(entries: PatternEntries): string {
+/** The file's whole content: the rules' version and the keys by trackId, nothing more. */
+export function serializePatternEntries(
+  entries: PatternEntries,
+  version: number = PATTERN_RULES_VERSION,
+): string {
   const patterns: Record<string, VisualizerKey> = {};
   for (const [trackId, key] of Object.entries(entries)) {
     if (trackId !== '' && isVisualizerKey(key)) patterns[trackId] = key;
   }
-  return JSON.stringify({ patterns });
+  return JSON.stringify({ version, patterns });
 }
 
 /** The store on the device, in the document directory like the settings. */

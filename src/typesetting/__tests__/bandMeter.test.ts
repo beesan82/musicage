@@ -24,7 +24,8 @@ import {
   meterPeakTop,
   meterRuleCount,
 } from '../bandMeter';
-import { VIZ_GAIN, VIZ_GAIN_REFERENCE } from '../../visualizer/discipline';
+import { earLevelFromDb } from '../../audio/earLevel';
+import { VIZ_FLOOR_DB, VIZ_GAIN, VIZ_SPAN_DB, vizReading } from '../../visualizer/discipline';
 
 const FRAME_MS = 1000 / 60;
 const TRAVEL = METER_MAX_HEIGHT - METER_BASE_HEIGHT;
@@ -119,13 +120,12 @@ describe('meterRuleHeight', () => {
 });
 
 describe('meterTarget: what the follower heads for', () => {
-  test('the band at the visualizer gain (build 15: VIZ_GAIN by default), saturating at 1', () => {
-    // At the old meter's place on the mock's slider the reading is as it was.
-    expect(meterTarget(0.4, 0, VIZ_GAIN_REFERENCE)).toBeCloseTo(0.4);
-    // At VIZ_GAIN the same reading reaches about 2.6 × as far.
-    expect(meterTarget(0.2, 0)).toBeCloseTo(0.2 * (VIZ_GAIN / VIZ_GAIN_REFERENCE), 9);
-    expect(meterTarget(0.2, 0, VIZ_GAIN)).toBe(meterTarget(0.2, 0));
-    expect(meterTarget(0.4, 0)).toBe(1);
+  test('the band through the reach mapping (build 15: VIZ_GAIN by default; dBFS window since 2026-11-23), saturating at 1', () => {
+    // The band in dBFS: VIZ_FLOOR_DB at the base, VIZ_FLOOR_DB + VIZ_SPAN_DB at full reach.
+    expect(meterTarget(earLevelFromDb(VIZ_FLOOR_DB + VIZ_SPAN_DB / 2), 0)).toBeCloseTo(0.5, 9);
+    expect(meterTarget(earLevelFromDb(-50), 0)).toBeCloseTo(vizReading(earLevelFromDb(-50)), 9);
+    expect(meterTarget(0.6, 0, VIZ_GAIN)).toBe(meterTarget(0.6, 0));
+    expect(meterTarget(earLevelFromDb(VIZ_FLOOR_DB + VIZ_SPAN_DB + 1), 0)).toBe(1);
   });
 
   test('the band clamped to 0..1, a broken reading as 0', () => {

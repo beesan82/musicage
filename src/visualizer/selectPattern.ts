@@ -1,3 +1,4 @@
+import { EAR_FLOOR_DB, earLevelDb } from '../audio/earLevel';
 import { fnv1a } from '../direction/hash';
 import { DEFAULT_PATTERN } from './patterns';
 import type { VisualizerKey } from './patterns';
@@ -12,9 +13,23 @@ import type { VisualizerKey } from './patterns';
 // material is the beat engine and the ear's features only, and the choice is
 // a pure function of them and the seed: the same summary and seed always give
 // the same pattern. Nothing here keeps the feature values once the choice is
-// made; only the chosen key is remembered (patternStore.ts).
+// made; only the chosen key is remembered (patternStore.ts), with the rules'
+// version (PATTERN_RULES_VERSION).
 //
-// All thresholds are first guesses, to be tuned on the device.
+// Levels are compared in dBFS (earLevel.ts), not on the ear's square-root
+// scale: on that scale every audible song sits around 0.45–0.8 and the bands'
+// shares crowd toward a third each (revised 2026-11-23 after the build 15a
+// review). The thresholds are set from the expected levels in earLevel.ts and
+// are still to be tuned on the device (the settings sheet shows the summary).
+
+/**
+ * The version of the rules below (thresholds, classes, table). A pattern
+ * remembered under another version is forgotten and the song observed again
+ * (design spec §9.4 decision 4, revised 2026-11-23). Raise it whenever a
+ * change here could give a song another pattern.
+ * 1: build 15a. 2: levels in dBFS (energy and band balance), 2026-11-23.
+ */
+export const PATTERN_RULES_VERSION = 2;
 
 /** Sound the stage hears before it chooses, ms. */
 export const OBSERVE_AUDIBLE_MS = 8000;
@@ -27,14 +42,21 @@ export const OBSERVE_FRAME_MAX_MS = 100;
 export const TEMPO_FAST_BPM = 130;
 /** BPM below which the tempo is slow. */
 export const TEMPO_SLOW_BPM = 90;
-/** Mean energy (the beat engine's rms follower) below which the song is quiet. */
-export const ENERGY_LOW = 0.05;
-/** Mean energy at or above which the song is loud. */
-export const ENERGY_HIGH = 0.12;
-/** The low band's share of low + mid + high at or above which the low end leads. */
-export const LOW_LEADS_SHARE = 0.45;
-/** The high band's share at or above which the top leads. */
-export const HIGH_LEADS_SHARE = 0.38;
+/**
+ * Mean energy (the beat engine's rms follower), in dBFS, below which the song
+ * is quiet: soft listening, a quiet passage, or a room only just above silence.
+ */
+export const ENERGY_LOW_DB = -58;
+/** Mean energy in dBFS at or above which the song is loud (music played up). */
+export const ENERGY_HIGH_DB = -46;
+/** The low band over the mid band, dB, at or above which the low end leads. */
+export const LOW_LEADS_DB = 3;
+/**
+ * The high band over the mid band, dB, at or above which the top leads. The
+ * high band (above 2 kHz) is usually 8–15 dB under the mid band; a bright
+ * mix closes that gap.
+ */
+export const HIGH_LEADS_DB = -7;
 /** Mean beat confidence at or above which (with a tight tempo) the beat is steady. */
 export const STEADY_CONFIDENCE = 0.55;
 /** Mean beat confidence below which the beat is loose. */
@@ -82,6 +104,12 @@ export interface AcousticClass {
 
 const finite = (v: number) => (Number.isFinite(v) ? v : 0);
 
+/** An ear level as dBFS for the rules: a broken value, 0 or less counts as the floor. */
+export function levelDb(level: number): number {
+  const v = finite(level);
+  return v > 0 ? earLevelDb(v) : EAR_FLOOR_DB;
+}
+
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -100,19 +128,18 @@ export function quantize(summary: AcousticSummary): AcousticClass {
           ? 'slow'
           : 'mid';
 
-  const e = finite(summary.energy);
-  const energy: AcousticClass['energy'] = e < ENERGY_LOW ? 'low' : e >= ENERGY_HIGH ? 'high' : 'mid';
+  const e = levelDb(summary.energy);
+  const energy: AcousticClass['energy'] = e < ENERGY_LOW_DB ? 'low' : e >= ENERGY_HIGH_DB ? 'high' : 'mid';
 
-  const low = Math.max(0, finite(summary.low));
-  const mid = Math.max(0, finite(summary.mid));
-  const high = Math.max(0, finite(summary.high));
-  const total = low + mid + high;
+  const low = levelDb(summary.low);
+  const mid = levelDb(summary.mid);
+  const high = levelDb(summary.high);
   const balance: AcousticClass['balance'] =
-    total <= 0
+    Math.max(low, mid, high) <= EAR_FLOOR_DB
       ? 'even'
-      : low / total >= LOW_LEADS_SHARE
+      : low - mid >= LOW_LEADS_DB
         ? 'low'
-        : high / total >= HIGH_LEADS_SHARE
+        : high - mid >= HIGH_LEADS_DB
           ? 'high'
           : 'even';
 
@@ -167,6 +194,11 @@ export type PatternVerdict =
 export interface PatternObserver {
   /** One ear frame; the verdict once the window is full (or given up), and the same verdict after. */
   push(sample: PatternSample): PatternVerdict;
+  /**
+   * What has been heard so far (at a verdict: what it was chosen from). For
+   * the settings sheet's development readout only; never stored.
+   */
+  summary(): AcousticSummary;
 }
 
 /**
@@ -201,6 +233,7 @@ export function createPatternObserver(seed: string): PatternObserver {
   };
 
   return {
+    summary,
     push(sample) {
       if (verdict.status !== 'observing') return verdict;
       const t = sample.timestampMs;

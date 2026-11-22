@@ -1,46 +1,55 @@
+import { earLevelFromDb } from '../../audio/earLevel';
 import { fnv1a } from '../../direction/hash';
 import { VISUALIZER_KEYS } from '../patterns';
 import {
   choosePattern,
   createPatternObserver,
+  ENERGY_HIGH_DB,
+  ENERGY_LOW_DB,
+  HIGH_LEADS_DB,
+  LOW_LEADS_DB,
   OBSERVE_AUDIBLE_MS,
   OBSERVE_LIMIT_MS,
+  PATTERN_TABLE,
   patternCandidates,
   quantize,
 } from '../selectPattern';
 import type { AcousticSummary, PatternSample } from '../selectPattern';
 
-// Synthetic feature streams only: no audio, no song.
+// Synthetic feature streams only: no audio, no song. Levels are written in
+// dBFS and turned into the ear's 0..1 (earLevel.ts), as the device sends them.
 
 const FRAME_MS = 20;
+const ear = earLevelFromDb;
 
+/** Levels in dBFS: music at a living-room level, an even spectrum, the top 12 dB under the mids. */
 const summary = (over: Partial<AcousticSummary> = {}): AcousticSummary => ({
   bpm: 110,
   bpmSpread: 0.05,
   tempoCoverage: 1,
   confidence: 0.45,
-  energy: 0.08,
-  low: 0.3,
-  mid: 0.4,
-  high: 0.3,
+  energy: ear(-52),
+  low: ear(-55),
+  mid: ear(-55),
+  high: ear(-67),
   ...over,
 });
 
-const FAST_LOUD_STEADY = summary({ bpm: 140, bpmSpread: 0.01, confidence: 0.8, energy: 0.2 });
-const LOW_STEADY = summary({ bpm: 110, bpmSpread: 0.01, confidence: 0.8, low: 0.6, mid: 0.25, high: 0.15 });
-const BRIGHT = summary({ low: 0.15, mid: 0.4, high: 0.45 });
+const FAST_LOUD_STEADY = summary({ bpm: 140, bpmSpread: 0.01, confidence: 0.8, energy: ear(-42) });
+const LOW_STEADY = summary({ bpm: 110, bpmSpread: 0.01, confidence: 0.8, low: ear(-49), mid: ear(-55) });
+const BRIGHT = summary({ mid: ear(-55), high: ear(-60) });
 const LOOSE = summary({ confidence: 0.2, bpmSpread: 0.2 });
-const SLOW_QUIET = summary({ bpm: 80, energy: 0.02 });
+const SLOW_QUIET = summary({ bpm: 80, energy: ear(-62) });
 const PLAIN = summary();
 
 const sample = (timestampMs: number, over: Partial<PatternSample> = {}): PatternSample => ({
   timestampMs,
   bpm: 140,
   confidence: 0.8,
-  energy: 0.2,
-  low: 0.3,
-  mid: 0.4,
-  high: 0.3,
+  energy: ear(-42),
+  low: ear(-48),
+  mid: ear(-48),
+  high: ear(-60),
   silence: false,
   ...over,
 });
@@ -69,6 +78,89 @@ describe('quantize: the coarse classes', () => {
 
   test('without a tempo over most of the heard time the beat is loose', () => {
     expect(quantize(summary({ bpmSpread: 0.01, confidence: 0.9, tempoCoverage: 0.2 })).stability).toBe('loose');
+  });
+
+  test('energy in dBFS: quiet below −58, loud from −46', () => {
+    expect(ENERGY_LOW_DB).toBe(-58);
+    expect(ENERGY_HIGH_DB).toBe(-46);
+    expect(quantize(summary({ energy: ear(-58.5) })).energy).toBe('low');
+    expect(quantize(summary({ energy: ear(-57.5) })).energy).toBe('mid');
+    expect(quantize(summary({ energy: ear(-46.5) })).energy).toBe('mid');
+    expect(quantize(summary({ energy: ear(-45.5) })).energy).toBe('high');
+  });
+
+  test('having sound is not being loud (the 15a review: 0.12 was about −71 dBFS)', () => {
+    // A room just above the beat's silence level, and soft music, are quiet.
+    expect(quantize(summary({ energy: ear(-70) })).energy).toBe('low');
+    expect(quantize(summary({ energy: 0.12 })).energy).toBe('low');
+    expect(quantize(summary({ energy: ear(-62) })).energy).toBe('low');
+    // Living-room music is in the middle.
+    expect(quantize(summary({ energy: ear(-52) })).energy).toBe('mid');
+  });
+
+  test('balance in dB against the mid band: the low end leads from +3 dB, the top from −7 dB', () => {
+    expect(LOW_LEADS_DB).toBe(3);
+    expect(HIGH_LEADS_DB).toBe(-7);
+    expect(quantize(summary({ low: ear(-52.5), mid: ear(-55) })).balance).toBe('even');
+    expect(quantize(summary({ low: ear(-51.5), mid: ear(-55) })).balance).toBe('low');
+    expect(quantize(summary({ high: ear(-62.5), mid: ear(-55) })).balance).toBe('even');
+    expect(quantize(summary({ high: ear(-61.5), mid: ear(-55) })).balance).toBe('high');
+    // The low end is looked at first.
+    expect(quantize(summary({ low: ear(-50), mid: ear(-55), high: ear(-58) })).balance).toBe('low');
+    // Nothing above the floor is even.
+    expect(quantize(summary({ low: 0, mid: 0, high: 0 })).balance).toBe('even');
+  });
+
+  test('a bass-led mix the ear’s square root crowds toward a third each still reads as low (the 15a review)', () => {
+    const s = summary({ low: ear(-46), mid: ear(-51), high: ear(-63) });
+    // On the ear's own scale the low share is about 0.40, under 15a's 0.45: it read as even.
+    expect(s.low / (s.low + s.mid + s.high)).toBeLessThan(0.45);
+    expect(quantize(s).balance).toBe('low');
+  });
+});
+
+describe('every row and every pattern is reachable from realistic summaries (design spec §9.1)', () => {
+  // Realistic ranges only: energy from soft to loud listening, bands within
+  // the levels music takes in a room, tempos the beat engine reports.
+  const TEMPOS = [80, 110, 140];
+  const ENERGIES = [-62, -52, -42];
+  const BALANCES = [
+    { low: -55, mid: -55, high: -67 }, // even, the top well under the mids
+    { low: -49, mid: -55, high: -66 }, // bass-led
+    { low: -57, mid: -55, high: -59 }, // bright
+  ];
+  const STABILITIES = [
+    { confidence: 0.8, bpmSpread: 0.01 }, // steady
+    { confidence: 0.45, bpmSpread: 0.05 }, // fair
+    { confidence: 0.2, bpmSpread: 0.15 }, // loose
+  ];
+  const grid: AcousticSummary[] = [];
+  for (const bpm of TEMPOS)
+    for (const energy of ENERGIES)
+      for (const b of BALANCES)
+        for (const st of STABILITIES)
+          grid.push(
+            summary({ bpm, energy: ear(energy), low: ear(b.low), mid: ear(b.mid), high: ear(b.high), ...st }),
+          );
+  const SEEDS = Array.from({ length: 24 }, (_, i) => `架空の人/架空の歌${i}`);
+
+  test('each row of the table is the first match for some realistic summary', () => {
+    const rows = new Set(grid.map((s) => PATTERN_TABLE.findIndex((row) => row.when(quantize(s)))));
+    expect([...rows].sort()).toEqual(PATTERN_TABLE.map((_, i) => i));
+  });
+
+  test('each of the eight patterns is chosen for some realistic summary and seed', () => {
+    const chosen = new Set<string>();
+    for (const s of grid) for (const seed of SEEDS) chosen.add(choosePattern(s, seed));
+    expect([...chosen].sort()).toEqual([...VISUALIZER_KEYS].sort());
+  });
+
+  test('the classes do not all fall one way: each class value is reached', () => {
+    const classes = grid.map(quantize);
+    expect(new Set(classes.map((c) => c.energy))).toEqual(new Set(['low', 'mid', 'high']));
+    expect(new Set(classes.map((c) => c.balance))).toEqual(new Set(['low', 'even', 'high']));
+    expect(new Set(classes.map((c) => c.stability))).toEqual(new Set(['steady', 'fair', 'loose']));
+    expect(new Set(classes.map((c) => c.tempo))).toEqual(new Set(['slow', 'mid', 'fast']));
   });
 });
 
@@ -118,7 +210,7 @@ describe('choosePattern: deterministic', () => {
   });
 
   test('summaries in the same classes give the same pattern (quantized, not raw values)', () => {
-    const near = { ...BRIGHT, high: 0.46, mid: 0.39, energy: 0.081 };
+    const near = { ...BRIGHT, high: ear(-59.5), mid: ear(-55.5), energy: ear(-51) };
     expect(choosePattern(near, 'a/b')).toBe(choosePattern(BRIGHT, 'a/b'));
   });
 });

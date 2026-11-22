@@ -27,8 +27,9 @@ import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
 import type { VisualizerKey } from '../visualizer/patterns';
 import { createPatternBook, memoryPatternStore } from '../visualizer/patternStore';
 import type { PatternBook } from '../visualizer/patternStore';
-import { createPatternObserver } from '../visualizer/selectPattern';
-import type { PatternObserver } from '../visualizer/selectPattern';
+import type { PatternReading } from '../visualizer/patternReading';
+import { createPatternObserver, PATTERN_RULES_VERSION } from '../visualizer/selectPattern';
+import type { AcousticSummary, PatternObserver } from '../visualizer/selectPattern';
 
 const SCHEDULER_INTERVAL_MS = 50;
 /** A steady bed publishes the beat at most this often; a new pulse head at once. */
@@ -70,6 +71,12 @@ export interface StageInputs {
   nowMonotonicMs: number;
   /** The recognized song's clock is OUTRO_MS past its last line. */
   pastOutro: boolean;
+  /**
+   * The current song's pattern choice for the settings sheet's development
+   * readout (what it was chosen from, the key, the rules' version); null
+   * while there is no song or it is still observed.
+   */
+  patternReading: PatternReading | null;
 }
 
 interface Schedule {
@@ -108,7 +115,7 @@ export function useStageSource({
   // has none yet, the ear subscription feeds its observer; the verdict goes
   // to `choose` (set below, read by the subscription without resubscribing).
   const watchRef = useRef<{ id: string; observer: PatternObserver } | null>(null);
-  const chooseRef = useRef<(id: string, key: VisualizerKey) => void>(() => {});
+  const chooseRef = useRef<(id: string, key: VisualizerKey, summary: AcousticSummary) => void>(() => {});
   // The surge (design spec §4): the acoustic profile of the song so far, OR'd
   // with the accent line on stage, smoothed, written to `beatValues.surge`
   // on every ear frame. The accent flag is set in render and read by the ear
@@ -200,7 +207,7 @@ export function useStageSource({
         });
         if (verdict.status !== 'observing') {
           watchRef.current = null;
-          if (verdict.status === 'chosen') chooseRef.current(watch.id, verdict.key);
+          if (verdict.status === 'chosen') chooseRef.current(watch.id, verdict.key, watch.observer.summary());
         }
       }
       // The surge: the acoustic detection (guarded inside the profile by the
@@ -381,20 +388,31 @@ export function useStageSource({
     : artist !== null && title !== null
       ? `${artist}/${title}`
       : null;
-  const [chosen, setChosen] = useState<{ id: string; key: VisualizerKey } | null>(null);
-  const fixturePatternRef = useRef<VisualizerKey | null>(null);
-  chooseRef.current = (id, key) => {
-    if (id === FIXTURE_PATTERN_ID) fixturePatternRef.current = key;
+  // `summary` is what an observed key was chosen from (for the development
+  // readout only, never stored); null for a key recalled from memory.
+  const [chosen, setChosen] = useState<{
+    id: string;
+    key: VisualizerKey;
+    summary: AcousticSummary | null;
+  } | null>(null);
+  const fixturePatternRef = useRef<{ key: VisualizerKey; summary: AcousticSummary } | null>(null);
+  chooseRef.current = (id, key, summary) => {
+    if (id === FIXTURE_PATTERN_ID) fixturePatternRef.current = { key, summary };
     else book.remember(id, key);
-    setChosen({ id, key });
+    setChosen({ id, key, summary });
   };
   useEffect(() => {
     watchRef.current = null;
     if (patternId === null || patternSeed === null) return undefined;
     const fixture = patternId === FIXTURE_PATTERN_ID;
-    const known = fixture ? (fixturePatternRef.current ?? undefined) : book.recall(patternId);
+    const fixtureChoice = fixture ? fixturePatternRef.current : null;
+    if (fixtureChoice !== null) {
+      setChosen({ id: patternId, ...fixtureChoice });
+      return undefined;
+    }
+    const known = fixture ? undefined : book.recall(patternId);
     if (known !== undefined) {
-      setChosen({ id: patternId, key: known });
+      setChosen({ id: patternId, key: known, summary: null });
       return undefined;
     }
     const watch = { id: patternId, observer: createPatternObserver(patternSeed) };
@@ -407,13 +425,21 @@ export function useStageSource({
       const stored = book.recall(patternId);
       if (stored === undefined) return;
       watchRef.current = null;
-      setChosen({ id: patternId, key: stored });
+      setChosen({ id: patternId, key: stored, summary: null });
     });
     return () => {
       live = false;
     };
   }, [book, patternId, patternSeed]);
-  const songPattern = chosen !== null && chosen.id === patternId ? chosen.key : null;
+  const songChoice = chosen !== null && chosen.id === patternId ? chosen : null;
+  const songPattern = songChoice?.key ?? null;
+  const patternReading = useMemo<PatternReading | null>(
+    () =>
+      songChoice === null
+        ? null
+        : { key: songChoice.key, version: PATTERN_RULES_VERSION, summary: songChoice.summary },
+    [songChoice],
+  );
 
   const source = useMemo<StageSource>(() => {
     if (current !== null && active) {
@@ -496,5 +522,12 @@ export function useStageSource({
     !source.scheduled.isEmpty &&
     (source.direction.lines[source.scheduled.index]?.accent ?? false);
 
-  return { source, beat, beatValues, nowMonotonicMs, pastOutro: current?.pastOutro ?? false };
+  return {
+    source,
+    beat,
+    beatValues,
+    nowMonotonicMs,
+    pastOutro: current?.pastOutro ?? false,
+    patternReading,
+  };
 }

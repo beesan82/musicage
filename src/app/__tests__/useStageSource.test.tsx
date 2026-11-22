@@ -11,6 +11,7 @@ import type { StageSource } from '../../typesetting/LyricStage';
 import { isVisualizerKey } from '../../visualizer/patterns';
 import { createPatternBook, memoryPatternStore } from '../../visualizer/patternStore';
 import type { PatternBook } from '../../visualizer/patternStore';
+import { PATTERN_RULES_VERSION } from '../../visualizer/selectPattern';
 import { QUIET_BEAT, useStageSource } from '../useStageSource';
 import type { StageInputs } from '../useStageSource';
 
@@ -883,7 +884,7 @@ describe('useStageSource', () => {
       await emitSound(0, 12_000);
       const key = patternOf(hook.result.current);
       await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      expect(JSON.parse(store.saved!)).toEqual({ patterns: { [track.trackId]: key } });
+      expect(JSON.parse(store.saved!)).toEqual({ version: PATTERN_RULES_VERSION, patterns: { [track.trackId]: key } });
       // Nothing else: no feature values, no title, no artist.
       expect(store.saved).not.toContain(track.title);
       expect(store.saved).not.toMatch(/bpm|energy|low|mid|high|confidence/);
@@ -908,6 +909,27 @@ describe('useStageSource', () => {
       const restarted = await setupWith(createPatternBook(store));
       await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
       expect(patternOf(restarted.result.current)).toBe(key);
+    });
+
+    test('the development readout: nothing while observing, then the summary, the key and the rules’ version; a recalled key has no summary', async () => {
+      const store = memoryPatternStore();
+      const hook = await setupWith(createPatternBook(store));
+      expect(hook.result.current.patternReading).toBeNull();
+      await emitSound(0, 12_000);
+      const key = patternOf(hook.result.current);
+      const reading = hook.result.current.patternReading!;
+      expect(reading.key).toBe(key);
+      expect(reading.version).toBe(PATTERN_RULES_VERSION);
+      // What the frames carried (every level 0.3), as the rules saw it.
+      expect(reading.summary!.energy).toBeGreaterThan(0);
+      expect(reading.summary!.low).toBeCloseTo(0.3, 6);
+      await hook.unmount();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      // After a restart the key comes from the store, which keeps no feature values.
+      const restarted = await setupWith(createPatternBook(store));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(restarted.result.current.patternReading).toEqual({ key, version: PATTERN_RULES_VERSION, summary: null });
     });
 
     test('a different song starts again from `bars`', async () => {

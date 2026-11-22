@@ -12,8 +12,10 @@
 // its base.
 //
 // Build 15 (design spec §9.1): the row is the `bars` pattern, and the band
-// readings are scaled by the visualizer gain (VIZ_GAIN, about 2.6 × the old
-// mapping) before the follower. `bars-bold`, the lyric sheet's pattern, is the
+// readings go through the visualizer's reach mapping (vizReading at VIZ_GAIN:
+// the ear's level back in dBFS, VIZ_FLOOR_DB … +VIZ_SPAN_DB stretched over the
+// whole travel; revised 2026-11-23) before the follower. `bars-bold`, the
+// lyric sheet's pattern, is the
 // same row with METER_BOLD_RULE_COUNT rules, a peak tick over each rule that
 // falls back over METER_PEAK_FALL_MS, and on a kick the low third's ticks lit
 // in the accent for the beat pulse's decay: the only flash, local to a few
@@ -42,7 +44,7 @@ export const METER_PEAK_GAP = 1;
 export const METER_PEAK_FALL_MS = 600;
 /** The share of the row from the left (the low end) whose ticks a kick lights. */
 export const METER_KICK_SIDE = 1 / 3;
-/** The low reading (after the gain) at which a kick lights the ticks fully. */
+/** The low reading (after the reach mapping: half the travel) at which a kick lights the ticks fully. */
 export const METER_KICK_LOW_FULL = 0.5;
 /**
  * Time constant of the UI-thread follower from the band envelope to the
@@ -73,7 +75,7 @@ function clamp01(v: number): number {
 }
 
 /**
- * What the follower heads for: the band envelope at the visualizer gain
+ * What the follower heads for: the band envelope through the reach mapping
  * (vizReading: 0..1, saturating), and 0 while the room is silent (`silence`
  * is the stage's 0 / 1 flag), so in a quiet room the row falls back to its
  * printed base whatever noise floor the bands read.

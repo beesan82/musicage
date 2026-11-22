@@ -16,6 +16,7 @@ import {
   serializePatternEntries,
 } from '../patternStore';
 import type { PatternEntries, PatternStore } from '../patternStore';
+import { PATTERN_RULES_VERSION } from '../selectPattern';
 
 const FileMock = File as unknown as jest.Mock;
 
@@ -30,10 +31,40 @@ beforeEach(() => {
   FileMock.mockClear();
 });
 
-describe('the stored patterns hold the keys only (design spec §9.4, decided 2026-11-16)', () => {
-  test('the file is { patterns: { trackId: key } } and nothing else', () => {
+const V = PATTERN_RULES_VERSION;
+
+describe('the stored patterns hold the keys and the rules’ version only (design spec §9.4 decision 4, revised 2026-11-23)', () => {
+  test('the file is { version, patterns: { trackId: key } } and nothing else', () => {
     const text = serializePatternEntries({ 'shazam-1': 'ripple', 'shazam-2': 'bars-bold' });
-    expect(JSON.parse(text)).toEqual({ patterns: { 'shazam-1': 'ripple', 'shazam-2': 'bars-bold' } });
+    expect(JSON.parse(text)).toEqual({ version: V, patterns: { 'shazam-1': 'ripple', 'shazam-2': 'bars-bold' } });
+  });
+
+  test('the version is the selection rules’ (2 since the dBFS rules)', () => {
+    expect(V).toBe(2);
+  });
+
+  test('a file written under other rules, or before versions (build 15a), is no patterns', () => {
+    expect(parsePatternEntries('{"patterns":{"a":"wave"}}')).toEqual({});
+    expect(parsePatternEntries('{"version":1,"patterns":{"a":"wave"}}')).toEqual({});
+    expect(parsePatternEntries('{"version":"2","patterns":{"a":"wave"}}')).toEqual({});
+    expect(parsePatternEntries(`{"version":${V},"patterns":{"a":"wave"}}`)).toEqual({ a: 'wave' });
+    // Explicit versions round-trip, and only under their own version.
+    expect(parsePatternEntries(serializePatternEntries({ a: 'ring' }, 7), 7)).toEqual({ a: 'ring' });
+    expect(parsePatternEntries(serializePatternEntries({ a: 'ring' }, 7))).toEqual({});
+  });
+
+  test('after the rules change, a remembered song is observed again and stored under the new version', async () => {
+    // The device's file as build 15a (version 1) left it.
+    mockFile.text.mockResolvedValue('{"version":1,"patterns":{"shazam-1":"ring","shazam-2":"wave"}}');
+    const book = createPatternBook(filePatternStore);
+    await book.ready;
+    // Not remembered: the stage observes the song again.
+    expect(book.recall('shazam-1')).toBeUndefined();
+    book.remember('shazam-1', 'curtain');
+    await settle();
+    // The file now holds the new choice under the current version, and nothing from the old rules.
+    const written = JSON.parse(mockFile.write.mock.calls.at(-1)![0] as string);
+    expect(written).toEqual({ version: V, patterns: { 'shazam-1': 'curtain' } });
   });
 
   test('whatever else an entry carries is not written: no feature values, no title, no audio', () => {
@@ -44,23 +75,25 @@ describe('the stored patterns hold the keys only (design spec §9.4, decided 202
       '': 'bars',
     } as unknown as PatternEntries;
     const parsed = JSON.parse(serializePatternEntries(smuggled));
-    expect(parsed).toEqual({ patterns: { 'shazam-1': 'ring' } });
-    expect(Object.keys(parsed)).toEqual(['patterns']);
+    expect(parsed).toEqual({ version: V, patterns: { 'shazam-1': 'ring' } });
+    expect(Object.keys(parsed).sort()).toEqual(['patterns', 'version']);
   });
 
   test('reading drops malformed content and unknown keys', () => {
     expect(parsePatternEntries('{not json')).toEqual({});
     expect(parsePatternEntries('null')).toEqual({});
-    expect(parsePatternEntries('{"patterns":[]}')).toEqual({});
-    expect(parsePatternEntries('{"patterns":{"a":"wave","b":"mandala","c":3,"":"bars"}}')).toEqual({ a: 'wave' });
+    expect(parsePatternEntries(`{"version":${V},"patterns":[]}`)).toEqual({});
+    expect(
+      parsePatternEntries(`{"version":${V},"patterns":{"a":"wave","b":"mandala","c":3,"":"bars"}}`),
+    ).toEqual({ a: 'wave' });
   });
 
   test('one file, beside the settings in the document directory', async () => {
-    mockFile.text.mockResolvedValue('{"patterns":{"a":"wave"}}');
+    mockFile.text.mockResolvedValue(`{"version":${V},"patterns":{"a":"wave"}}`);
     expect(await filePatternStore.load()).toEqual({ a: 'wave' });
     expect(await filePatternStore.save({ a: 'wave' })).toBe(true);
     for (const call of FileMock.mock.calls) expect(call).toEqual(['doc', PATTERN_FILE_NAME]);
-    expect(mockFile.write).toHaveBeenCalledWith('{"patterns":{"a":"wave"}}');
+    expect(mockFile.write).toHaveBeenCalledWith(`{"version":${V},"patterns":{"a":"wave"}}`);
   });
 
   test('a missing or unreadable file is no patterns; a failed write is false, never a throw', async () => {
@@ -85,7 +118,7 @@ describe('createPatternBook: the same song gets the same pattern', () => {
     book.remember('shazam-1', 'curtain');
     expect(book.recall('shazam-1')).toBe('curtain');
     await settle();
-    expect(JSON.parse(store.saved!)).toEqual({ patterns: { 'shazam-1': 'curtain' } });
+    expect(JSON.parse(store.saved!)).toEqual({ version: V, patterns: { 'shazam-1': 'curtain' } });
   });
 
   test('after a restart (a new book over the same store) the song is recalled', async () => {

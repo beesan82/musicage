@@ -208,6 +208,7 @@ export function MusicageApp({ reducedMotion = false, chromeFonts = NO_FONTS }: M
       <SettingsSheet
         onClose={() => setSettingsVisible(false)}
         onToggleAutoRecognize={toggleAutoRecognize}
+        patternReading={stage.patternReading}
         settings={settings}
         theme={theme}
         visible={settingsVisible}
