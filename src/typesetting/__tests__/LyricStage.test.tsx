@@ -1,4 +1,5 @@
 import { act, render } from '@testing-library/react-native';
+import { useEffect } from 'react';
 import type { ReactElement } from 'react';
 import { interpolateColor, makeMutable } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -2246,13 +2247,16 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
   // The registry's entries, writable here: a test registers a back pattern the way build 15b will.
   type Renderers = Record<string, { Component: (props: PatternRendererProps) => unknown; budget: unknown } | undefined>;
   const renderers = PATTERN_RENDERERS as unknown as Renderers;
+  // Build 15b registers the real `ripple`: a test that puts a stand-in in its
+  // place puts the real one back afterwards (15a deleted the entry).
+  const realRipple = renderers.ripple;
   let nowSpy: jest.SpyInstance;
   beforeEach(() => {
     nowSpy = jest.spyOn(performance, 'now').mockReturnValue(10_000);
   });
   afterEach(() => {
     nowSpy.mockRestore();
-    delete renderers.ripple;
+    renderers.ripple = realRipple;
   });
 
   test('the clock shows `bars` at the visualizer gain', async () => {
@@ -2342,5 +2346,115 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(plate.opacityScale).toBe(1);
     expect(plate.clearance).toBeNull();
     expect(view.getByTestId('pattern-band-rule-ripple').props.opacity.value).toBe(1);
+  });
+
+  // Build 15b, step 1 (design spec §9.4 decision 5, §9.5): the visualizer
+  // belongs to the song, not to the stage kind.
+  const interludeOf = (texts: string[], index: number, pattern: string, interlude: boolean) =>
+    ({ ...withPattern(synced(texts, index), pattern), interlude }) as LyricStageProps['source'];
+  const counted = () => {
+    const life = { mounts: 0, unmounts: 0 };
+    const Back = jest.fn((_props: PatternRendererProps) => {
+      useEffect(() => {
+        life.mounts += 1;
+        return () => {
+          life.unmounts += 1;
+        };
+      }, []);
+      return null;
+    });
+    return { Back, life };
+  };
+
+  test('between the synced song’s lines a back pattern stays, the same renderer, and the clock is not shown', async () => {
+    const { Back, life } = counted();
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const texts = ['夜の底で', '', '走れ！'];
+    const view = await render(at(withPattern(synced(texts, 0), 'ripple')));
+    expect(life.mounts).toBe(1);
+
+    await view.rerender(at(interludeOf(texts, 1, 'ripple', true)));
+    expect(view.queryByTestId('idle-shadow')).toBeNull();
+    expect(view.getByTestId('pattern-line-band-rule-ripple')).toBeTruthy();
+    // Still dimmed as on the synced stage (no jump at a blank line), nothing to keep clear of.
+    expect(view.getByTestId('pattern-line-band-rule-ripple').props.opacity.value).toBeCloseTo(0.6, 9);
+    expect(Back.mock.calls.at(-1)![0].clearance).toBeNull();
+
+    await view.rerender(at(withPattern(synced(texts, 2), 'ripple')));
+    expect(life).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  test('between the lines under a foot pattern the clock fills the print area over the song’s pattern', async () => {
+    jest.setSystemTime(CLOCK_NOW);
+    const texts = ['夜の底で', ''];
+    const view = await render(at(interludeOf(texts, 1, 'wave', true)));
+    expect(view.getByTestId('idle-shadow')).toBeTruthy();
+    expect(view.getByTestId('pattern-line-band-rule-wave')).toBeTruthy();
+    expect(view.getByTestId('viz-line-band-rule-wave-line')).toBeTruthy();
+    expect(view.queryAllByTestId(/^idle-band-rule-/)).toHaveLength(0);
+  });
+
+  test('a quiet room or the outro (not an interlude) gives the stage back to the clock and its `bars`', async () => {
+    jest.setSystemTime(CLOCK_NOW);
+    const { Back, life } = counted();
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const texts = ['夜の底で', ''];
+    const view = await render(at(withPattern(synced(texts, 0), 'ripple')));
+    await view.rerender(at(interludeOf(texts, 1, 'ripple', false)));
+    expect(view.getByTestId('idle-shadow')).toBeTruthy();
+    expect(view.getByTestId('pattern-idle-band-rule-bars')).toBeTruthy();
+    expect(view.getAllByTestId(/^idle-band-rule-/)).toHaveLength(METER_RULE_COUNT);
+    // The clock swaps the pattern at once (no crossfade) …
+    expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
+    expect(life.unmounts).toBe(1);
+    // … and the song's comes straight back with the next line.
+    await view.rerender(at(withPattern(synced(texts, 0), 'ripple')));
+    expect(view.getByTestId('pattern-line-band-rule-ripple')).toBeTruthy();
+    expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
+    expect(life.mounts).toBe(2);
+  });
+
+  test('a new song mounts a new visualizer (its state starts over)', async () => {
+    const { Back, life } = counted();
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const song = (title: string) =>
+      ({ ...withPattern(synced(TEXTS, 0), 'ripple'), track: { title, artist: '架空の人' } }) as LyricStageProps['source'];
+    const view = await render(at(song('架空の歌')));
+    await view.rerender(at(song('架空の歌')));
+    expect(life).toEqual({ mounts: 1, unmounts: 0 });
+    await view.rerender(at(song('別の架空の歌')));
+    expect(life).toEqual({ mounts: 2, unmounts: 1 });
+  });
+
+  test('the line’s cut-out (decision 6): a soft-edged hole in one layer, the leaving line’s closing with its exit', async () => {
+    const { Back } = counted();
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const fading: SongDirection = {
+      ...direction,
+      lines: direction.lines.map((line) => ({ ...line, entrance: 'fade' as const })),
+    };
+    const view = await render(at(withPattern(synced(TEXTS, 0, fading), 'ripple')));
+    expect(view.getByTestId('cutout-line-band-rule').props.layer).toBe(true);
+    expect(view.getAllByTestId('cutout-line-band-rule-hole-open')).toHaveLength(1);
+    expect(view.queryAllByTestId('cutout-line-band-rule-hole-close')).toHaveLength(0);
+
+    await view.rerender(at(withPattern(synced(TEXTS, 1, fading), 'ripple')));
+    expect(view.getAllByTestId('cutout-line-band-rule-hole-open')).toHaveLength(1);
+    expect(view.getAllByTestId('cutout-line-band-rule-hole-close')).toHaveLength(1);
+
+    // The nameplate keeps nothing clear: no layer, no hole.
+    await view.rerender(at(nameplate('ripple')));
+    expect(view.getByTestId('cutout-band-rule').props.layer).toBe(false);
+    expect(view.queryAllByTestId(/^cutout-band-rule-hole-/)).toHaveLength(0);
+  });
+
+  test('a back pattern is handed the lamp’s centre and the stage’s size (a ring is born there)', async () => {
+    const { Back } = counted();
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    await render(at(withPattern(synced(TEXTS, 0), 'ripple')));
+    const props = Back.mock.calls.at(-1)![0];
+    expect(props.viewport).toMatchObject({ width: 390, height: 844 });
+    expect(props.focus.value).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+    expect(props.state.ripple.rings.value).toHaveLength(16);
   });
 });

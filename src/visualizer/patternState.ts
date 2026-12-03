@@ -1,0 +1,117 @@
+// The patterns' running state, held above the stage kinds (design spec §9.5
+// step 1, §9.4 decision 5). StageVisualizer is mounted once per song, not
+// once per stage kind, and owns this state: the clock coming on for a quiet
+// spell or the synced stage resting through an interlude swaps the renderer
+// at most, and a renderer that comes back takes up the same rings, the same
+// stretch of landscape, the same line. A new song mounts a new visualizer and
+// starts from nothing.
+//
+// Every value a frame writes is a primitive. The only arrays are the wave's
+// history (written once per pushed sample) and the ripple's ring table
+// (written once per ring born; a ring expires by its age, without a write):
+// never once per frame.
+
+import { useMemo } from 'react';
+import { useSharedValue } from 'react-native-reanimated';
+import type { SharedValue } from 'react-native-reanimated';
+
+import { waveEmptyHistory } from './patterns/wave';
+import { RIPPLE_MAX_RINGS } from './patterns/ripple';
+
+export interface WaveState {
+  level: SharedValue<number>;
+  presence: SharedValue<number>;
+  head: SharedValue<number>;
+  history: SharedValue<number[]>;
+  settled: SharedValue<boolean>;
+}
+
+export interface RippleState {
+  /** The ripple's own clock, ms: moves only while a ring is alive. */
+  clock: SharedValue<number>;
+  /** RIPPLE_MAX_RINGS slots of [bornAtMs, cx, cy, speed], flat; bornAtMs < 0 is an empty slot. */
+  rings: SharedValue<number[]>;
+  /** The engine's onset seen by the last frame (a kick is a new one). */
+  onsetSeenAtMs: SharedValue<number>;
+  lastKickAtMs: SharedValue<number>;
+}
+
+export interface LandscapeState {
+  /** Passes per second (a contour from the horizon to the foot). */
+  speed: SharedValue<number>;
+  /** The kick's push, 0..LANDSCAPE_KICK_BOOST. */
+  boost: SharedValue<number>;
+  /** How far the land has run, in passes (the integral of the speed). */
+  travel: SharedValue<number>;
+  onsetSeenAtMs: SharedValue<number>;
+  lastKickAtMs: SharedValue<number>;
+  /** Whether the first frame with sound has set the speed (it starts at its base, not from 0). */
+  started: SharedValue<boolean>;
+}
+
+export interface PatternState {
+  wave: WaveState;
+  ripple: RippleState;
+  landscape: LandscapeState;
+}
+
+/** An empty ring table. */
+export function emptyRings(): number[] {
+  return Array.from({ length: RIPPLE_MAX_RINGS * 4 }, (_, i) => (i % 4 === 0 ? -1 : 0));
+}
+
+/** The state of every pattern for one visualizer's life (one song). */
+export function usePatternState(): PatternState {
+  const waveLevel = useSharedValue(0);
+  const wavePresence = useSharedValue(0);
+  const waveHead = useSharedValue(0);
+  const waveHistory = useSharedValue<number[]>(waveEmptyHistory());
+  const waveSettled = useSharedValue(false);
+  const rippleClock = useSharedValue(0);
+  const rippleRings = useSharedValue<number[]>(emptyRings());
+  const rippleOnset = useSharedValue(0);
+  const rippleKick = useSharedValue(0);
+  const landSpeed = useSharedValue(0);
+  const landBoost = useSharedValue(0);
+  const landTravel = useSharedValue(0);
+  const landOnset = useSharedValue(0);
+  const landKick = useSharedValue(0);
+  const landStarted = useSharedValue(false);
+  return useMemo(
+    () => ({
+      wave: {
+        level: waveLevel,
+        presence: wavePresence,
+        head: waveHead,
+        history: waveHistory,
+        settled: waveSettled,
+      },
+      ripple: { clock: rippleClock, rings: rippleRings, onsetSeenAtMs: rippleOnset, lastKickAtMs: rippleKick },
+      landscape: {
+        speed: landSpeed,
+        boost: landBoost,
+        travel: landTravel,
+        onsetSeenAtMs: landOnset,
+        lastKickAtMs: landKick,
+        started: landStarted,
+      },
+    }),
+    [
+      landBoost,
+      landKick,
+      landOnset,
+      landSpeed,
+      landStarted,
+      landTravel,
+      rippleClock,
+      rippleKick,
+      rippleOnset,
+      rippleRings,
+      waveHead,
+      waveHistory,
+      waveLevel,
+      wavePresence,
+      waveSettled,
+    ],
+  );
+}

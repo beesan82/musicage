@@ -1,0 +1,206 @@
+import { Circle, Group } from '@shopify/react-native-skia';
+import { useCallback, useEffect } from 'react';
+import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
+import type { FrameInfo, SharedValue } from 'react-native-reanimated';
+
+import type { PatternRendererProps } from '../registry';
+import {
+  RIPPLE_FIELDS,
+  RIPPLE_MAX_RINGS,
+  RIPPLE_STILL_OPACITY,
+  RIPPLE_STILL_RADII,
+  RIPPLE_STROKE,
+  rippleAlive,
+  rippleBirth,
+  rippleCentre,
+  rippleFlashOpacity,
+  rippleFrame,
+  rippleOpacity,
+  rippleRadius,
+  rippleSpeed,
+  rippleYoungest,
+} from './ripple';
+
+/**
+ * `ripple` (ripple.ts): up to RIPPLE_MAX_RINGS rings, each a Circle whose
+ * centre, radius and opacity are numbers derived from the ring table and the
+ * ripple's clock; the youngest ring's accent twin is the beat's flash. One
+ * frame callback moves the clock (a number, only while a ring is alive) and
+ * writes the table only when a ring is born. In a silent room, once the last
+ * ring has faded, nothing is written. Under reduced motion: two still rings
+ * at the lamp.
+ */
+export function RipplePattern({
+  area,
+  focus,
+  viewport,
+  beat,
+  ink,
+  accent,
+  reducedMotion,
+  gain,
+  testIDPrefix,
+  state,
+}: PatternRendererProps) {
+  const { clock, rings, onsetSeenAtMs, lastKickAtMs } = state.ripple;
+  const { low, energy, silence, lastOnsetAtMs } = beat;
+  const vw = viewport.width;
+  const vh = viewport.height;
+  const left = area?.left ?? 0;
+  const right = area?.right ?? vw;
+  const top = area?.top ?? 0;
+  const bottom = area?.bottom ?? vh;
+
+  const onFrame = useCallback(
+    (info: FrameInfo) => {
+      'worklet';
+      const quiet = silence.value;
+      const f = rippleFrame(
+        clock.value,
+        rings.value,
+        onsetSeenAtMs.value,
+        lastKickAtMs.value,
+        { onsetAtMs: lastOnsetAtMs.value, low: low.value, silence: quiet, gain },
+        info.timeSincePreviousFrame ?? 0,
+      );
+      onsetSeenAtMs.value = f.onsetSeenAtMs;
+      lastKickAtMs.value = f.lastKickAtMs;
+      if (f.settled) return;
+      clock.value = f.clock;
+      if (f.kick) {
+        const c = rippleCentre(focus.value, { width: vw, height: vh }, { left, right, top, bottom });
+        rings.value = rippleBirth(rings.value, f.clock, c.x, c.y, rippleSpeed(energy.value, quiet, gain));
+      }
+    },
+    [bottom, clock, energy, focus, gain, lastKickAtMs, lastOnsetAtMs, left, low, onsetSeenAtMs, right, rings, silence, top, vh, vw],
+  );
+  const frame = useFrameCallback(onFrame, !reducedMotion);
+  useEffect(() => {
+    frame.setActive(!reducedMotion);
+  }, [frame, reducedMotion]);
+
+  if (reducedMotion) {
+    return (
+      <Group {...({ testID: `viz-${testIDPrefix}-ripple` } as object)}>
+        {RIPPLE_STILL_RADII.map((r, i) => (
+          <StillRing
+            key={r}
+            r={r}
+            focus={focus}
+            viewport={viewport}
+            area={{ left, right, top, bottom }}
+            ink={ink}
+            testID={`viz-${testIDPrefix}-ripple-still-${i}`}
+          />
+        ))}
+      </Group>
+    );
+  }
+  return (
+    <Group {...({ testID: `viz-${testIDPrefix}-ripple` } as object)}>
+      {Array.from({ length: RIPPLE_MAX_RINGS }, (_, i) => (
+        <Ring key={i} slot={i} clock={clock} rings={rings} ink={ink} testID={`viz-${testIDPrefix}-ripple-${i}`} />
+      ))}
+      <FlashRing clock={clock} rings={rings} accent={accent} testID={`viz-${testIDPrefix}-ripple-flash`} />
+    </Group>
+  );
+}
+
+interface RingProps {
+  slot: number;
+  clock: SharedValue<number>;
+  rings: SharedValue<number[]>;
+  ink: SharedValue<string>;
+  testID: string;
+}
+
+function Ring({ slot, clock, rings, ink, testID }: RingProps) {
+  const at = slot * RIPPLE_FIELDS;
+  const cx = useDerivedValue(() => rings.value[at + 1] ?? 0, [at]);
+  const cy = useDerivedValue(() => rings.value[at + 2] ?? 0, [at]);
+  const r = useDerivedValue(() => rippleRadius(clock.value - (rings.value[at] ?? 0), rings.value[at + 3] ?? 0), [at]);
+  const opacity = useDerivedValue(
+    () => (rippleAlive(rings.value, slot, clock.value) ? rippleOpacity(clock.value - rings.value[at]!) : 0),
+    [at, slot],
+  );
+  return (
+    <Circle
+      cx={cx}
+      cy={cy}
+      r={r}
+      style="stroke"
+      strokeWidth={RIPPLE_STROKE}
+      color={ink}
+      opacity={opacity}
+      {...({ testID } as object)}
+    />
+  );
+}
+
+interface FlashRingProps {
+  clock: SharedValue<number>;
+  rings: SharedValue<number[]>;
+  accent: SharedValue<string>;
+  testID: string;
+}
+
+/** The youngest ring's accent twin: the beat's local flash, gone within RIPPLE_FLASH_MS. */
+function FlashRing({ clock, rings, accent, testID }: FlashRingProps) {
+  const slot = useDerivedValue(() => rippleYoungest(rings.value, clock.value));
+  const cx = useDerivedValue(() => (slot.value < 0 ? 0 : (rings.value[slot.value * RIPPLE_FIELDS + 1] ?? 0)));
+  const cy = useDerivedValue(() => (slot.value < 0 ? 0 : (rings.value[slot.value * RIPPLE_FIELDS + 2] ?? 0)));
+  const r = useDerivedValue(() => {
+    if (slot.value < 0) return 0;
+    const at = slot.value * RIPPLE_FIELDS;
+    return rippleRadius(clock.value - (rings.value[at] ?? 0), rings.value[at + 3] ?? 0);
+  });
+  const opacity = useDerivedValue(() =>
+    slot.value < 0 ? 0 : rippleFlashOpacity(clock.value - (rings.value[slot.value * RIPPLE_FIELDS] ?? 0)),
+  );
+  return (
+    <Circle
+      cx={cx}
+      cy={cy}
+      r={r}
+      style="stroke"
+      strokeWidth={RIPPLE_STROKE}
+      color={accent}
+      opacity={opacity}
+      {...({ testID } as object)}
+    />
+  );
+}
+
+interface StillRingProps {
+  r: number;
+  focus: PatternRendererProps['focus'];
+  viewport: PatternRendererProps['viewport'];
+  area: { left: number; right: number; top: number; bottom: number };
+  ink: SharedValue<string>;
+  testID: string;
+}
+
+function StillRing({ r, focus, viewport, area, ink, testID }: StillRingProps) {
+  const { width, height } = viewport;
+  const { left, right, top, bottom } = area;
+  const cx = useDerivedValue(
+    () => rippleCentre(focus.value, { width, height }, { left, right, top, bottom }).x,
+    [width, height, left, right, top, bottom],
+  );
+  const cy = useDerivedValue(
+    () => rippleCentre(focus.value, { width, height }, { left, right, top, bottom }).y,
+    [width, height, left, right, top, bottom],
+  );
+  return (
+    <Circle
+      cx={cx}
+      cy={cy}
+      r={r}
+      style="stroke"
+      strokeWidth={RIPPLE_STROKE}
+      color={ink}
+      opacity={RIPPLE_STILL_OPACITY}
+      {...({ testID } as object)}
+    />
+  );
+}

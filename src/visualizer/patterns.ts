@@ -9,7 +9,12 @@
 // - the nameplate: the song's pattern;
 // - the lyric sheet: always `bars-bold` (no back pattern behind the body);
 // - the synced stage: the song's pattern; a back pattern at 0.6 × its opacity
-//   and never within LINE_CLEARANCE_PX of the line on stage.
+//   and never within LINE_CLEARANCE_PX of the line on stage;
+// - the synced song's interlude or blank line (§9.4 decision 5, 2026-12-03):
+//   the song's pattern still. A back pattern stays in the print area as on
+//   the synced stage (and the clock is not shown); a foot pattern stays at
+//   the foot under the clock the stage puts in the empty print area. A room
+//   quiet for 4 s still gives way to the clock and its `bars`.
 // Until a song's pattern is chosen (selectPattern.ts) it is `bars`. A pattern
 // without a renderer yet (build 15b fills them in, see registry.tsx) is drawn
 // as `bars`.
@@ -57,8 +62,11 @@ export function isVisualizerKey(value: unknown): value is VisualizerKey {
   return typeof value === 'string' && (VISUALIZER_KEYS as readonly string[]).includes(value);
 }
 
-/** The stages a visualizer stands on. */
-export type VisualizerStage = 'clock' | 'nameplate' | 'sheet' | 'synced';
+/**
+ * The stages a visualizer stands on. `interlude` is the synced song between
+ * lines (an interlude or a blank line) while it goes on (decision 5).
+ */
+export type VisualizerStage = 'clock' | 'nameplate' | 'sheet' | 'synced' | 'interlude';
 
 /** The pattern a stage asks for, before any fallback for a pattern not drawn yet. */
 export function stagePatternKey(stage: VisualizerStage, songPattern: VisualizerKey | null): VisualizerKey {
@@ -69,6 +77,7 @@ export function stagePatternKey(stage: VisualizerStage, songPattern: VisualizerK
       return SHEET_PATTERN;
     case 'nameplate':
     case 'synced':
+    case 'interlude':
       return songPattern ?? DEFAULT_PATTERN;
   }
 }
@@ -99,7 +108,10 @@ export function planStageVisualizer(
   const requested = stagePatternKey(stage, songPattern);
   const key = drawable(requested) ? requested : DEFAULT_PATTERN;
   const place = VISUALIZER_PLACE[key];
-  const behindLine = stage === 'synced' && place === 'back';
+  // Between lines the back pattern keeps the synced stage's dimming (no jump
+  // in brightness at each blank line) and its cut-out, which then only closes
+  // the leaving line's hole.
+  const behindLine = (stage === 'synced' || stage === 'interlude') && place === 'back';
   return {
     requested,
     key,
@@ -107,6 +119,18 @@ export function planStageVisualizer(
     opacityScale: behindLine ? SYNCED_BACK_OPACITY_SCALE : 1,
     clearsLine: behindLine,
   };
+}
+
+/**
+ * Whether the synced song's interlude puts the clock in the empty print area
+ * (decision 5): yes under a foot pattern (and `bars` before the song's is
+ * chosen), no under a back pattern, which keeps the print area.
+ */
+export function interludeShowsClock(
+  songPattern: VisualizerKey | null,
+  drawable: (key: VisualizerKey) => boolean,
+): boolean {
+  return planStageVisualizer('interlude', songPattern, drawable).place === 'foot';
 }
 
 export interface Box {

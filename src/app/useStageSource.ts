@@ -97,6 +97,12 @@ interface Schedule {
   lines: readonly LyricLine[];
   line: ScheduledLine;
   pastOutro: boolean;
+  /**
+   * The song goes on (design spec §9.4 decision 5): neither past its outro
+   * nor in a room quiet for SILENCE_REARM_MS. An empty line then is an
+   * interlude, which keeps the song's pattern on stage.
+   */
+  goesOn: boolean;
 }
 
 const sameLine = (a: ScheduledLine | null, b: ScheduledLine) =>
@@ -299,6 +305,7 @@ export function useStageSource({
   const previousRef = useRef<ScheduledLine | null>(null);
   const linesRef = useRef<readonly LyricLine[] | null>(null);
   const pastOutroRef = useRef(false);
+  const goesOnRef = useRef(true);
   const afterLyricsRef = useRef(false);
   const [afterLyrics, setAfterLyrics] = useState(false);
   const { active, anchor: fixtureAnchor, paused } = playback;
@@ -361,11 +368,15 @@ export function useStageSource({
         afterLyricsRef.current = lyricsOver;
         setAfterLyrics(lyricsOver);
       }
+      // The intro before the first line is index −1 too, but the song goes
+      // on there: only the outro and a quiet room end it.
+      const goesOn = !(outro || quiet);
       const lineChanged = !sameLine(previous, next);
-      if (!lineChanged && pastOutroRef.current === pastOutro) return;
+      if (!lineChanged && pastOutroRef.current === pastOutro && goesOnRef.current === goesOn) return;
       previousRef.current = next;
       pastOutroRef.current = pastOutro;
-      setSchedule({ lines, line: next, pastOutro });
+      goesOnRef.current = goesOn;
+      setSchedule({ lines, line: next, pastOutro, goesOn });
       if (lineChanged) setNowMonotonicMs(now);
     };
     // Tick at once so a start, a seek or a re-recognition lands without
@@ -508,6 +519,7 @@ export function useStageSource({
         track: FIXTURE_TRACK,
         dropAtMs,
         pattern: songPattern,
+        interlude: current.line.isEmpty && current.goesOn,
       };
     }
     if (current !== null && timedLines !== null && recognizedDirection !== null) {
@@ -519,6 +531,7 @@ export function useStageSource({
         track: recognizedTrack,
         dropAtMs,
         pattern: songPattern,
+        interlude: current.line.isEmpty && current.goesOn,
       };
     }
     // The nameplate (and the lyric sheet) waits for the drop effect to have

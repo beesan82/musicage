@@ -2,6 +2,7 @@ import {
   clearOfLine,
   crossfadeIn,
   DEFAULT_PATTERN,
+  interludeShowsClock,
   isVisualizerKey,
   lineClearance,
   PATTERN_CROSSFADE_MS,
@@ -13,7 +14,7 @@ import {
 import type { VisualizerKey, VisualizerStage } from '../patterns';
 import { isDrawable, PATTERN_RENDERERS, rendererFor } from '../registry';
 
-const STAGES: VisualizerStage[] = ['clock', 'nameplate', 'sheet', 'synced'];
+const STAGES: VisualizerStage[] = ['clock', 'nameplate', 'sheet', 'synced', 'interlude'];
 const all = () => true;
 
 describe('the patterns of the first set (design spec §9.1)', () => {
@@ -83,25 +84,64 @@ describe('which pattern each stage shows (decided 2026-11-16)', () => {
   });
 });
 
-describe('the registry (build 15a draws `bars` and `bars-bold`; 15b fills in the rest)', () => {
-  test('bars and bars-bold have renderers; the rest fall back to bars’s', () => {
-    expect(isDrawable('bars')).toBe(true);
-    expect(isDrawable('bars-bold')).toBe(true);
-    for (const key of ['wave', 'ripple', 'stipple', 'curtain', 'ring', 'landscape'] as const) {
+describe('the registry (15a: `bars`, `bars-bold`; 15b first step: `wave`, `ripple`, `landscape`)', () => {
+  // Rewritten for build 15b: the 15a test said every pattern but the two bars
+  // fell back. The fallback itself is still checked, on the patterns not
+  // drawn yet.
+  test('bars, bars-bold, wave, ripple and landscape have renderers; the rest fall back to bars’s', () => {
+    for (const key of ['bars', 'bars-bold', 'wave', 'ripple', 'landscape'] as const) {
+      expect(isDrawable(key)).toBe(true);
+      expect(rendererFor(key)).toBe(PATTERN_RENDERERS[key]);
+    }
+    for (const key of ['stipple', 'curtain', 'ring'] as const) {
       expect(isDrawable(key)).toBe(false);
       expect(rendererFor(key)).toBe(PATTERN_RENDERERS.bars);
     }
-    expect(rendererFor('bars-bold')).toBe(PATTERN_RENDERERS['bars-bold']);
   });
 
   test('with the real registry, what each stage draws today', () => {
     const drawn = (stage: VisualizerStage, song: VisualizerKey | null) => planStageVisualizer(stage, song, isDrawable).key;
     expect(drawn('clock', 'bars-bold')).toBe('bars');
+    expect(drawn('clock', 'landscape')).toBe('bars');
     expect(drawn('nameplate', 'bars-bold')).toBe('bars-bold');
-    expect(drawn('nameplate', 'ripple')).toBe('bars');
+    expect(drawn('nameplate', 'ripple')).toBe('ripple');
+    expect(drawn('nameplate', 'curtain')).toBe('bars');
     expect(drawn('sheet', 'ripple')).toBe('bars-bold');
-    expect(drawn('synced', 'landscape')).toBe('bars');
+    expect(drawn('synced', 'landscape')).toBe('landscape');
+    expect(drawn('synced', 'wave')).toBe('wave');
+    expect(drawn('synced', 'ring')).toBe('bars');
     expect(drawn('synced', null)).toBe('bars');
+    expect(drawn('interlude', 'ripple')).toBe('ripple');
+  });
+});
+
+describe('the synced song between its lines (§9.4 decision 5, 2026-12-03)', () => {
+  test('the song’s pattern stays; `bars` until it is chosen', () => {
+    expect(stagePatternKey('interlude', null)).toBe('bars');
+    for (const key of VISUALIZER_KEYS) expect(stagePatternKey('interlude', key)).toBe(key);
+  });
+
+  test('a back pattern keeps the synced stage’s dimming and cut-out; a foot pattern its own', () => {
+    for (const key of VISUALIZER_KEYS) {
+      const plan = planStageVisualizer('interlude', key, all);
+      if (VISUALIZER_PLACE[key] === 'back') {
+        expect(plan).toMatchObject({ key, place: 'back', opacityScale: 0.6, clearsLine: true });
+      } else {
+        expect(plan).toMatchObject({ key, place: 'foot', opacityScale: 1, clearsLine: false });
+      }
+    }
+  });
+
+  test('the clock fills the empty print area under a foot pattern only', () => {
+    expect(interludeShowsClock(null, all)).toBe(true);
+    expect(interludeShowsClock('bars', all)).toBe(true);
+    expect(interludeShowsClock('bars-bold', all)).toBe(true);
+    expect(interludeShowsClock('wave', all)).toBe(true);
+    for (const key of ['ripple', 'stipple', 'curtain', 'ring', 'landscape'] as const) {
+      expect(interludeShowsClock(key, all)).toBe(false);
+    }
+    // A back pattern not drawn yet is drawn as `bars`, a foot pattern: the clock shows.
+    expect(interludeShowsClock('curtain', (k) => k === 'bars')).toBe(true);
   });
 });
 

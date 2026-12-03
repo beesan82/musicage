@@ -17,7 +17,10 @@ import type { ScheduledLine } from '../sync/lineScheduler';
 import { IDLE_FOCUS } from '../textures/surfaceModel';
 import type { Uv } from '../textures/surfaceModel';
 import { TextureBackground } from '../textures/TextureBackground';
+import type { CutoutHole } from '../visualizer/cutout';
+import { interludeShowsClock } from '../visualizer/patterns';
 import type { VisualizerKey, VisualizerStage } from '../visualizer/patterns';
+import { isDrawable } from '../visualizer/registry';
 import { StageVisualizer } from '../visualizer/StageVisualizer';
 import { advanceMeasure } from './fontMeasure';
 import { createStageFont, FONT_SOURCES, useStageTypefaces } from './fonts';
@@ -65,6 +68,15 @@ export type StageSource =
        * remembered; null or absent until then (the stage shows `bars`).
        */
       pattern?: VisualizerKey | null;
+      /**
+       * The scheduled line is empty but the song goes on: an interlude, a
+       * blank line, the intro before the first line (design spec §9.4
+       * decision 5). Not when the room has been quiet for 4 s or the song is
+       * past its outro: those give the stage back to the clock. Absent counts
+       * as false (an empty line then shows the clock with `bars`, as before
+       * build 15b).
+       */
+      interlude?: boolean;
     }
   | {
       /**
@@ -164,6 +176,7 @@ const VIZ_TEST_ID_PREFIX: Readonly<Record<VisualizerStage, string>> = {
   nameplate: 'band-rule',
   sheet: 'band-rule',
   synced: 'line-band-rule',
+  interlude: 'line-band-rule',
 };
 const CONTEXT_DIRECTION: LineDirection = {
   font: 'gothic',
@@ -776,7 +789,14 @@ export function LyricStage({
     return () => clearTimeout(id);
   }, [leavingBody]);
 
-  const showIdle = fonts !== null && scene === null;
+  // Between the synced song's lines while it goes on (design spec §9.4
+  // decision 5): under a back pattern the print area stays the pattern's and
+  // the clock is not shown; under a foot pattern the clock fills the empty
+  // print area over the song's pattern at the foot.
+  const songPattern = source.kind === 'idle' ? null : (source.pattern ?? null);
+  const interlude = source.kind === 'synced' && source.interlude === true && scene === null;
+  const interludeKeepsArea = interlude && !interludeShowsClock(songPattern, isDrawable);
+  const showIdle = fonts !== null && scene === null && !interludeKeepsArea;
   const trackTitle = source.track?.title ?? null;
   const trackArtist = source.track?.artist ?? null;
   captionCountRef.current =
@@ -964,19 +984,23 @@ export function LyricStage({
 
   // The stage's one visualizer (design spec §9.1, build 15): the clock's
   // `bars`, the nameplate's and the synced line's song pattern, the sheet's
-  // `bars-bold`, each in the band at the foot of the print area. It is drawn
-  // first in the type canvas (above the texture, below every glyph), and it
-  // belongs to its stage: one per stage kind, so it leaves with its stage.
+  // `bars-bold`; a foot pattern in the band at the foot of the print area, a
+  // back pattern behind the type. It is drawn first in the type canvas (above
+  // the texture, below every glyph). It belongs to the song, not to the stage
+  // kind (§9.5 step 1): keyed by the track, so the clock of an interlude or a
+  // quiet spell swaps its pattern at most, and its state goes on.
   const vizStage: VisualizerStage | null =
-    idle !== null && idleBase !== null
-      ? 'clock'
-      : unsynced !== null && nameplate !== null && scene !== null
-        ? 'nameplate'
-        : plain !== null && sheet !== null && scene !== null
-          ? 'sheet'
-          : lines !== null && scene !== null && area !== null
-            ? 'synced'
-            : null;
+    interlude && area !== null
+      ? 'interlude'
+      : idle !== null && idleBase !== null
+        ? 'clock'
+        : unsynced !== null && nameplate !== null && scene !== null
+          ? 'nameplate'
+          : plain !== null && sheet !== null && scene !== null
+            ? 'sheet'
+            : lines !== null && scene !== null && area !== null
+              ? 'synced'
+              : null;
   const vizRow =
     vizStage === 'clock'
       ? idle!.meter
@@ -984,10 +1008,47 @@ export function LyricStage({
         ? nameplate!.meter
         : vizStage === 'sheet'
           ? sheet!.meter
-          : vizStage === 'synced'
+          : vizStage === 'synced' || vizStage === 'interlude'
             ? { x: area!.left, width: area!.right - area!.left, baseline: area!.bottom }
             : null;
-  const songPattern = source.kind === 'idle' ? null : (source.pattern ?? null);
+  const vizKey = source.track != null ? `viz-song:${source.track.artist}/${source.track.title}` : 'viz-none';
+  // The line's cut-out in a back pattern (cutout.ts, decision 6): the line on
+  // stage's hole opens with its entrance, the leaving line's closes with its
+  // exit. Each is made once per line (the beat period is read then).
+  const arrivingKey = vizStage === 'synced' && scene !== null ? scene.key : null;
+  const arrivingHole = useMemo<CutoutHole | null>(() => {
+    if (arrivingKey === null || scene === null) return null;
+    return {
+      key: scene.key,
+      bounds: scene.layout.bounds,
+      motion: 'open',
+      startMs: reducedMotion ? Number.NEGATIVE_INFINITY : lineStartedAtMs,
+      durationMs: reducedMotion
+        ? 0
+        : entranceDurationMs(scene.direction.entrance, scene.layout.glyphs.length, beatValues.periodMs.value),
+    };
+  }, [arrivingKey, beatValues, lineStartedAtMs, reducedMotion, scene]);
+  const leavingHole = useMemo<CutoutHole | null>(() => {
+    if (exiting === null || !exiting.scene.key.startsWith('line:')) return null;
+    return {
+      key: exiting.scene.key,
+      bounds: exiting.scene.layout.bounds,
+      motion: 'close',
+      startMs: exiting.startedAtMs,
+      durationMs: exitDurationMs(
+        exiting.scene.direction.entrance,
+        exiting.scene.layout.glyphs.length,
+        beatValues.periodMs.value,
+      ),
+    };
+  }, [exiting, beatValues]);
+  const holes = useMemo<CutoutHole[]>(() => {
+    const list: CutoutHole[] = [];
+    if (vizStage !== 'synced' && vizStage !== 'interlude') return list;
+    if (leavingHole !== null) list.push(leavingHole);
+    if (arrivingHole !== null) list.push(arrivingHole);
+    return list;
+  }, [arrivingHole, leavingHole, vizStage]);
 
   return (
     <View
@@ -1019,12 +1080,15 @@ export function LyricStage({
         <Canvas style={styles.layer}>
           {vizStage !== null && vizRow !== null ? (
             <StageVisualizer
-              key={`viz-${vizStage}`}
+              key={vizKey}
               stage={vizStage}
               songPattern={songPattern}
               row={vizRow}
               area={area}
               lineBounds={vizStage === 'synced' ? (scene?.layout.bounds ?? null) : null}
+              holes={holes}
+              focus={focusTarget}
+              viewport={viewport}
               beat={beatValues}
               ink={inkNow}
               accent={accentNow}

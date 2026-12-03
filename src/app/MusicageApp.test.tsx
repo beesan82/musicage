@@ -626,10 +626,14 @@ describe('MusicageApp', () => {
         return { index: source.scheduled.index, startedAtMs: source.scheduled.startedAtMs };
       };
       expect(scheduledLine().index).toBe(-1);
+      // Before the first line the song goes on: an interlude, which keeps the
+      // song's pattern (design spec §9.4 decision 5), not the idle clock's.
+      expect(lastStageProps().source).toMatchObject({ kind: 'synced', interlude: true });
 
       // The fixture's first line starts at 0:02 and its second at 0:06.
       clockMs += 2_050;
       await waitFor(() => expect(scheduledLine().index).toBe(0));
+      expect(lastStageProps().source).toMatchObject({ kind: 'synced', interlude: false });
       const first = scheduledLine();
       expect(first.startedAtMs).toBe(clockMs);
       expect(lastStageProps().nowMonotonicMs).toBe(first.startedAtMs);
@@ -667,6 +671,9 @@ describe('MusicageApp', () => {
       await waitFor(() => expect(scheduled().index).toBe(-1));
       const idle = scheduled();
       expect(idle.isEmpty).toBe(true);
+      // Past the outro the song does not go on: not an interlude, so the
+      // stage gives way to the clock and its `bars`.
+      expect(lastStageProps().source).toMatchObject({ kind: 'synced', interlude: false });
       expect(idle.startedAtMs).toBe(clockMs);
       expect(lastStageProps().nowMonotonicMs).toBe(clockMs);
 

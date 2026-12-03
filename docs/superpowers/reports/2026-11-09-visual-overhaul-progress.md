@@ -1018,3 +1018,53 @@
 - 推測の聞き直しが失敗した後、操作層に失敗の 1 行が残っているのが気になるか。
 
 **未検証**: エージェントのシェルはブロックされているので、`npm test -- --watchman=false` と `npm run typecheck` は実行していない。Swift は変更していないので、JS だけの変更として既存の Development Build に `npm start` で載る見込み（未確認）。
+
+## ビルド 15b 第1段: 土台・`wave`・`ripple`・`landscape` の骨組み・切り抜き（2026-12-04、ブランチ `feat/15b-patterns`、ca88797 の上）
+
+設計書 §9.4 決定 5・6 と §9.5 の 1〜4 を実装した。実装の細部は未追跡の `docs/15b-design-fable.md`（設計案）の推奨案に沿っている。5（実機での fps と見た目の確認）はまだ。
+
+### 実施内容
+
+1. **土台（§9.5 の 1、決定 5）**
+   - `StageVisualizer` の key を舞台の種類（`viz-clock` / `viz-synced` …）から曲（`viz-song:アーティスト/曲名`、曲が無ければ `viz-none`）に替えた。曲が替わらない限り同じ部品が生き続ける。
+   - パターンの状態（波の履歴、輪の表、景色の進み・速度）は `src/visualizer/patternState.ts` の `usePatternState` が `StageVisualizer` の中で持ち、描画部品に `state` として渡す。描画部品が作り直されても状態は続く。
+   - 舞台の種類 `interlude`（同期歌詞の曲の間奏・空行・最初の行の前）を足した。背面型の曲は版面に背面型を残し、時計を出さない。足元型の曲（とパターンが決まる前の `bars`）は時計を出し、足元は曲のパターンのまま。
+   - `useStageSource` が、空の行が「曲が続いている」中か（最終行の 15 秒後でも、無音 4 秒でもない）を `interlude` として舞台に渡す。無音 4 秒・最終行の 15 秒後は従来どおり時計と `bars`。
+   - クロスフェードは「同じ舞台の上で曲のパターンが決まったとき」だけにした。舞台の種類が替わるときは即時に入れ替える（15a の規則と同じ見え方）。
+2. **`wave`（足元型）**: 帯域の合成（低 0.5・中 0.3・高 0.2）の包絡 1 本と残像 2 本。64 標本・48ms ごと（約 3.1 秒）。標本間の差は 12px まで。無音では基線に伏せて止まる。
+3. **`ripple`（背面型）**: キック（拍エンジンのオンセット + 低域の読み 0.25 以上 + 不応期 180ms）ごとに、灯の中心（同期歌詞の舞台では主役の行の中心）から輪が生まれ、1.6 秒で消える。同時 4 本、5 本目は最も古い輪の枠を使う。速さは生まれたときのエネルギーで 60〜140px/s に決めて固定。生まれたての輪に accent の閃光（360ms まで）。無音では生まず、生きている輪は最後まで広がって消える。減速表示では灯に静止した輪 2 本（0.2）。
+4. **`landscape` の骨組み（速度だけ）**: 地平線、消失点からの放射線 9 本（静止）、地平で生まれて手前へ流れる等高線 7 本（透視で間隔が開く）。速度はエネルギーに追従（τ300ms、通過 3 秒〜0.7 秒）、キックで +60%（400ms で減衰）、音がある間は最低速度を割らない、無音で約 1.5 秒で止まる。稜線と岩影はまだ描かない（稜線の横の流れの比 1 : 2.5 : 6 は関数だけ用意した）。
+5. **切り抜き（決定 6）**: `src/visualizer/cutout.ts` と `LineCutout.tsx`。既定は E3 + M3（オフスクリーン 1 枚の上に、ぼかした角丸矩形を `dstOut` で描いて抜く。去る行の穴は退場と一緒に中心へ閉じ、来る行の穴は登場と一緒に開く）。`cutout.ts` の定数 `LINE_CUTOUT_EDGE` を `'hard'` にすると E2 + M1（反転した角丸のクリップ、レイヤーなし、穴は即時に移る）。ぼかしは切り抜きの外側 12px（`CUTOUT_FEATHER_PX`）で、内側（行の外接矩形 + 16px）は 98% 以上抜ける。
+
+### 判断
+
+- 毎フレーム共有値に書くのは数値だけ。配列を書くのは、波の標本を送るとき（48ms ごと）と輪が生まれるときだけ。輪・等高線・穴は `Circle` / `Rect` / `RoundedRect` の数値の props で描く。例外は `wave` の横すべりと伏せる動きの `transform`（要素 2 つの配列を、動いている間だけ毎フレーム導出する）。無音で落ち着いた後は何も書かない。
+- 切り抜きのレイヤーは `layer` に要素ではなく真偽値を渡す。要素を渡すと Skia が別の節点で包み、レイヤーの付け外しでパターンが作り直されるため。
+- 無音の `ripple` は、新しい輪を生まず、生きている輪を寿命まで進める（設計案の未決 2 の推奨）。減速表示の `ripple` は静止した輪 2 本（未決 3 の推奨）。
+- 間奏の背面型は同期歌詞の舞台と同じ 0.6 倍のまま（空行のたびに明るさが跳ばないように）。
+- 景色が止まったと見なす速度は 0.03 通過/秒（33 秒で 1 通過）。0.01 では最高速から 1.5 秒で止まらなかった。
+
+### 既存テストの更新と理由
+
+| ファイル | 変更 | 理由 |
+| --- | --- | --- |
+| `src/visualizer/__tests__/patterns.test.ts` | 「bars と bars-bold 以外は bars に落ちる」を、`wave` / `ripple` / `landscape` も描ける形に。落ちる確認は `stipple` / `curtain` / `ring` で残した。`interlude` の節を追加 | 3 つのレンダラを登録した |
+| `src/typesetting/__tests__/LyricStage.test.tsx` | `afterEach` の `delete renderers.ripple` を、本物の `ripple` を戻す形に。決定 5・6 と曲ごとの key のテストを追加 | 15a のままだと本物の `ripple` を消してしまう |
+| `src/app/MusicageApp.test.tsx` | フィクスチャの最初の行の前は `interlude: true`、行の上と最終行の 15 秒後は `false` を確かめる行を追加 | `interlude` の追加 |
+
+### 変更ファイル
+
+- 新規: `src/visualizer/follow.ts`、`src/visualizer/patternState.ts`、`src/visualizer/cutout.ts`、`src/visualizer/LineCutout.tsx`、`src/visualizer/patterns/wave.ts`、`WavePattern.tsx`、`ripple.ts`、`RipplePattern.tsx`、`landscape.ts`、`LandscapePattern.tsx`、テスト `src/visualizer/__tests__/follow.test.ts`、`cutout.test.ts`、`src/visualizer/patterns/__tests__/wave.test.ts`、`ripple.test.ts`、`landscape.test.ts`、`PatternRenderers.test.tsx`
+- 変更: `src/visualizer/registry.tsx`、`StageVisualizer.tsx`、`patterns.ts`、`src/typesetting/LyricStage.tsx`、`src/app/useStageSource.ts`、上の表のテスト 3 本、この節
+
+### 実機で確認すること（15b 第1段）
+
+- **fps**（55 以上か）: `landscape` と `ripple` を同期歌詞の舞台で、切り抜き E3（既定）のとき。割れたら `LINE_CUTOUT_EDGE` を `'hard'` にして同じ曲で測り直す。10 分の発熱も見る。パターンを強制する手段はまだ無いので、当たる曲を探す必要がある（設計案の未決 1）。
+- `landscape`: 「前へ駆け抜けている」と感じるか。静かな曲（3 秒で 1 通過）が遅すぎないか、キックの加速が分かるか。
+- `ripple`: 輪が行の周りからにじむように出てくるか。閃光が点滅に見えないか。
+- 切り抜き: ぼかしの幅 12px が足りるか。行替わりで穴が閉じて開く動きが目障りでないか。
+- `wave`: 下に寄った行・前後行と重ならないか（15a からの持ち越し）。横すべりがなめらかか。
+- 間奏・空行: 背面型が残り時計が出ないこと、足元型では時計が出て足元が曲のパターンのままであること。無音 4 秒で時計と `bars` に戻ること。
+- Skia にプレーンなオブジェクトで渡した矩形（`clip` に `{ x, y, width, height }`、反転クリップに `{ rect, rx, ry }`）が実機で効くか。jest のモックでは描画は確かめられない。
+
+**未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（呼び出し側が実行する）。Swift と依存の変更は無い。

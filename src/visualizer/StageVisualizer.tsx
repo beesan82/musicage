@@ -3,9 +3,14 @@ import { useEffect, useReducer, useRef } from 'react';
 import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
+import type { Uv } from '../textures/surfaceModel';
 import type { PrintArea } from '../typesetting/layout';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
+import { LINE_CUTOUT_EDGE } from './cutout';
+import type { CutoutEdge, CutoutHole } from './cutout';
 import { VIZ_GAIN } from './discipline';
+import { LineCutout } from './LineCutout';
+import { usePatternState } from './patternState';
 import { crossfadeIn, lineClearance, PATTERN_CROSSFADE_MS, planStageVisualizer } from './patterns';
 import type { Box, VisualizerKey, VisualizerStage } from './patterns';
 import { isDrawable, rendererFor } from './registry';
@@ -13,6 +18,7 @@ import type { PatternRendererProps } from './registry';
 
 /** Slack on the timer that drops the outgoing pattern after its crossfade, ms. */
 const CROSSFADE_SLACK_MS = 80;
+const NO_HOLES: readonly CutoutHole[] = [];
 
 export interface StageVisualizerProps {
   stage: VisualizerStage;
@@ -22,14 +28,24 @@ export interface StageVisualizerProps {
   area: PrintArea | null;
   /** The line on stage's bounds (the synced stage only): a back pattern keeps clear of them. */
   lineBounds: Box | null;
+  /**
+   * The cut-out's holes on the synced stage (cutout.ts): the arriving line's,
+   * opening with its entrance, and the leaving line's, closing with its exit.
+   */
+  holes?: readonly CutoutHole[];
+  /** The lamp's centre (uv): where a ring is born. */
+  focus: SharedValue<Uv>;
+  viewport: { width: number; height: number };
   beat: BeatSharedValues;
   ink: SharedValue<string>;
   accent: SharedValue<string>;
-  /** The stage clock (performance.now() basis): the crossfade runs on it. */
+  /** The stage clock (performance.now() basis): the crossfade and the holes run on it. */
   time: SharedValue<number>;
   reducedMotion: boolean;
   /** Prefix of the pattern's testIDs; the outgoing pattern's are `leaving-${testIDPrefix}`. */
   testIDPrefix: string;
+  /** The cut-out's edge (cutout.ts LINE_CUTOUT_EDGE unless a test says otherwise). */
+  cutoutEdge?: CutoutEdge;
 }
 
 interface Shown {
@@ -39,13 +55,25 @@ interface Shown {
 }
 
 /**
- * One stage's visualizer (design spec §9.1): the pattern planStageVisualizer
- * gives the stage, drawn by its renderer (registry.tsx). When the song's
- * pattern arrives while the stage is up (it is chosen 8 s or more into the
- * song), the pattern on show hands over to it once, by a PATTERN_CROSSFADE_MS
- * crossfade on the UI thread; under reduced motion it is swapped at once. The
- * stage mounts one of these per stage kind (keyed), so a change of stage is
- * the stages' own hand-over, not a crossfade.
+ * The song's visualizer (design spec §9.1, §9.5 step 1): the pattern
+ * planStageVisualizer gives the stage, drawn by its renderer (registry.tsx).
+ *
+ * The stage mounts one of these per song (keyed by the track), not per stage
+ * kind, and it holds the patterns' running state (patternState.ts). So when
+ * the synced stage rests between lines (`interlude`) the same renderer goes on
+ * drawing with the same rings, the same stretch of land; when the clock comes
+ * on for a quiet room the renderer gives way to `bars` and, when the song
+ * comes back, a new one takes up the state where it was left.
+ *
+ * When the song's pattern arrives while a stage is up (it is chosen 8 s or
+ * more into the song), the pattern on show hands over to it once, by a
+ * PATTERN_CROSSFADE_MS crossfade on the UI thread; under reduced motion it is
+ * swapped at once. A change of the stage kind swaps at once too (the stages'
+ * own hand-over, as before build 15b), never by a crossfade.
+ *
+ * A back pattern behind the synced line is drawn inside LineCutout, which
+ * keeps it clear of the line (E3 + M3, or E2 + M1, decision 6). The cut-out
+ * wraps every pattern in the same tree, so it never remounts one.
  */
 export function StageVisualizer({
   stage,
@@ -53,21 +81,30 @@ export function StageVisualizer({
   row,
   area,
   lineBounds,
+  holes = NO_HOLES,
+  focus,
+  viewport,
   beat,
   ink,
   accent,
   time,
   reducedMotion,
   testIDPrefix,
+  cutoutEdge = LINE_CUTOUT_EDGE,
 }: StageVisualizerProps) {
   const plan = planStageVisualizer(stage, songPattern, isDrawable);
+  const state = usePatternState();
   const shownRef = useRef<Shown>({ key: plan.key, sinceMs: null });
+  const stageRef = useRef<VisualizerStage>(stage);
   const leavingRef = useRef<{ key: VisualizerKey; atMs: number } | null>(null);
   if (shownRef.current.key !== plan.key) {
+    // Only the song's pattern arriving on the same stage is a crossfade.
+    const fade = !reducedMotion && stageRef.current === stage;
     const now = performance.now();
-    leavingRef.current = reducedMotion ? null : { key: shownRef.current.key, atMs: now };
-    shownRef.current = { key: plan.key, sinceMs: reducedMotion ? null : now };
+    leavingRef.current = fade ? { key: shownRef.current.key, atMs: now } : null;
+    shownRef.current = { key: plan.key, sinceMs: fade ? now : null };
   }
+  stageRef.current = stage;
   const leaving = leavingRef.current;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const leavingAtMs = leaving?.atMs ?? null;
@@ -109,6 +146,9 @@ export function StageVisualizer({
     row,
     area,
     clearance,
+    focus,
+    viewport,
+    state,
     beat,
     ink,
     accent,
@@ -121,11 +161,19 @@ export function StageVisualizer({
     <>
       {Leaving !== null ? (
         <Group opacity={outgoing}>
-          <Leaving {...common} opacityScale={1} testIDPrefix={`leaving-${testIDPrefix}`} />
+          <Leaving {...common} clearance={null} opacityScale={1} testIDPrefix={`leaving-${testIDPrefix}`} />
         </Group>
       ) : null}
       <Group opacity={incoming} {...({ testID: `pattern-${testIDPrefix}-${plan.key}` } as object)}>
-        <Shown {...common} opacityScale={scale} testIDPrefix={testIDPrefix} />
+        <LineCutout
+          active={plan.clearsLine}
+          edge={cutoutEdge}
+          holes={holes}
+          time={time}
+          testID={`cutout-${testIDPrefix}`}
+        >
+          <Shown {...common} opacityScale={scale} testIDPrefix={testIDPrefix} />
+        </LineCutout>
       </Group>
     </>
   );
