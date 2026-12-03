@@ -2,7 +2,9 @@ import type { BeatState } from '../../beat/types';
 import {
   ALIGN_WINDOW_MS,
   LANDING_WINDOW_MS,
+  LAST_LINE_TAIL_MS,
   OUTRO_MS,
+  isPastLastLine,
   isPastOutro,
   scheduleLine,
 } from '../lineScheduler';
@@ -143,4 +145,19 @@ test('isPastOutro is true 15s after the last line', () => {
   expect(isPastOutro(LINES, 4000 + OUTRO_MS)).toBe(false);
   expect(isPastOutro(LINES, 4000 + OUTRO_MS + 1)).toBe(true);
   expect(isPastOutro([], 999_999)).toBe(false);
+});
+
+test('isPastLastLine is true 8s after the last line starts, well before the outro', () => {
+  expect(LAST_LINE_TAIL_MS).toBeLessThan(OUTRO_MS);
+  expect(isPastLastLine(LINES, 4000 + LAST_LINE_TAIL_MS)).toBe(false);
+  expect(isPastLastLine(LINES, 4000 + LAST_LINE_TAIL_MS + 1)).toBe(true);
+  expect(isPastLastLine([], 999_999)).toBe(false);
+});
+
+test('a song recognized part-way starts on the line being sung, not on the first', () => {
+  // No previous line (a first recognition): the position alone picks the line.
+  const s = scheduleLine(LINES, 4_500, noBeat, 20_000, null);
+  expect(s.index).toBe(2);
+  expect(s.startedAtMs).toBe(20_000);
+  expect(s.isEmpty).toBe(false);
 });

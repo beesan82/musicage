@@ -54,13 +54,21 @@ const METRICS = {
   insets: { top: 47, left: 0, right: 0, bottom: 34 },
 };
 
-const app = (): ReactElement => (
+const app = (props: { controlsHoldMs?: number } = {}): ReactElement => (
   <SafeAreaProvider initialMetrics={METRICS}>
-    <MusicageApp reducedMotion />
+    <MusicageApp reducedMotion {...props} />
   </SafeAreaProvider>
 );
 
-const renderApp = () => render(app());
+const renderApp = (props: { controlsHoldMs?: number } = {}) => render(app(props));
+
+/**
+ * The controls are hidden at rest (design spec §10.2): a tap on the stage
+ * brings them up, for CONTROLS_HOLD_MS (5 s) unless the test shortens it.
+ */
+const showControls = async (screen: Awaited<ReturnType<typeof render>>) => {
+  await fireEvent.press(screen.getByTestId('immersive-toggle'));
+};
 
 const lastStageProps = (): LyricStageProps => {
   const calls = (LyricStage as unknown as jest.Mock).mock.calls;
@@ -105,7 +113,6 @@ const createEar = ({ kind = 'native', status = 'listening', emitter = createEarE
   errorMessage: null,
   earStream: emitter,
   start: jest.fn().mockResolvedValue(undefined),
-  stop: jest.fn(),
   retry: jest.fn().mockResolvedValue(undefined),
   recognizer: null,
 }) satisfies Ear;
@@ -189,6 +196,7 @@ describe('MusicageApp', () => {
     mockApp({ recognition: createRecognition({ ...IDLE_STATE, phase: 'listening' }) });
     const screen = await renderApp();
     expect(screen.getByText('MATCHING')).toBeTruthy();
+    await showControls(screen);
     expect(screen.getByRole('button', { name: '聴き取り中…' })).toBeTruthy();
 
     mockApp({ recognition: createRecognition({ ...IDLE_STATE, phase: 'resolving_lyrics' }) });
@@ -209,6 +217,7 @@ describe('MusicageApp', () => {
     await silenceThenSound(emitter);
     expect(recognition.recognize).not.toHaveBeenCalled();
 
+    await showControls(screen);
     await fireEvent.press(screen.getByRole('button', { name: '曲を読み取る' }));
     expect(recognition.recognize).toHaveBeenCalledTimes(1);
   });
@@ -219,16 +228,21 @@ describe('MusicageApp', () => {
     });
     const screen = await renderApp();
 
+    await showControls(screen);
     await fireEvent.press(screen.getByRole('button', { name: '聴き取り中…' }));
     expect(recognition.cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the recognition and microphone controls and no player controls', async () => {
+  it('offers recognition and settings in the tapped-up controls, never a microphone stop, and no player controls', async () => {
     mockApp();
     const screen = await renderApp();
+    await showControls(screen);
 
     expect(screen.getByRole('button', { name: '曲を読み取る' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'マイクを止める' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '設定' })).toBeTruthy();
+    // Design spec §10.2: there is no control to stop the microphone.
+    expect(screen.queryByRole('button', { name: /マイク/ })).toBeNull();
+    expect(screen.queryByTestId('microphone-button')).toBeNull();
     expect(screen.queryByText(nowPlayingCopy)).toBeNull();
     // The only play button is the development fixture pill, never a media player.
     const playButtons = screen.queryAllByRole('button', { name: /再生|pause|play/i });
@@ -279,6 +293,7 @@ describe('MusicageApp', () => {
       recognition: createRecognition(UNAVAILABLE_STATE),
     });
     const screen = await renderApp();
+    await showControls(screen);
 
     const button = screen.getByRole('button', { name: '曲を読み取る' });
     expect(button.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
@@ -350,6 +365,7 @@ describe('MusicageApp', () => {
     const screen = await renderApp();
     expect(screen.queryByLabelText('曲の自動読み取り')).toBeNull();
 
+    await showControls(screen);
     await fireEvent.press(screen.getByRole('button', { name: '設定' }));
     const toggle = screen.getByLabelText('曲の自動読み取り');
     expect(toggle.props.value).toBe(true);
@@ -365,26 +381,100 @@ describe('MusicageApp', () => {
     const { settings } = mockApp({ settings: createSettings(false, false) });
     const screen = await renderApp();
 
+    await showControls(screen);
     await fireEvent.press(screen.getByRole('button', { name: '設定' }));
     await fireEvent(screen.getByLabelText('曲の自動読み取り'), 'valueChange', true);
     expect(settings.update).not.toHaveBeenCalled();
   });
 
-  it('hides and restores the controls when the empty scene is tapped', async () => {
-    mockApp();
-    const screen = await renderApp();
-    const user = userEvent.setup();
+  describe('the controls come up on a tap and leave by themselves (design spec §10.2)', () => {
+    it('at rest the stage is alone: no controls are drawn', async () => {
+      mockApp();
+      const screen = await renderApp();
 
-    expect(screen.getByTestId('controls-stack').props.pointerEvents).toBe('auto');
+      expect(screen.queryByTestId('controls-stack')).toBeNull();
+      expect(screen.queryByTestId('recognize-button')).toBeNull();
+      expect(screen.queryByTestId('settings-button')).toBeNull();
+      expect(screen.getByRole('button', { name: '操作を表示' })).toBeTruthy();
+      // The wordmark and the status are part of the object's face, not controls.
+      expect(screen.getByText('MUSICAGE')).toBeTruthy();
+      expect(screen.getByTestId('lyric-stage')).toBeTruthy();
+    });
 
-    await user.press(screen.getByRole('button', { name: '操作を隠す' }));
-    await screen.findByRole('button', { name: '操作を表示' });
-    expect(screen.getByTestId('controls-stack').props.pointerEvents).toBe('none');
-    expect(screen.getByText('MUSICAGE')).toBeTruthy();
+    it('a tap on the stage shows them, and a second tap sends them away', async () => {
+      mockApp();
+      const screen = await renderApp();
+      const user = userEvent.setup();
 
-    await user.press(screen.getByRole('button', { name: '操作を表示' }));
-    await screen.findByRole('button', { name: '操作を隠す' });
-    expect(screen.getByTestId('controls-stack').props.pointerEvents).toBe('auto');
+      await user.press(screen.getByRole('button', { name: '操作を表示' }));
+      await screen.findByRole('button', { name: '操作を隠す' });
+      expect(screen.getByTestId('controls-stack').props.pointerEvents).toBe('auto');
+      expect(screen.getByTestId('recognize-button')).toBeTruthy();
+      expect(screen.getByTestId('settings-button')).toBeTruthy();
+
+      await user.press(screen.getByRole('button', { name: '操作を隠す' }));
+      await screen.findByRole('button', { name: '操作を表示' });
+      expect(screen.queryByTestId('controls-stack')).toBeNull();
+      expect(screen.getByText('MUSICAGE')).toBeTruthy();
+    });
+
+    it('they leave by themselves after the hold time', async () => {
+      mockApp();
+      const screen = await renderApp({ controlsHoldMs: 150 });
+
+      await showControls(screen);
+      expect(screen.getByTestId('controls-stack')).toBeTruthy();
+
+      await waitFor(() => expect(screen.queryByTestId('controls-stack')).toBeNull());
+      expect(screen.getByRole('button', { name: '操作を表示' })).toBeTruthy();
+    });
+
+    it('they stay while the settings sheet is open, and leave after it closes', async () => {
+      mockApp();
+      const screen = await renderApp({ controlsHoldMs: 150 });
+
+      await showControls(screen);
+      await fireEvent.press(screen.getByRole('button', { name: '設定' }));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      expect(screen.getByTestId('controls-stack')).toBeTruthy();
+      expect(screen.getByLabelText('曲の自動読み取り')).toBeTruthy();
+
+      await fireEvent.press(screen.getByRole('button', { name: '閉じる' }));
+      await waitFor(() => expect(screen.queryByTestId('controls-stack')).toBeNull());
+    });
+
+    it('a mic that is not running gets its way back there, with the reason', async () => {
+      const { ear } = mockApp({ ear: createEar({ status: 'denied' }) });
+      const screen = await renderApp();
+      // Not on the stage at rest (spec §7: failures are read only with the controls up).
+      expect(screen.queryByTestId('microphone-button')).toBeNull();
+
+      await showControls(screen);
+      expect(screen.getByText('マイクを許可すると、音に反応する映像が動きます。')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'マイクをもう一度試す' }));
+      expect(ear.retry).toHaveBeenCalledTimes(1);
+    });
+
+    it('with a synced song on stage the controls offer a re-sync, which asks for a match', async () => {
+      const synced: TimestampedLyricResult = {
+        kind: 'timestamped',
+        track,
+        lines: [{ startMs: 0, text: '夜の底で' }],
+        anchor: { offsetMs: 0, anchoredAtMonotonicMs: performance.now() },
+      };
+      const { recognition } = mockApp({
+        recognition: createRecognition({ ...IDLE_STATE, result: synced }),
+        // Auto recognition off, so the only request is the pressed one.
+        settings: createSettings(false),
+      });
+      const screen = await renderApp();
+
+      await showControls(screen);
+      await fireEvent.press(screen.getByRole('button', { name: '再同期' }));
+      expect(recognition.recognize).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('shows the fixture control in development and activates fixture playback', async () => {
@@ -470,6 +560,59 @@ describe('MusicageApp', () => {
       clockMs = 13_100; // song position 4_100 ms → line 1
       await waitFor(() => expect(synced().scheduled.index).toBe(1));
       expect(lastStageProps().nowMonotonicMs).toBe(synced().scheduled.startedAtMs);
+    });
+
+    it('follows a song change: a short gap in the middle of a recognized song asks for a match, and the stage keeps its song meanwhile', async () => {
+      // A long made-up song, so the clock stays far from its last line.
+      const result: TimestampedLyricResult = {
+        kind: 'timestamped',
+        track,
+        lines: [
+          { startMs: 0, text: '夜の底で' },
+          { startMs: 4_000, text: '走れ！' },
+          { startMs: 600_000, text: '朝の端まで' },
+        ],
+        anchor: { offsetMs: 1_000, anchoredAtMonotonicMs: 10_000 },
+      };
+      const emitter = createEarEmitter();
+      const { recognition } = mockApp({
+        ear: createEar({ emitter }),
+        recognition: createRecognition({ ...IDLE_STATE, result }),
+      });
+      await renderApp();
+
+      // Ear frames run on their own timestamps; the follower reads the clock.
+      let frameMs = 0;
+      const emit = async (level: number, forMs: number) => {
+        for (const end = frameMs + forMs; frameMs < end; frameMs += 20) {
+          clockMs += 20;
+          await act(async () => emitter.emit(frame(frameMs, level)));
+        }
+      };
+
+      // The first sound asks once, as before (the sure case).
+      await emit(0.3, 300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(1);
+
+      // Well inside the song, after the settle time: music, 2 s without sound
+      // (too short to be "the needle was lifted"), then music again.
+      clockMs = 60_000;
+      await emit(0.3, 400);
+      expect(recognition.recognize).toHaveBeenCalledTimes(1);
+      await emit(0, 2_000);
+      expect(recognition.recognize).toHaveBeenCalledTimes(1);
+      await emit(0.3, 300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(2);
+
+      // Nothing was confirmed, so the stage still shows the recognized song.
+      const { source } = lastStageProps();
+      if (source.kind !== 'synced') throw new Error(`expected a synced source, got ${source.kind}`);
+      expect(source.lines).toBe(result.lines);
+
+      // The next gap comes inside the interval: it does not ask again at once.
+      await emit(0, 2_000);
+      await emit(0.3, 300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(2);
     });
 
     it('advances the fixture from its first line to its second on the scheduler tick', async () => {
@@ -576,6 +719,7 @@ describe('MusicageApp chrome (stage F)', () => {
     });
     expect(styleOf(screen.getByText('LISTENING')).color).toBe(before.inkMuted);
 
+    await showControls(screen);
     await fireEvent.press(screen.getByTestId('fixture-control'));
     const fixture = chromeTheme(stagePalette());
     expect(fixture.ink).not.toBe(before.ink);

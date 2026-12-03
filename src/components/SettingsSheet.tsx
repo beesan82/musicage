@@ -50,7 +50,7 @@ export function SettingsSheet({
             />
           </View>
           <Text style={[styles.description, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
-            曲が終わった後や無音のあとに音が戻ったとき、自動で曲を読み取ります。
+            曲が替わったときや、無音のあとに音が戻ったとき、自動で曲を読み取ります。
           </Text>
           {patternReading === undefined ? null : (
             <View style={[styles.devBlock, { borderTopColor: theme.border }]} testID="pattern-reading">

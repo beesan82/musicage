@@ -73,6 +73,51 @@ describe('RecognitionControls', () => {
     expect(screen.getByRole('button', { name: 'もう一度読み取る' })).toBeTruthy();
   });
 
+  describe('re-sync (design spec §10.3)', () => {
+    const track = { trackId: 't', title: '架空の歌', artist: '架空の人', album: null, artworkUrl: null };
+    const synced: RecognitionViewState = {
+      ...idleState,
+      result: {
+        kind: 'timestamped',
+        track,
+        lines: [{ startMs: 0, text: '夜の底で' }],
+        anchor: { offsetMs: 0, anchoredAtMonotonicMs: 0 },
+      },
+    };
+
+    test('with a synced song on stage the button reads 再同期 and asks for a match', async () => {
+      const s = setup(synced);
+      const screen = await s.render();
+      expect(screen.queryByRole('button', { name: '曲を読み取る' })).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: '再同期' }));
+      expect(s.handlers.onRecognize).toHaveBeenCalledTimes(1);
+      expect(s.handlers.onCancel).not.toHaveBeenCalled();
+    });
+
+    test('while the re-sync is listening the button cancels, as for any match', async () => {
+      const s = setup({ ...synced, phase: 'listening' });
+      const screen = await s.render();
+      await fireEvent.press(screen.getByRole('button', { name: '聴き取り中…' }));
+      expect(s.handlers.onCancel).toHaveBeenCalledTimes(1);
+    });
+
+    test('a failed re-sync offers a retry and keeps its message', async () => {
+      const screen = await setup({ ...synced, message: RECOGNITION_COPY.match_timeout }).render();
+      expect(screen.getByText(RECOGNITION_COPY.match_timeout)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'もう一度読み取る' })).toBeTruthy();
+    });
+
+    test.each<RecognitionViewState['result']>([
+      { kind: 'plain', track, text: '夜の底で' },
+      { kind: 'instrumental', track },
+      { kind: 'lyrics_unavailable', track },
+    ])('a song the stage does not follow line by line has no sync to redo: 曲を読み取る', async (result) => {
+      const screen = await setup({ ...idleState, result }).render();
+      expect(screen.getByRole('button', { name: '曲を読み取る' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '再同期' })).toBeNull();
+    });
+  });
+
   test('unavailable shows the development build copy', async () => {
     const screen = await setup({
       ...idleState,

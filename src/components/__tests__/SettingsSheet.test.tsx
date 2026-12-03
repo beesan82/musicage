@@ -24,7 +24,7 @@ test('shows the auto-recognize switch with its value and calls onToggleAutoRecog
 
   expect(screen.getByText('設定')).toBeTruthy();
   expect(
-    screen.getByText('曲が終わった後や無音のあとに音が戻ったとき、自動で曲を読み取ります。'),
+    screen.getByText('曲が替わったときや、無音のあとに音が戻ったとき、自動で曲を読み取ります。'),
   ).toBeTruthy();
   const toggle = screen.getByLabelText('曲の自動読み取り');
   expect(toggle.props.value).toBe(true);
@@ -77,7 +77,7 @@ test('the sheet is printed from the theme (stage F)', async () => {
     fontSize: 14,
   });
   expect(
-    styleOf(screen.getByText('曲が終わった後や無音のあとに音が戻ったとき、自動で曲を読み取ります。')),
+    styleOf(screen.getByText('曲が替わったときや、無音のあとに音が戻ったとき、自動で曲を読み取ります。')),
   ).toMatchObject({ color: theme.inkMuted, fontSize: 12 });
   // iOS host props of Switch: trackColor.true → onTintColor, .false → tintColor.
   const toggle = screen.getByLabelText('曲の自動読み取り');

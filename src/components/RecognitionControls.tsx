@@ -26,13 +26,19 @@ export function RecognitionControls({
   const retries =
     !unavailable &&
     (state.phase === 'error' || state.result?.kind === 'not_recognized' || Boolean(state.message));
+  // With a synced song on stage, reading the song again is a re-sync: the same
+  // match request, whose answer re-anchors the lyric clock on the place the
+  // song is at now (or brings in another song, if that is what is playing).
+  const synced = state.result?.kind === 'timestamped';
   const label = listening
     ? '聴き取り中…'
     : resolving
       ? '歌詞を探しています…'
       : retries
         ? 'もう一度読み取る'
-        : '曲を読み取る';
+        : synced
+          ? '再同期'
+          : '曲を読み取る';
   const disabled = resolving || unavailable;
   const onPress = listening ? onCancel : onRecognize;
 

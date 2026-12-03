@@ -14,9 +14,11 @@ import { directSongByRules } from '../direction/ruleBasedDirector';
 import type { SongDirection } from '../direction/types';
 import { parseLrc } from '../recognition/lrc';
 import { SILENCE_REARM_MS } from '../recognition/autoRecognition';
+import { createSongShiftWatch } from '../recognition/songShift';
+import type { SongShiftWatch } from '../recognition/songShift';
 import { isUnsyncedKind } from '../recognition/types';
 import type { LyricLine, LyricResult, UnsyncedKind } from '../recognition/types';
-import { isPastOutro, scheduleLine } from '../sync/lineScheduler';
+import { isPastLastLine, isPastOutro, scheduleLine } from '../sync/lineScheduler';
 import type { ScheduledLine } from '../sync/lineScheduler';
 import { songPositionMs } from '../sync/lyricClock';
 import type { StageSource } from '../typesetting/LyricStage';
@@ -71,6 +73,17 @@ export interface StageInputs {
   nowMonotonicMs: number;
   /** The recognized song's clock is OUTRO_MS past its last line. */
   pastOutro: boolean;
+  /**
+   * The recognized song's clock is LAST_LINE_TAIL_MS past its last line: the
+   * lyrics are over, so a short gap now reads as the next song (design spec
+   * §10.1). False for the fixture and for a song without synced lyrics.
+   */
+  afterLyrics: boolean;
+  /**
+   * How many sustained changes of the sound the shift watch has reported
+   * since the recognized song was confirmed (songShift.ts); 0 without one.
+   */
+  shiftCount: number;
   /**
    * The current song's pattern choice for the settings sheet's development
    * readout (what it was chosen from, the key, the rules' version); null
@@ -145,6 +158,15 @@ export function useStageSource({
   // scheduler's own tick).
   const [roomQuiet, setRoomQuiet] = useState(false);
   const roomQuietRef = useRef(false);
+  // Following a song change (design spec §10.1): while a recognized song is
+  // on stage the ear subscription feeds the shift watch, and each sustained
+  // change of the sound it establishes bumps the count the app's follower
+  // reads. `shiftTrackRef` is set in render (the recognized trackId, null
+  // under the fixture) and read by the subscription.
+  const shiftWatchRef = useRef<SongShiftWatch | null>(null);
+  shiftWatchRef.current ??= createSongShiftWatch();
+  const shiftTrackRef = useRef<string | null>(null);
+  const [shiftCount, setShiftCount] = useState(0);
 
   useEffect(() => {
     const engine = engineRef.current!;
@@ -152,6 +174,7 @@ export function useStageSource({
     if (status !== 'listening') {
       engine.reset();
       profile.reset();
+      shiftWatchRef.current!.reset();
       surgeRef.current = { value: 0, atMs: Number.NaN };
       silentSinceRef.current = null;
       frozenBarRef.current = 0;
@@ -210,6 +233,19 @@ export function useStageSource({
           if (verdict.status === 'chosen') chooseRef.current(watch.id, verdict.key, watch.observer.summary());
         }
       }
+      if (
+        shiftTrackRef.current !== null &&
+        shiftWatchRef.current!.push({
+          timestampMs: frame.timestampMs,
+          energy: next.energy,
+          low: frame.low,
+          mid: frame.mid,
+          high: frame.high,
+          silence: next.silence,
+        })
+      ) {
+        setShiftCount((count) => count + 1);
+      }
       // The surge: the acoustic detection (guarded inside the profile by the
       // beat confidence, the silence hold-off and the song's history) OR the
       // accent line, on a fast-in / slow-out follower.
@@ -263,7 +299,17 @@ export function useStageSource({
   const previousRef = useRef<ScheduledLine | null>(null);
   const linesRef = useRef<readonly LyricLine[] | null>(null);
   const pastOutroRef = useRef(false);
+  const afterLyricsRef = useRef(false);
+  const [afterLyrics, setAfterLyrics] = useState(false);
   const { active, anchor: fixtureAnchor, paused } = playback;
+  // The shift watch listens to the recognized song only, and starts over with
+  // each new one (a re-anchor of the same song keeps what it has learned).
+  const shiftTrackId = active ? null : namedTrackId;
+  shiftTrackRef.current = shiftTrackId;
+  useEffect(() => {
+    shiftWatchRef.current!.reset();
+    setShiftCount(0);
+  }, [shiftTrackId]);
   // The lines on stage: the fixture's while it plays, else the recognized song's.
   const lines: readonly LyricLine[] | null = active ? FIXTURE_LINES : timedLines;
 
@@ -276,6 +322,8 @@ export function useStageSource({
     }
     if (lines === null || (!active && timedAnchor === null)) {
       pastOutroRef.current = false;
+      afterLyricsRef.current = false;
+      setAfterLyrics(false);
       setSchedule(null);
       return undefined;
     }
@@ -304,6 +352,15 @@ export function useStageSource({
           : { index: -1, startedAtMs: now, isEmpty: true }
         : scheduleLine(lines, positionMs, beatRef.current, now, previous);
       const pastOutro = outro && reportsOutro;
+      // The lyrics are over (the last line has had its tail): told to the
+      // follower, never shown. Like the outro, only for the recognized song.
+      const lyricsOver = reportsOutro && isPastLastLine(lines, positionMs);
+      // Its own state, so its edge does not rebuild the schedule (and with it
+      // the stage's source) while the line on stage stays the same.
+      if (afterLyricsRef.current !== lyricsOver) {
+        afterLyricsRef.current = lyricsOver;
+        setAfterLyrics(lyricsOver);
+      }
       const lineChanged = !sameLine(previous, next);
       if (!lineChanged && pastOutroRef.current === pastOutro) return;
       previousRef.current = next;
@@ -528,6 +585,8 @@ export function useStageSource({
     beatValues,
     nowMonotonicMs,
     pastOutro: current?.pastOutro ?? false,
+    afterLyrics: current !== null && afterLyrics,
+    shiftCount,
     patternReading,
   };
 }

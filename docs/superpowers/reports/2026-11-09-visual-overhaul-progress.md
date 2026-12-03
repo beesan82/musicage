@@ -954,3 +954,67 @@
 - 違う性格の曲（速く大きい・低音の強い・明るい・リズムの緩い・遅く静か）で、表の別の行に分かれる。
 
 **未検証**: エージェントのシェルはブロックされているので、`npm test -- --watchman=false` と `npm run typecheck` は実行していない（呼び出し側で実行して結果をここに残す）。数値の根拠のうちマイクの水準は見積りで、実機で測っていない。
+
+## 自動追従・一時的な操作層・途中からの同期（2026-12-02、ブランチ `feat/auto-follow-sync`、63e4e68 の上、佐事の指示）
+
+仕様は設計書 §10（今回新設）。§1「曲の切り替わり」と §7 の操作列の記述は §10 が上書きする。
+
+### 実施内容
+
+1. **曲が替わったら自動で追従する（§10.1）**
+   - `src/recognition/songShift.ts`（新規、純関数）: 耳の特徴量（低域 − 中域、高域 − 中域、全体の音量の dB）が、曲のこれまでの平均から持続的にずれたかを見る。無音は数えない。
+   - `src/recognition/songFollow.ts`（新規、純関数）: いつ ShazamKit に聞き直すかを決める。従来の確かな合図（`autoRecognition.ts`、無変更）を中で使い、推測の合図（短い切れ目、歌詞の後の切れ目、音の変化、歌詞の後も続く音）を足した。推測は確定から 20 秒は出さず、30 秒から倍々で 8 分まで間隔を空ける。
+   - `src/sync/lineScheduler.ts`: `isPastLastLine`（最終行の開始から 8 秒）。
+   - `src/app/useStageSource.ts`: `afterLyrics` と `shiftCount` を返す。`src/app/MusicageApp.tsx`: 従来のトリガーを追従器に差し替え。
+   - 舞台は判定では替わらない。照合中・歌詞の取得中も `useEarRecognition` が前の結果を持ち続け、別の `trackId` の結果が確定したときにだけ替わる（この部分は従来のままで、変更していない）。
+2. **操作は舞台をタップしたときだけ出す。マイク停止ボタンは削除（§10.2）**
+   - `src/app/useTransientControls.ts`（新規）: 隠れている → タップで出る → 最後に触ってから 5 秒で薄れて消える。設定シートが開いている間は消えない。
+   - `ListeningControls`: 聴いている間は何も描かない。耳が動いていないときだけ、理由の 1 行と復帰のボタンを出す。
+   - `Ear` の `stop` を無くした（`useNativeEar` / `useEar`）。バックグラウンド・エラー・割り込み・アンマウントでの内部停止は残した。Expo Go 用の `useMicrophoneAnalysis` 自身の `stop` も残っている（アプリからは見えない）。
+3. **曲の途中からの同期（§10.3）**
+   - 確かめた結果、耳モジュールはフェーズ 2 から `predictedCurrentMatchOffset`（照合に使った音の現在位置）を、その瞬間の単調時計と対にして JS に送っていた。JS は「照合位置 +（今 − 照合した時刻）」で位置を進めるので、照合後の経過（歌詞の取得時間など）は織り込み済み。**Swift は変更していない。**
+   - 足したのは、途中開始と取り直しの位置計算のテスト（`lyricClock` / `lineScheduler`）と、「再同期」（同期歌詞の曲があるとき、操作層の主ボタンの名前が「再同期」になる。することは同じ照合で、同じ曲なら同期時計を取り直す）。
+
+### 判断
+
+- 音の変化は「曲が替わった」とは扱わず、聞き直す理由にだけ使う（同じ曲の中の展開でも起きるため）。
+- 「再同期」は別のボタンを足さず、主ボタンの名前にした（同じ働きのボタンを 2 つ並べない）。
+- ワードマークと右上の状態は常駐のまま。足元の操作列の帯も空けたまま（組版の寸法を変えていない）。どちらも §10.4 で所有者の判断待ち。
+- 新しい曲の確定は照合 1 回。推測の聞き直しの失敗は、手動の失敗と同じ 1 行が操作層に残る（§10.1 の限界に記載）。
+
+### 限界（できないこと）
+
+- 無音を挟まず音の性格も似た曲へ替わると、歌詞の後の合図まで気づかない。同期歌詞の無い曲では切れ目と音の変化だけが頼り。
+- 再生速度が原曲と違うと位置は少しずつずれる。`frequencySkew` は読んでおらず、補正していない。ずれたら「再同期」か、推測の聞き直しで取り直す。
+- `predictedCurrentMatchOffset` が有限でないときだけ `matchOffset` に落ち、その場合は照合に使った音の長さの分だけ遅れる。実機で起きるかは未確認。
+- 閾値（切れ目 0.5〜4 秒、変化 6 dB / 12 dB・6 秒、間隔 30 秒〜8 分）はどれも実測していない見積り。
+
+### 既存テストの更新と理由
+
+| ファイル | 変更 | 理由 |
+| --- | --- | --- |
+| `src/app/MusicageApp.test.tsx` | 操作列に触るテストを、舞台をタップして出してから操作する形に。「タップで隠す・戻す」のテストを §10.2 の describe（6 件）に置き換え。「マイクの操作がある」を「停止が無い」に | 起動直後から操作列が見える前提が §10.2 で変わった |
+| `src/components/__tests__/ListeningControls.test.tsx` | 「聴いている間は停止ボタン」を「聴いている間・要求中は何も描かない」に | 停止ボタンの削除 |
+| `src/audio/__tests__/useNativeEar.test.tsx` | `stop` のテストを「`stop` が無い」に。「手で止めた耳は前面に戻っても再開しない」を「聴いていなかった耳は再開しない」に | `Ear.stop` の削除 |
+| `src/components/__tests__/SettingsSheet.test.tsx` | 自動読み取りの説明文 | 文言を「曲が替わったときや、無音のあとに音が戻ったとき」に変えた |
+
+`RecognitionControls` / `useStageSource` / `lineScheduler` / `lyricClock` のテストは追加だけ。`autoRecognition.test.ts` は無変更。テストの歌詞・曲名はすべて架空。
+
+### 変更ファイル
+
+- 新規: `src/recognition/songFollow.ts`、`src/recognition/songShift.ts`、`src/app/useTransientControls.ts`、`src/recognition/__tests__/songFollow.test.ts`、`src/recognition/__tests__/songShift.test.ts`、`src/app/__tests__/useTransientControls.test.tsx`
+- 変更: `src/app/MusicageApp.tsx`、`src/app/useStageSource.ts`、`src/audio/useEar.ts`、`src/audio/useNativeEar.ts`、`src/components/ListeningControls.tsx`、`src/components/RecognitionControls.tsx`、`src/components/SettingsSheet.tsx`、`src/sync/lineScheduler.ts`、`src/typesetting/layout.ts`（コメントのみ）、上の表のテスト 4 本、`src/components/__tests__/RecognitionControls.test.tsx`、`src/app/__tests__/useStageSource.test.tsx`、`src/sync/__tests__/lineScheduler.test.ts`、`src/sync/__tests__/lyricClock.test.ts`、`README.md`、設計書（§10、改定履歴、§1・§7 の注記）、この節
+- `docs/15b-design-fable.md` は今回の作業の物ではない（未追跡のまま触っていない。ステージしない）。
+
+### 実機で確認すること
+
+- アルバムを続けてかけ、曲が替わってから新しい曲の歌詞に替わるまでの時間。替わるまで前の曲の表示が崩れないこと。
+- 1 曲を通して、推測の聞き直しが何回起きるか（右上が `MATCHING` になる回数）。静かな曲・休符の多い曲で増えすぎないか。聞き直しで行が目に見えて跳ばないか。
+- 針を上げて無音 4 秒で時計に戻り、次の曲で読み取り直す従来の挙動が変わっていないこと。
+- 起動直後に操作列が出ていないこと。タップで出て約 5 秒で消える、出ている間のタップですぐ消える、設定シートを開いている間は消えない。
+- マイクを拒否した状態で、タップした操作層に理由と「マイクをもう一度試す」が出ること。通話の割り込みの後も同じ。
+- 曲の途中（1 分以上進んだ所）で読み取り、最初に出る行がそのとき歌われている行であること。±0.5 秒に収まるか。
+- 「再同期」を押して、同じ曲のまま行が合わせ直され、ドロップが再発火しないこと。
+- 推測の聞き直しが失敗した後、操作層に失敗の 1 行が残っているのが気になるか。
+
+**未検証**: エージェントのシェルはブロックされているので、`npm test -- --watchman=false` と `npm run typecheck` は実行していない。Swift は変更していないので、JS だけの変更として既存の Development Build に `npm start` で載る見込み（未確認）。

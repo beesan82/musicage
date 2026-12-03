@@ -95,6 +95,11 @@ const TOP_RESERVED = 12 + 16;
  * ListeningControls (each one button row of minHeight 48) with gap 16.
  * A message line (mic denied, recognition error) can grow the stack past
  * this; those are exceptional states and may cover the lowest row.
+ *
+ * Since design spec §10.2 the controls are only up for a few seconds after a
+ * tap, and ListeningControls only draws when the ear is not running. The
+ * band is still reserved at this height, so the controls never come up over
+ * the print area; whether to give it to the stage is left open (§10.4).
  */
 const BOTTOM_RESERVED = 18 + 48 + 16 + 48;
 /** From the caption's baseline down to the controls' top. */

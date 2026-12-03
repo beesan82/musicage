@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
+import { earLevelFromDb } from '../../audio/earLevel';
 import { createEarEmitter } from '../../audio/earStream';
 import type { EarEmitter } from '../../audio/earStream';
 import type { EarFeatures, ListeningStatus } from '../../audio/types';
@@ -209,6 +210,69 @@ describe('useStageSource', () => {
     });
     expect(syncedOf(hook.result.current).scheduled.index).toBe(0);
     expect(hook.result.current.pastOutro).toBe(false);
+  });
+
+  describe('what the song follower is told (design spec §10.1)', () => {
+    test('afterLyrics turns true 8 s after the last line starts, before the outro, without touching the line on stage', async () => {
+      clockMs = 20_000; // position 11_000 ms: on the last line (4_000), inside its tail
+      const hook = await setup();
+      const line = syncedOf(hook.result.current).scheduled;
+      expect(line.index).toBe(1);
+      expect(hook.result.current.afterLyrics).toBe(false);
+
+      clockMs = 21_100; // position 12_100 ms: past the last line + LAST_LINE_TAIL_MS
+      await waitFor(() => expect(hook.result.current.afterLyrics).toBe(true));
+      expect(hook.result.current.pastOutro).toBe(false);
+      // The stage is not told: same line, same schedule.
+      expect(syncedOf(hook.result.current).scheduled).toBe(line);
+
+      // A re-recognition that lands back inside the song clears it.
+      await hook.rerender({
+        status: 'listening',
+        playback: playbackOff,
+        result: { ...result, anchor: { offsetMs: 500, anchoredAtMonotonicMs: clockMs } },
+      });
+      expect(hook.result.current.afterLyrics).toBe(false);
+    });
+
+    test('afterLyrics stays false without a synced song', async () => {
+      const hook = await setup({ result: { kind: 'instrumental', track } });
+      clockMs = 400_000;
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      expect(hook.result.current.afterLyrics).toBe(false);
+      expect(hook.result.current.shiftCount).toBe(0);
+    });
+
+    test('shiftCount counts the sustained changes of the sound for the recognized song, and starts over with a new one', async () => {
+      const sound = (lowDb: number, midDb: number, highDb: number) => (timestampMs: number): EarFeatures => ({
+        timestampMs,
+        rms: earLevelFromDb(-50),
+        low: earLevelFromDb(lowDb),
+        mid: earLevelFromDb(midDb),
+        high: earLevelFromDb(highDb),
+      });
+      const emitFor = async (make: (t: number) => EarFeatures, fromMs: number, toMs: number) => {
+        for (let t = fromMs; t < toMs; t += 1_000) {
+          await act(async () => {
+            for (let s = t; s < t + 1_000; s += 20) emitter.emit(make(s));
+          });
+        }
+      };
+      clockMs = 10_500;
+      const hook = await setup();
+
+      // 30 s of one sound: nothing to report.
+      await emitFor(sound(-50, -55, -65), 0, 30_000);
+      expect(hook.result.current.shiftCount).toBe(0);
+
+      // The low band moves 12 dB against the mid band, and stays there.
+      await emitFor(sound(-40, -57, -67), 30_000, 50_000);
+      expect(hook.result.current.shiftCount).toBe(1);
+
+      const other: LyricResult = { kind: 'instrumental', track: { ...track, trackId: 'shazam-2' } };
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: other });
+      expect(hook.result.current.shiftCount).toBe(0);
+    });
   });
 
   describe('when the room goes quiet (the needle is lifted)', () => {

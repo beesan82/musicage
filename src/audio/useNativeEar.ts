@@ -11,8 +11,10 @@ export interface Ear {
   status: ListeningStatus;
   errorMessage: string | null;
   earStream: EarStream;
+  // There is no `stop`: the app listens for as long as it is in front (design
+  // spec §10.2). The ear still stops itself where the lifecycle needs it: in
+  // the background, on an error or an interruption, and on unmount.
   start(): Promise<void>;
-  stop(): void;
   retry(): Promise<void>;
   recognizer: EarModule | null;
 }
@@ -75,14 +77,6 @@ export function useNativeEar(module: EarModule): Ear {
   }, [module, stopNative, updateStatus]);
 
   startRef.current = start;
-
-  const stop = useCallback(() => {
-    generationRef.current += 1;
-    resumeWhenActiveRef.current = false;
-    setErrorMessage(null);
-    updateStatus('idle');
-    stopNative();
-  }, [stopNative, updateStatus]);
 
   useEffect(() => {
     const features = module.addFeaturesListener((frame) => {
@@ -153,7 +147,6 @@ export function useNativeEar(module: EarModule): Ear {
     errorMessage,
     earStream: emitter,
     start,
-    stop,
     retry: start,
     recognizer: module,
   };

@@ -9,30 +9,29 @@ interface ListeningControlsProps {
   status: ListeningStatus;
   errorMessage: string | null;
   onRetry(): void;
-  onStop(): void;
   onStart(): void;
   theme?: ChromeTheme;
 }
 
 const DENIED_COPY = 'マイクを許可すると、音に反応する映像が動きます。';
 
+/**
+ * The way back to a listening ear (design spec §10.2). The app listens from
+ * launch and there is no control to stop it, so while the ear is listening,
+ * or on its way there, this draws nothing. It only appears when the ear is
+ * not running (permission denied, a setup error or an interruption, or not
+ * started): one line saying why, and the button that starts it again.
+ */
 export function ListeningControls({
   status,
   errorMessage,
   onRetry,
-  onStop,
   onStart,
   theme = DEFAULT_CHROME_THEME,
 }: ListeningControlsProps) {
-  const isListening = status === 'listening';
+  if (status === 'listening' || status === 'requesting') return null;
+
   const isDenied = status === 'denied';
-  const isRequesting = status === 'requesting';
-  const accessibleLabel = isListening
-    ? 'マイクを止める'
-    : isDenied
-      ? 'マイクをもう一度試す'
-      : 'マイクを開始する';
-  const onPress = isListening ? onStop : isDenied ? onRetry : onStart;
   const messageStyle = [styles.message, chromeFont(theme, 'regular'), { color: theme.inkMuted }];
 
   return (
@@ -40,9 +39,8 @@ export function ListeningControls({
       {isDenied ? <Text style={messageStyle}>{DENIED_COPY}</Text> : null}
       {status === 'error' && errorMessage ? <Text style={messageStyle}>{errorMessage}</Text> : null}
       <ChromeButton
-        disabled={isRequesting}
-        label={accessibleLabel}
-        onPress={onPress}
+        label={isDenied ? 'マイクをもう一度試す' : 'マイクを開始する'}
+        onPress={isDenied ? onRetry : onStart}
         testID="microphone-button"
         theme={theme}
       />
