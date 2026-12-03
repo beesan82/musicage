@@ -157,14 +157,15 @@ describe('useNativeEar', () => {
     expect(frames.map((f) => f.timestampMs)).toEqual([0, 20, 40]);
   });
 
-  test('stop calls native stopListening and returns to idle', async () => {
+  // Design spec §10.2: nothing in the app stops the microphone by hand. The
+  // ear stops itself only where the lifecycle needs it (the tests below).
+  test('the ear offers no stop to the app', async () => {
     const { result } = await render();
     await act(() => result.current.start());
 
-    await act(async () => result.current.stop());
-
-    expect(fakeModule.stopListening).toHaveBeenCalledTimes(1);
-    expect(result.current.status).toBe('idle');
+    expect('stop' in result.current).toBe(false);
+    expect(fakeModule.stopListening).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('listening');
   });
 
   test('backgrounding stops listening and foregrounding restarts it', async () => {
@@ -180,15 +181,13 @@ describe('useNativeEar', () => {
     expect(result.current.status).toBe('listening');
   });
 
-  test('foregrounding does not restart a user-stopped ear', async () => {
+  test('foregrounding does not start an ear that was not listening when it went to the background', async () => {
     const { result } = await render();
-    await act(() => result.current.start());
-    await act(async () => result.current.stop());
 
     await act(async () => appStateListener?.('background'));
     await act(async () => appStateListener?.('active'));
 
-    expect(fakeModule.startListening).toHaveBeenCalledTimes(1);
+    expect(fakeModule.startListening).not.toHaveBeenCalled();
     expect(result.current.status).toBe('idle');
   });
 

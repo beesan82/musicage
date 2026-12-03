@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
+import { earLevelFromDb } from '../../audio/earLevel';
 import { createEarEmitter } from '../../audio/earStream';
 import type { EarEmitter } from '../../audio/earStream';
 import type { EarFeatures, ListeningStatus } from '../../audio/types';
@@ -8,6 +9,10 @@ import type { FixturePlayback } from '../../dev/fixture/useFixturePlayback';
 import { parseLrc } from '../../recognition/lrc';
 import type { LyricResult, TimestampedLyricResult, Track } from '../../recognition/types';
 import type { StageSource } from '../../typesetting/LyricStage';
+import { isVisualizerKey } from '../../visualizer/patterns';
+import { createPatternBook, memoryPatternStore } from '../../visualizer/patternStore';
+import type { PatternBook } from '../../visualizer/patternStore';
+import { PATTERN_RULES_VERSION } from '../../visualizer/selectPattern';
 import { QUIET_BEAT, useStageSource } from '../useStageSource';
 import type { StageInputs } from '../useStageSource';
 
@@ -41,6 +46,7 @@ const playbackOff: FixturePlayback = {
   playPause: noop,
   seek: noop,
   reloadDirection: noop,
+  cyclePalette: noop,
 };
 
 const frame = (timestampMs: number, level: number): EarFeatures => ({
@@ -206,6 +212,69 @@ describe('useStageSource', () => {
     expect(hook.result.current.pastOutro).toBe(false);
   });
 
+  describe('what the song follower is told (design spec §10.1)', () => {
+    test('afterLyrics turns true 8 s after the last line starts, before the outro, without touching the line on stage', async () => {
+      clockMs = 20_000; // position 11_000 ms: on the last line (4_000), inside its tail
+      const hook = await setup();
+      const line = syncedOf(hook.result.current).scheduled;
+      expect(line.index).toBe(1);
+      expect(hook.result.current.afterLyrics).toBe(false);
+
+      clockMs = 21_100; // position 12_100 ms: past the last line + LAST_LINE_TAIL_MS
+      await waitFor(() => expect(hook.result.current.afterLyrics).toBe(true));
+      expect(hook.result.current.pastOutro).toBe(false);
+      // The stage is not told: same line, same schedule.
+      expect(syncedOf(hook.result.current).scheduled).toBe(line);
+
+      // A re-recognition that lands back inside the song clears it.
+      await hook.rerender({
+        status: 'listening',
+        playback: playbackOff,
+        result: { ...result, anchor: { offsetMs: 500, anchoredAtMonotonicMs: clockMs } },
+      });
+      expect(hook.result.current.afterLyrics).toBe(false);
+    });
+
+    test('afterLyrics stays false without a synced song', async () => {
+      const hook = await setup({ result: { kind: 'instrumental', track } });
+      clockMs = 400_000;
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      expect(hook.result.current.afterLyrics).toBe(false);
+      expect(hook.result.current.shiftCount).toBe(0);
+    });
+
+    test('shiftCount counts the sustained changes of the sound for the recognized song, and starts over with a new one', async () => {
+      const sound = (lowDb: number, midDb: number, highDb: number) => (timestampMs: number): EarFeatures => ({
+        timestampMs,
+        rms: earLevelFromDb(-50),
+        low: earLevelFromDb(lowDb),
+        mid: earLevelFromDb(midDb),
+        high: earLevelFromDb(highDb),
+      });
+      const emitFor = async (make: (t: number) => EarFeatures, fromMs: number, toMs: number) => {
+        for (let t = fromMs; t < toMs; t += 1_000) {
+          await act(async () => {
+            for (let s = t; s < t + 1_000; s += 20) emitter.emit(make(s));
+          });
+        }
+      };
+      clockMs = 10_500;
+      const hook = await setup();
+
+      // 30 s of one sound: nothing to report.
+      await emitFor(sound(-50, -55, -65), 0, 30_000);
+      expect(hook.result.current.shiftCount).toBe(0);
+
+      // The low band moves 12 dB against the mid band, and stays there.
+      await emitFor(sound(-40, -57, -67), 30_000, 50_000);
+      expect(hook.result.current.shiftCount).toBe(1);
+
+      const other: LyricResult = { kind: 'instrumental', track: { ...track, trackId: 'shazam-2' } };
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: other });
+      expect(hook.result.current.shiftCount).toBe(0);
+    });
+  });
+
   describe('when the room goes quiet (the needle is lifted)', () => {
     // One long line so the song clock alone never changes the scheduled line.
     const longSong: TimestampedLyricResult = {
@@ -292,18 +361,275 @@ describe('useStageSource', () => {
     expect(syncedOf(hook.result.current).track).toEqual({ title: track.title, artist: track.artist });
   });
 
-  test('a plain-lyrics result or no result is an idle source', async () => {
-    const plain: LyricResult = { kind: 'plain', track, text: '夜の底で' };
-    const hook = await setup({ result: plain });
-    expect(hook.result.current.source).toEqual({
-      kind: 'idle',
-      direction: null,
-      track: { title: track.title, artist: track.artist },
-    });
-
-    await hook.rerender({ status: 'listening', playback: playbackOff, result: null });
+  test('no result is an idle source without a track', async () => {
+    const hook = await setup({ result: null });
     expect(hook.result.current.source).toEqual({ kind: 'idle', direction: null, track: null });
     expect(hook.result.current.pastOutro).toBe(false);
+  });
+
+  describe('a recognized song the stage cannot follow (no synced lyrics)', () => {
+    // Plain text with nothing printable stays the nameplate (printable plain
+    // text gets the lyric sheet: see the describe below).
+    const plain: LyricResult = { kind: 'plain', track, text: ' \n\n　\n' };
+    const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
+    const instrumental: LyricResult = { kind: 'instrumental', track };
+    const unsyncedOf = (inputs: StageInputs) => {
+      const { source } = inputs;
+      if (source.kind !== 'unsynced') throw new Error(`expected an unsynced source, got ${source.kind}`);
+      return source;
+    };
+
+    test.each([
+      ['plain', plain],
+      ['lyrics_unavailable', unavailable],
+      ['instrumental', instrumental],
+    ] as const)('a %s result is an unsynced source: the nameplate with its reason', async (reason, result) => {
+      clockMs = 10_500;
+      const hook = await setup({ result });
+      const source = unsyncedOf(hook.result.current);
+      expect(source.reason).toBe(reason);
+      expect(source.track).toEqual({ title: track.title, artist: track.artist });
+      // A song without lines still gets a direction (palette, texture) from its seed.
+      expect(source.direction.lines).toHaveLength(0);
+      expect(source.direction.palette.background).toMatch(/^#/);
+      expect(source.dropAtMs).toBe(10_500);
+      expect(hook.result.current.pastOutro).toBe(false);
+    });
+
+    test('the render in which the result arrives is idle with the track; the nameplate follows with the drop', async () => {
+      const hook = await setup({ result: null });
+      expect(hook.result.current.source.kind).toBe('idle');
+
+      clockMs = 10_500;
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: plain });
+      expect(unsyncedOf(hook.result.current).dropAtMs).toBe(10_500);
+
+      // The first source for the song is idle (the stage takes the idle glyphs
+      // a drop scatters from that render); no unsynced source ever lacks the drop.
+      const first = sources.find((s) => s.kind !== 'idle' || s.track !== null);
+      expect(first).toEqual({
+        kind: 'idle',
+        direction: expect.objectContaining({ lines: [] }),
+        track: { title: track.title, artist: track.artist },
+      });
+      for (const s of sources) {
+        if (s.kind === 'unsynced') expect(s.dropAtMs).toBe(10_500);
+      }
+    });
+
+    test('the same trackId recognized again (or re-resolved) does not fire the drop again', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plain });
+      expect(unsyncedOf(hook.result.current).dropAtMs).toBe(10_500);
+
+      clockMs = 20_000;
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: unavailable });
+      expect(unsyncedOf(hook.result.current).dropAtMs).toBe(10_500);
+      expect(unsyncedOf(hook.result.current).reason).toBe('lyrics_unavailable');
+
+      // Losing the song and finding the same one again: still no new drop.
+      clockMs = 30_000;
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: { kind: 'not_recognized' } });
+      expect(hook.result.current.source).toEqual({ kind: 'idle', direction: null, track: null });
+      clockMs = 40_000;
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: plain });
+      expect(unsyncedOf(hook.result.current).dropAtMs).toBe(10_500);
+    });
+
+    test('a different song without lyrics fires its own drop', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plain });
+
+      clockMs = 20_000;
+      const other: LyricResult = { kind: 'lyrics_unavailable', track: { ...track, trackId: 'shazam-2', title: '別の歌' } };
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: other });
+      const source = unsyncedOf(hook.result.current);
+      expect(source.dropAtMs).toBe(20_000);
+      expect(source.track).toEqual({ title: '別の歌', artist: track.artist });
+    });
+
+    test('the fixture wins over the nameplate while it is active, and the nameplate returns when it stops', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plain });
+      expect(hook.result.current.source.kind).toBe('unsynced');
+
+      const playing: FixturePlayback = {
+        ...playbackOff,
+        active: true,
+        anchor: { offsetMs: 2_500, anchoredAtMonotonicMs: clockMs },
+      };
+      await hook.rerender({ status: 'listening', playback: playing, result: plain });
+      expect(syncedOf(hook.result.current).track).toEqual(FIXTURE_TRACK);
+      // Never the nameplate under the fixture, not even before its first tick:
+      // from the fixture's start on, every source is the fixture's or idle.
+      const fixtureFrom = sources.findIndex((s) => s.kind === 'synced');
+      expect(fixtureFrom).toBeGreaterThan(0);
+      for (const s of sources.slice(fixtureFrom)) expect(s.kind).not.toBe('unsynced');
+      // Between the nameplate and the fixture's first line there is at most an idle render.
+      expect(sources[fixtureFrom - 1]!.kind === 'unsynced' || sources[fixtureFrom - 1]!.kind === 'idle').toBe(true);
+
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: plain });
+      expect(unsyncedOf(hook.result.current).reason).toBe('plain');
+    });
+
+    test('a room quiet for SILENCE_REARM_MS hands the nameplate to idle with the track; sound brings it back without a new drop', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plain });
+      expect(unsyncedOf(hook.result.current).dropAtMs).toBe(10_500);
+      /** Frames every 50 ms on the mocked clock (10_000 + t), from `fromMs` for `forMs`. */
+      const emitFor = async (fromMs: number, forMs: number, level: number) => {
+        for (let t = fromMs; t <= fromMs + forMs; t += 50) {
+          clockMs = 10_000 + t;
+          await act(async () => emitter.emit(frame(clockMs, level)));
+        }
+      };
+
+      // 3.5 s of silence: the nameplate stays (its meter lies at the base and
+      // its title stands still on the stage side).
+      await emitFor(1_000, 3_500, 0);
+      expect(unsyncedOf(hook.result.current).reason).toBe('plain');
+
+      // Past SILENCE_REARM_MS: idle, still captioned with the song.
+      await emitFor(4_550, 600, 0);
+      expect(hook.result.current.source).toEqual({
+        kind: 'idle',
+        direction: expect.objectContaining({ lines: [] }),
+        track: { title: track.title, artist: track.artist },
+      });
+
+      // Sound returns: the same song's nameplate, with the drop it already had.
+      await emitFor(5_200, 200, 0.3);
+      const back = unsyncedOf(hook.result.current);
+      expect(back.reason).toBe('plain');
+      expect(back.dropAtMs).toBe(10_500);
+    });
+
+    test('leaving listening never hides the nameplate (the quiet rule needs the ear)', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plain });
+      await hook.rerender({ status: 'idle', playback: playbackOff, result: plain });
+      expect(unsyncedOf(hook.result.current).reason).toBe('plain');
+    });
+
+    test('the band values keep flowing to the shared values while the nameplate is on stage', async () => {
+      const hook = await setup({ result: plain });
+      expect(hook.result.current.source.kind).toBe('unsynced');
+      const values = hook.result.current.beatValues;
+      for (let i = 0; i < 45; i += 1) {
+        await act(async () => emitter.emit(frame(i * 20, 0.1)));
+      }
+      expect(values.low.value).toBeCloseTo(0.1, 5);
+      await act(async () => emitter.emit({ timestampMs: 890, rms: 0.1, low: 0.1, mid: 0.9, high: 0.8 }));
+      expect(values.mid.value).toBeGreaterThan(0.35);
+      expect(values.high.value).toBeGreaterThan(0.3);
+    });
+  });
+
+  describe('a recognized song with plain lyrics only: the lyric sheet (design spec §7, 2026-11-10)', () => {
+    // Fictional text, written for these tests.
+    const SHEET_TEXT = '灯のない部屋\n針を下ろす\n\n\n回る黒い円';
+    const plainSheet: LyricResult = { kind: 'plain', track, text: SHEET_TEXT };
+    const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
+    const plainOf = (inputs: StageInputs) => {
+      const { source } = inputs;
+      if (source.kind !== 'plain') throw new Error(`expected a plain source, got ${source.kind}`);
+      return source;
+    };
+
+    test('printable plain text is a plain source carrying the text, the track, a direction and the drop', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plainSheet });
+      const source = plainOf(hook.result.current);
+      expect(source.text).toBe(SHEET_TEXT);
+      expect(source.track).toEqual({ title: track.title, artist: track.artist });
+      // The text is not material for the direction: no line directions, the
+      // palette from the song's seed as for any song without synced lines.
+      expect(source.direction.lines).toHaveLength(0);
+      expect(source.direction.palette.background).toMatch(/^#/);
+      expect(source.dropAtMs).toBe(10_500);
+      expect(hook.result.current.pastOutro).toBe(false);
+    });
+
+    test('the render in which the result arrives is idle with the track; the sheet follows with the drop', async () => {
+      const hook = await setup({ result: null });
+      clockMs = 10_500;
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: plainSheet });
+      expect(plainOf(hook.result.current).dropAtMs).toBe(10_500);
+      const first = sources.find((s) => s.kind !== 'idle' || s.track !== null);
+      expect(first).toEqual({
+        kind: 'idle',
+        direction: expect.objectContaining({ lines: [] }),
+        track: { title: track.title, artist: track.artist },
+      });
+      for (const s of sources) if (s.kind === 'plain') expect(s.dropAtMs).toBe(10_500);
+    });
+
+    test('plain ⇄ no lyrics for the same trackId swaps sheet and nameplate without a new drop', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plainSheet });
+      clockMs = 20_000;
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: unavailable });
+      expect(hook.result.current.source).toMatchObject({ kind: 'unsynced', reason: 'lyrics_unavailable', dropAtMs: 10_500 });
+      clockMs = 30_000;
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: plainSheet });
+      expect(plainOf(hook.result.current).dropAtMs).toBe(10_500);
+    });
+
+    test('a synced song replaced by another song with plain lyrics fires that song’s drop', async () => {
+      clockMs = 10_500;
+      const hook = await setup();
+      expect(syncedOf(hook.result.current).scheduled.index).toBe(0);
+      clockMs = 20_000;
+      const other: LyricResult = { kind: 'plain', track: { ...track, trackId: 'shazam-2', title: '別の歌' }, text: '別の部屋' };
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: other });
+      const source = plainOf(hook.result.current);
+      expect(source.dropAtMs).toBe(20_000);
+      expect(source.track.title).toBe('別の歌');
+    });
+
+    test('a quiet room hands the sheet to idle with the track; sound brings it back without a new drop', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plainSheet });
+      const emitFor = async (fromMs: number, forMs: number, level: number) => {
+        for (let t = fromMs; t <= fromMs + forMs; t += 50) {
+          clockMs = 10_000 + t;
+          await act(async () => emitter.emit(frame(clockMs, level)));
+        }
+      };
+      await emitFor(1_000, 4_150, 0);
+      expect(hook.result.current.source).toEqual({
+        kind: 'idle',
+        direction: expect.objectContaining({ lines: [] }),
+        track: { title: track.title, artist: track.artist },
+      });
+      await emitFor(5_200, 200, 0.3);
+      expect(plainOf(hook.result.current).dropAtMs).toBe(10_500);
+    });
+
+    test('the fixture wins over the sheet while it is active', async () => {
+      clockMs = 10_500;
+      const hook = await setup({ result: plainSheet });
+      const playing: FixturePlayback = {
+        ...playbackOff,
+        active: true,
+        anchor: { offsetMs: 2_500, anchoredAtMonotonicMs: clockMs },
+      };
+      await hook.rerender({ status: 'listening', playback: playing, result: plainSheet });
+      expect(syncedOf(hook.result.current).track).toEqual(FIXTURE_TRACK);
+      const fixtureFrom = sources.findIndex((s) => s.kind === 'synced');
+      for (const s of sources.slice(fixtureFrom)) expect(s.kind).not.toBe('plain');
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: plainSheet });
+      expect(plainOf(hook.result.current).text).toBe(SHEET_TEXT);
+    });
+
+    test('the sheet never feeds the accent line of the surge', async () => {
+      const hook = await setup({ result: plainSheet });
+      expect(hook.result.current.source.kind).toBe('plain');
+      for (let i = 0; i < 30; i += 1) {
+        await act(async () => emitter.emit(frame(i * 20, 0)));
+      }
+      expect(hook.result.current.beatValues.surge.value).toBe(0);
+    });
   });
 
   test('ear frames drive the beat without re-rendering per frame: a hit publishes at once, a steady bed at most every 60 ms', async () => {
@@ -339,6 +665,9 @@ describe('useStageSource', () => {
     expect(values.low.value).toBeCloseTo(0.1, 5);
     expect(values.mid.value).toBeCloseTo(0.1, 5);
     expect(values.confidence.value).toBe(published.confidence);
+    // The room is audible, so the lamp's silence flag is down.
+    expect(published.silence).toBe(false);
+    expect(values.silence.value).toBe(0);
 
     // 10 ms after the last frame (50 ms after the last publish): no new pulse
     // head (rms and low are flat, and mid/high never drive onsets), so the
@@ -560,11 +889,137 @@ describe('useStageSource', () => {
     await act(async () => emitter.emit(frame(900, 0.9)));
     expect(hook.result.current.beat.pulse).toBeGreaterThan(0.5);
 
+    expect(hook.result.current.beatValues.silence.value).toBe(0);
+
     await hook.rerender({ status: 'idle', playback: playbackOff, result: null });
     expect(hook.result.current.beat).toBe(QUIET_BEAT);
+    expect(hook.result.current.beatValues.silence.value).toBe(1);
 
     // Frames that still arrive while not listening are ignored.
     await act(async () => emitter.emit(frame(920, 0.9)));
     expect(hook.result.current.beat).toBe(QUIET_BEAT);
+  });
+
+  describe('the song’s visualizer pattern (design spec §9.1, §9.4 decided 2026-11-16)', () => {
+    // A song without synced lyrics: its nameplate stays on while time passes.
+    const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
+    const other: LyricResult = { kind: 'lyrics_unavailable', track: { ...track, trackId: 'shazam-2', title: '別の歌' } };
+    const setupWith = (patternBook: PatternBook, initial: LyricResult | null = unavailable) =>
+      renderHook(
+        (props: Props): StageInputs => useStageSource({ earStream: emitter, ...props, patternBook }),
+        { initialProps: { status: 'listening', playback: playbackOff, result: initial } as Props },
+      );
+    /** The pattern the source carries; undefined for idle (the clock is always `bars`). */
+    const patternOf = (inputs: StageInputs) =>
+      inputs.source.kind === 'idle' ? undefined : (inputs.source.pattern ?? null);
+    /** Sound for `forMs` from `fromMs` (song time from 10 s), 50 ms frames, a second per act. */
+    const emitSound = async (fromMs: number, forMs: number) => {
+      for (let t = fromMs; t < fromMs + forMs; t += 1000) {
+        await act(async () => {
+          for (let s = t; s < t + 1000 && s < fromMs + forMs; s += 50) {
+            clockMs = 10_000 + s;
+            emitter.emit(frame(clockMs, 0.3));
+          }
+        });
+      }
+    };
+
+    test('`bars` (no pattern) until the song has been heard for 8 s, then one pattern, chosen once', async () => {
+      const store = memoryPatternStore();
+      const book = createPatternBook(store);
+      const hook = await setupWith(book);
+      expect(patternOf(hook.result.current)).toBeNull();
+
+      await emitSound(0, 5_000);
+      expect(patternOf(hook.result.current)).toBeNull();
+
+      await emitSound(5_000, 7_000);
+      const key = patternOf(hook.result.current);
+      expect(isVisualizerKey(key)).toBe(true);
+
+      // More sound of the same song never changes it.
+      await emitSound(12_000, 3_000);
+      expect(patternOf(hook.result.current)).toBe(key);
+    });
+
+    test('only the key is stored, by trackId', async () => {
+      const store = memoryPatternStore();
+      const hook = await setupWith(createPatternBook(store));
+      await emitSound(0, 12_000);
+      const key = patternOf(hook.result.current);
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(JSON.parse(store.saved!)).toEqual({ version: PATTERN_RULES_VERSION, patterns: { [track.trackId]: key } });
+      // Nothing else: no feature values, no title, no artist.
+      expect(store.saved).not.toContain(track.title);
+      expect(store.saved).not.toMatch(/bpm|energy|low|mid|high|confidence/);
+    });
+
+    test('the same song recognized again (in the session, or after a restart) gets the same pattern at once', async () => {
+      const store = memoryPatternStore();
+      const book = createPatternBook(store);
+      const hook = await setupWith(book);
+      await emitSound(0, 12_000);
+      const key = patternOf(hook.result.current);
+      expect(isVisualizerKey(key)).toBe(true);
+
+      // Lost, then recognized again: the same pattern, without a new window.
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: { kind: 'not_recognized' } });
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: unavailable });
+      expect(patternOf(hook.result.current)).toBe(key);
+      await hook.unmount();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      // A restart: a new book over the same store, the same song, no sound yet.
+      const restarted = await setupWith(createPatternBook(store));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(patternOf(restarted.result.current)).toBe(key);
+    });
+
+    test('the development readout: nothing while observing, then the summary, the key and the rules’ version; a recalled key has no summary', async () => {
+      const store = memoryPatternStore();
+      const hook = await setupWith(createPatternBook(store));
+      expect(hook.result.current.patternReading).toBeNull();
+      await emitSound(0, 12_000);
+      const key = patternOf(hook.result.current);
+      const reading = hook.result.current.patternReading!;
+      expect(reading.key).toBe(key);
+      expect(reading.version).toBe(PATTERN_RULES_VERSION);
+      // What the frames carried (every level 0.3), as the rules saw it.
+      expect(reading.summary!.energy).toBeGreaterThan(0);
+      expect(reading.summary!.low).toBeCloseTo(0.3, 6);
+      await hook.unmount();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+      // After a restart the key comes from the store, which keeps no feature values.
+      const restarted = await setupWith(createPatternBook(store));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(restarted.result.current.patternReading).toEqual({ key, version: PATTERN_RULES_VERSION, summary: null });
+    });
+
+    test('a different song starts again from `bars`', async () => {
+      const book = createPatternBook(memoryPatternStore());
+      const hook = await setupWith(book);
+      await emitSound(0, 12_000);
+      expect(isVisualizerKey(patternOf(hook.result.current))).toBe(true);
+
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: other });
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(patternOf(hook.result.current)).toBeNull();
+    });
+
+    test('a room without sound never chooses (silent frames do not count)', async () => {
+      const store = memoryPatternStore();
+      const hook = await setupWith(createPatternBook(store));
+      for (let t = 0; t < 12_000; t += 1000) {
+        await act(async () => {
+          for (let s = t; s < t + 1000; s += 50) {
+            clockMs = 10_000 + s;
+            emitter.emit(frame(clockMs, 0));
+          }
+        });
+      }
+      expect(hook.result.current.source.kind === 'idle' || patternOf(hook.result.current) === null).toBe(true);
+      expect(store.saved).toBeNull();
+    });
   });
 });

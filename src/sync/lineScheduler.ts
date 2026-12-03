@@ -56,6 +56,17 @@ export function scheduleLine(
   return { index, startedAtMs: nowMonotonicMs, isEmpty: text.trim() === '', landsAtMs };
 }
 
+/**
+ * How long after the last line's start the lyrics count as over (design spec
+ * §10.1): from here a short gap followed by sound reads as the next song.
+ */
+export const LAST_LINE_TAIL_MS = 8_000;
+
+export function isPastLastLine(lines: readonly LyricLine[], positionMs: number): boolean {
+  const last = lines[lines.length - 1];
+  return last !== undefined && positionMs > last.startMs + LAST_LINE_TAIL_MS;
+}
+
 export function isPastOutro(lines: readonly LyricLine[], positionMs: number): boolean {
   const last = lines[lines.length - 1];
   return last !== undefined && positionMs > last.startMs + OUTRO_MS;
