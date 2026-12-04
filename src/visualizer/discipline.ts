@@ -1,0 +1,114 @@
+// The rules every visualizer pattern keeps (design spec §9.1 "反応の強さ" and
+// "輝度の規律"): how strongly it answers the bands, and how much light it may
+// put on the screen. The patterns draw thin lines and dots in the ink (the
+// accent only for a beat's local flash), never a bright surface, so the light
+// they add is bounded by their inked area. Each pattern states that area as a
+// VisualizerBudget (its worst case: every element at full size and opacity)
+// and lightBudgetOf turns it into the screen-average contribution the spec
+// caps, so the caps are checked by the tests rather than by eye.
+
+import { earLevelDb } from '../audio/earLevel';
+
+/**
+ * The reaction strength (`VIZ_GAIN`) on the scale of the approved mock's
+ * "反応" slider. Every pattern reads the bands through vizReading at this
+ * gain, the clock's `bars` included (decided 2026-11-16).
+ */
+export const VIZ_GAIN = 1.15;
+/**
+ * The reach mapping (revised 2026-11-23 after the build 15a review): at
+ * VIZ_GAIN a band at VIZ_FLOOR_DB dBFS stands at the base and one at
+ * VIZ_FLOOR_DB + VIZ_SPAN_DB at full reach, linear in dB between. The floor
+ * is 4 dB over the beat's silence level (SILENCE_RMS ≈ −72 dBFS), so the
+ * noise of a room that is only just not silent leaves the row at its base;
+ * the top is where loud music's bands go, so ordinary music moves through the
+ * middle of the travel instead of pinning the top. 1/30 of the travel per dB
+ * is about 2.4 × the old meter's slope at a band of −50 dBFS (the mock's
+ * 1.15 against the old 0.45 asked for about 2.6 ×).
+ */
+export const VIZ_FLOOR_DB = -68;
+/** The dB the travel spans at VIZ_GAIN. */
+export const VIZ_SPAN_DB = 30;
+
+/** Opacity cap of a foot pattern's elements (the band meter's 0.7). */
+export const FOOT_OPACITY_MAX = 0.7;
+/** Opacity cap of a back pattern's elements. */
+export const BACK_OPACITY_MAX = 0.45;
+/** What a pattern may add to the screen's mean level at all times, in 1/255. */
+export const STEADY_LIGHT_MAX_255 = 3;
+/** What a beat's flash may add on top, in 1/255. */
+export const FLASH_LIGHT_MAX_255 = 2;
+/** The share of the screen one flash may touch. */
+export const FLASH_AREA_MAX_FRACTION = 0.1;
+
+/**
+ * How steep a gain makes the reach against VIZ_GAIN's (1 at VIZ_GAIN; the
+ * slider scales the dB slope from the floor). A broken gain answers nothing.
+ */
+export function vizGainScale(gain: number): number {
+  'worklet';
+  if (!Number.isFinite(gain) || gain <= 0) return 0;
+  return gain / VIZ_GAIN;
+}
+
+/**
+ * A band reading (the ear's 0..1, earLevel.ts) as a pattern answers it at
+ * `gain`: back to dBFS, then (dB − VIZ_FLOOR_DB) / VIZ_SPAN_DB × the gain's
+ * scale, clamped to 0..1, so a loud band saturates instead of overshooting.
+ * The same mapping for every pattern and every stage. A reading that is not
+ * a number answers nothing; +∞ is full.
+ */
+export function vizReading(band: number, gain: number = VIZ_GAIN): number {
+  'worklet';
+  const scale = vizGainScale(gain);
+  if (scale <= 0) return 0;
+  if (band === Infinity) return 1;
+  if (!(band > 0)) return 0;
+  const v = ((earLevelDb(band) - VIZ_FLOOR_DB) / VIZ_SPAN_DB) * scale;
+  if (!Number.isFinite(v)) return v === Infinity ? 1 : 0;
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/**
+ * A pattern's worst case on one stage, in px² of ink × opacity: what it
+ * always may show (every element at its full reach) and what one beat's flash
+ * adds (with the flash's own area, for the 10% rule).
+ */
+export interface VisualizerBudget {
+  /** Σ area × opacity of everything drawn, at full reach. */
+  steadyInk: number;
+  /** Area a flash lights, px². */
+  flashArea: number;
+  /** Σ area × opacity a flash adds, at its peak. */
+  flashInk: number;
+}
+
+export interface LightBudget {
+  /** Contribution to the screen's mean level, in 1/255, if the ink were white on black. */
+  steady255: number;
+  flash255: number;
+  /** Share of the screen one flash touches. */
+  flashFraction: number;
+  /** Within every cap above. */
+  ok: boolean;
+}
+
+/**
+ * A budget against the screen: the contribution assumes white ink on a black
+ * ground (an upper bound for any palette, the ink is never brighter).
+ */
+export function lightBudgetOf(budget: VisualizerBudget, screenWidth: number, screenHeight: number): LightBudget {
+  const screen = Math.max(1, screenWidth * screenHeight);
+  const steady255 = (255 * budget.steadyInk) / screen;
+  const flash255 = (255 * budget.flashInk) / screen;
+  const flashFraction = budget.flashArea / screen;
+  return {
+    steady255,
+    flash255,
+    flashFraction,
+    ok:
+      steady255 <= STEADY_LIGHT_MAX_255 &&
+      flash255 <= FLASH_LIGHT_MAX_255 &&
+      flashFraction <= FLASH_AREA_MAX_FRACTION,
+  };
+}

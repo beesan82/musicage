@@ -14,19 +14,29 @@ import { directSongByRules } from '../direction/ruleBasedDirector';
 import type { SongDirection } from '../direction/types';
 import { parseLrc } from '../recognition/lrc';
 import { SILENCE_REARM_MS } from '../recognition/autoRecognition';
-import type { LyricLine, LyricResult } from '../recognition/types';
+import { isUnsyncedKind } from '../recognition/types';
+import type { LyricLine, LyricResult, UnsyncedKind } from '../recognition/types';
 import { isPastOutro, scheduleLine } from '../sync/lineScheduler';
 import type { ScheduledLine } from '../sync/lineScheduler';
 import { songPositionMs } from '../sync/lyricClock';
 import type { StageSource } from '../typesetting/LyricStage';
 import type { IdleTrack } from '../typesetting/idleComposition';
+import { plainParagraphs } from '../typesetting/plainSheet';
 import { useBeatSharedValues } from '../typesetting/useBeatSharedValues';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
+import type { VisualizerKey } from '../visualizer/patterns';
+import { createPatternBook, memoryPatternStore } from '../visualizer/patternStore';
+import type { PatternBook } from '../visualizer/patternStore';
+import type { PatternReading } from '../visualizer/patternReading';
+import { createPatternObserver, PATTERN_RULES_VERSION } from '../visualizer/selectPattern';
+import type { AcousticSummary, PatternObserver } from '../visualizer/selectPattern';
 
 const SCHEDULER_INTERVAL_MS = 50;
 /** A steady bed publishes the beat at most this often; a new pulse head at once. */
 export const BEAT_PUBLISH_MS = 60;
 const FIXTURE_LINES = parseLrc(FIXTURE_LRC);
+/** The fixture's place among the chosen patterns: kept for the session, never in the book. */
+const FIXTURE_PATTERN_ID = 'fixture';
 
 export const QUIET_BEAT: BeatState = {
   bpm: null,
@@ -45,6 +55,12 @@ export interface StageSourceInput {
   status: ListeningStatus;
   playback: FixturePlayback;
   result: LyricResult | null;
+  /**
+   * Where the songs' chosen visualizer patterns are remembered (the app
+   * passes the device's book); without one, the hook keeps them for its own
+   * lifetime only.
+   */
+  patternBook?: PatternBook;
 }
 
 export interface StageInputs {
@@ -55,6 +71,12 @@ export interface StageInputs {
   nowMonotonicMs: number;
   /** The recognized song's clock is OUTRO_MS past its last line. */
   pastOutro: boolean;
+  /**
+   * The current song's pattern choice for the settings sheet's development
+   * readout (what it was chosen from, the key, the rules' version); null
+   * while there is no song or it is still observed.
+   */
+  patternReading: PatternReading | null;
 }
 
 interface Schedule {
@@ -70,7 +92,9 @@ const sameLine = (a: ScheduledLine | null, b: ScheduledLine) =>
 /**
  * Everything the lyric stage needs from the app: the beat (one engine fed by
  * the ear stream), the source (the fixture song while it plays, else the
- * recognized song synced to its ShazamKit anchor, else idle), and the
+ * recognized song synced to its ShazamKit anchor, else a recognized song
+ * with plain lyrics only as a `plain` lyric sheet, else a recognized song
+ * without synced lyrics as an `unsynced` nameplate, else idle), and the
  * `performance.now()` clock the scheduled line is on. Ear frames never
  * re-render on their own: the beat is published at once on a new pulse head
  * and otherwise at most every BEAT_PUBLISH_MS; per-frame motion stays in
@@ -81,9 +105,17 @@ export function useStageSource({
   status,
   playback,
   result,
+  patternBook,
 }: StageSourceInput): StageInputs {
   const engineRef = useRef<BeatEngine | null>(null);
   engineRef.current ??= createBeatEngine();
+  const sessionBookRef = useRef<PatternBook | null>(null);
+  const book = patternBook ?? (sessionBookRef.current ??= createPatternBook(memoryPatternStore()));
+  // The song's visualizer pattern (design spec §9.1): while a confirmed song
+  // has none yet, the ear subscription feeds its observer; the verdict goes
+  // to `choose` (set below, read by the subscription without resubscribing).
+  const watchRef = useRef<{ id: string; observer: PatternObserver } | null>(null);
+  const chooseRef = useRef<(id: string, key: VisualizerKey, summary: AcousticSummary) => void>(() => {});
   // The surge (design spec §4): the acoustic profile of the song so far, OR'd
   // with the accent line on stage, smoothed, written to `beatValues.surge`
   // on every ear frame. The accent flag is set in render and read by the ear
@@ -107,6 +139,12 @@ export function useStageSource({
   // performance.now() when the computed beat last turned silent; null while
   // there is sound (or the ear is not listening).
   const silentSinceRef = useRef<number | null>(null);
+  // The room has been silent for SILENCE_REARM_MS (the needle was lifted).
+  // State, flipped only on its edges by the ear subscription: the nameplate
+  // gives way to idle while it holds (a synced line does the same through the
+  // scheduler's own tick).
+  const [roomQuiet, setRoomQuiet] = useState(false);
+  const roomQuietRef = useRef(false);
 
   useEffect(() => {
     const engine = engineRef.current!;
@@ -117,11 +155,14 @@ export function useStageSource({
       surgeRef.current = { value: 0, atMs: Number.NaN };
       silentSinceRef.current = null;
       frozenBarRef.current = 0;
+      roomQuietRef.current = false;
+      setRoomQuiet(false);
       beatValues.write(
         { timestampMs: performance.now(), rms: 0, low: 0, mid: 0, high: 0 },
         QUIET_BEAT,
       );
       beatValues.surge.value = 0;
+      beatValues.silence.value = 1;
       setBeat(QUIET_BEAT);
       return undefined;
     }
@@ -141,10 +182,34 @@ export function useStageSource({
       } else {
         silentSinceRef.current ??= performance.now();
       }
+      const silentSince = silentSinceRef.current;
+      const quiet = silentSince !== null && performance.now() - silentSince >= SILENCE_REARM_MS;
+      if (quiet !== roomQuietRef.current) {
+        roomQuietRef.current = quiet;
+        setRoomQuiet(quiet);
+      }
       const next = raw.silence ? { ...raw, bar: frozenBarRef.current } : raw;
       // Every frame reaches the shared values before the throttled publish:
       // worklets derive the continuous beat from them without re-rendering.
       beatValues.write(frame, next);
+      beatValues.silence.value = next.silence ? 1 : 0;
+      const watch = watchRef.current;
+      if (watch !== null) {
+        const verdict = watch.observer.push({
+          timestampMs: frame.timestampMs,
+          bpm: next.bpm,
+          confidence: next.confidence,
+          energy: next.energy,
+          low: frame.low,
+          mid: frame.mid,
+          high: frame.high,
+          silence: next.silence,
+        });
+        if (verdict.status !== 'observing') {
+          watchRef.current = null;
+          if (verdict.status === 'chosen') chooseRef.current(watch.id, verdict.key, watch.observer.summary());
+        }
+      }
       // The surge: the acoustic detection (guarded inside the profile by the
       // beat confidence, the silence hold-off and the song's history) OR the
       // accent line, on a fast-in / slow-out follower.
@@ -178,10 +243,21 @@ export function useStageSource({
   const timed = result?.kind === 'timestamped' ? result : null;
   const timedLines = timed?.lines ?? null;
   const timedAnchor = timed?.anchor ?? null;
-  const timedTrackId = timed?.track.trackId ?? null;
   const named = result !== null && result.kind !== 'not_recognized' ? result.track : null;
+  const namedTrackId = named?.trackId ?? null;
   const title = named?.title ?? null;
   const artist = named?.artist ?? null;
+  // A confirmed track the stage cannot follow: plain text only, an
+  // instrumental record, or no record. It gets the nameplate, not idle.
+  const unsyncedKind: UnsyncedKind | null =
+    result !== null && isUnsyncedKind(result.kind) ? result.kind : null;
+  // Plain lyrics with something printable get the lyric sheet instead (design
+  // spec §7, 2026-11-10); blank text stays the nameplate.
+  const plainText = result?.kind === 'plain' ? result.text : null;
+  const printablePlain = useMemo(
+    () => (plainText !== null && plainParagraphs(plainText).length > 0 ? plainText : null),
+    [plainText],
+  );
 
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const previousRef = useRef<ScheduledLine | null>(null);
@@ -250,43 +326,120 @@ export function useStageSource({
   const current = schedule !== null && schedule.lines === lines ? schedule : null;
 
   // The recognition drop (design spec §7): fires once when a song is confirmed,
-  // i.e. when the synced track is a new trackId. A re-anchor of the same
+  // i.e. when the recognized track (synced or not: a song without lyrics is
+  // still a new song on stage) is a new trackId. A re-anchor of the same
   // trackId (re-recognition of the same song, or the same song coming back
-  // after a miss) does not fire; neither does synced → idle. The fixture
+  // after a miss) does not fire; neither does a result → idle. The fixture
   // starting counts as a confirmation so the drop can be seen in Expo Go;
   // the fixture stopping does not.
   const [dropAtMs, setDropAtMs] = useState<number | null>(null);
+  // The recognized trackId this effect has seen. A song without synced lyrics
+  // takes the stage only from the render after the drop fires for it, so the
+  // render in which its result arrives is still idle: that is the render the
+  // stage takes its scattering idle glyphs from (a synced song gets the same
+  // idle render for free, because its first scheduled line also lands a
+  // render later).
+  const [confirmedTrackId, setConfirmedTrackId] = useState<string | null>(null);
   const lastRecognizedRef = useRef<string | null>(null);
   const fixtureWasActiveRef = useRef(false);
   useEffect(() => {
     const fixtureStarted = active && !fixtureWasActiveRef.current;
     fixtureWasActiveRef.current = active;
-    const newSong = timedTrackId !== null && timedTrackId !== lastRecognizedRef.current;
-    if (timedTrackId !== null) lastRecognizedRef.current = timedTrackId;
+    const newSong = namedTrackId !== null && namedTrackId !== lastRecognizedRef.current;
+    if (namedTrackId !== null) lastRecognizedRef.current = namedTrackId;
+    setConfirmedTrackId(namedTrackId);
     if (fixtureStarted || (newSong && !active)) {
       setDropAtMs(performance.now());
       // A new song starts its energy distribution from nothing (a re-anchor
       // of the same song keeps it).
       profileRef.current?.reset();
     }
-  }, [active, timedTrackId]);
+  }, [active, namedTrackId]);
 
   // A re-anchored result keeps its lines and track, so neither is rebuilt.
   const recognizedTrack = useMemo<IdleTrack>(
     () => (title === null || artist === null ? null : { title, artist }),
     [title, artist],
   );
+  // The direction of the recognized song. Without lines (no synced lyrics)
+  // the rules still give it a palette and texture, drawn from the seed, so a
+  // song the stage cannot follow still changes the room's colour.
   const recognizedDirection = useMemo<SongDirection | null>(
     () =>
-      timedLines === null
+      title === null || artist === null
         ? null
         : directSongByRules(
-            timedLines.map((l) => l.text),
+            timedLines?.map((l) => l.text) ?? [],
             `${artist}/${title}`,
           ),
     [timedLines, artist, title],
   );
   const fixtureDirection = playback.direction;
+
+  // The song's visualizer pattern (design spec §9.1, §9.4 decided 2026-11-16).
+  // A confirmed song (a new trackId, or the fixture starting) is watched until
+  // its observer has heard enough (selectPattern.ts), unless the book already
+  // has its key: then that key, at once, so recognizing the same song again,
+  // in this session or after a restart, gives the same pattern. Only the key
+  // goes into the book. The fixture's choice lasts the session only.
+  const patternId = active ? FIXTURE_PATTERN_ID : namedTrackId;
+  const patternSeed = active
+    ? `${FIXTURE_TRACK!.artist}/${FIXTURE_TRACK!.title}`
+    : artist !== null && title !== null
+      ? `${artist}/${title}`
+      : null;
+  // `summary` is what an observed key was chosen from (for the development
+  // readout only, never stored); null for a key recalled from memory.
+  const [chosen, setChosen] = useState<{
+    id: string;
+    key: VisualizerKey;
+    summary: AcousticSummary | null;
+  } | null>(null);
+  const fixturePatternRef = useRef<{ key: VisualizerKey; summary: AcousticSummary } | null>(null);
+  chooseRef.current = (id, key, summary) => {
+    if (id === FIXTURE_PATTERN_ID) fixturePatternRef.current = { key, summary };
+    else book.remember(id, key);
+    setChosen({ id, key, summary });
+  };
+  useEffect(() => {
+    watchRef.current = null;
+    if (patternId === null || patternSeed === null) return undefined;
+    const fixture = patternId === FIXTURE_PATTERN_ID;
+    const fixtureChoice = fixture ? fixturePatternRef.current : null;
+    if (fixtureChoice !== null) {
+      setChosen({ id: patternId, ...fixtureChoice });
+      return undefined;
+    }
+    const known = fixture ? undefined : book.recall(patternId);
+    if (known !== undefined) {
+      setChosen({ id: patternId, key: known, summary: null });
+      return undefined;
+    }
+    const watch = { id: patternId, observer: createPatternObserver(patternSeed) };
+    watchRef.current = watch;
+    if (fixture) return undefined;
+    // The stored keys may still be on their way: a song found there stops watching.
+    let live = true;
+    void book.ready.then(() => {
+      if (!live || watchRef.current !== watch) return;
+      const stored = book.recall(patternId);
+      if (stored === undefined) return;
+      watchRef.current = null;
+      setChosen({ id: patternId, key: stored, summary: null });
+    });
+    return () => {
+      live = false;
+    };
+  }, [book, patternId, patternSeed]);
+  const songChoice = chosen !== null && chosen.id === patternId ? chosen : null;
+  const songPattern = songChoice?.key ?? null;
+  const patternReading = useMemo<PatternReading | null>(
+    () =>
+      songChoice === null
+        ? null
+        : { key: songChoice.key, version: PATTERN_RULES_VERSION, summary: songChoice.summary },
+    [songChoice],
+  );
 
   const source = useMemo<StageSource>(() => {
     if (current !== null && active) {
@@ -297,6 +450,7 @@ export function useStageSource({
         scheduled: current.line,
         track: FIXTURE_TRACK,
         dropAtMs,
+        pattern: songPattern,
       };
     }
     if (current !== null && timedLines !== null && recognizedDirection !== null) {
@@ -307,10 +461,60 @@ export function useStageSource({
         scheduled: current.line,
         track: recognizedTrack,
         dropAtMs,
+        pattern: songPattern,
       };
     }
+    // The nameplate (and the lyric sheet) waits for the drop effect to have
+    // seen the track (see confirmedTrackId), and never shows under the
+    // fixture: while the fixture is active but its first tick is pending the
+    // stage stays idle, as it does before a recognized song's first line. In
+    // a room quiet for SILENCE_REARM_MS it gives way to idle (with the
+    // track's caption), as a synced line does, and comes back when sound
+    // does: the song is still the one recognized, so there is no new drop.
+    if (
+      !active &&
+      !roomQuiet &&
+      confirmedTrackId === namedTrackId &&
+      recognizedTrack !== null &&
+      recognizedDirection !== null
+    ) {
+      if (printablePlain !== null) {
+        return {
+          kind: 'plain',
+          track: recognizedTrack,
+          direction: recognizedDirection,
+          text: printablePlain,
+          dropAtMs,
+          pattern: songPattern,
+        };
+      }
+      if (unsyncedKind !== null) {
+        return {
+          kind: 'unsynced',
+          track: recognizedTrack,
+          direction: recognizedDirection,
+          reason: unsyncedKind,
+          dropAtMs,
+          pattern: songPattern,
+        };
+      }
+    }
     return { kind: 'idle', direction: recognizedDirection, track: recognizedTrack };
-  }, [active, current, dropAtMs, fixtureDirection, recognizedDirection, recognizedTrack, timedLines]);
+  }, [
+    active,
+    confirmedTrackId,
+    current,
+    dropAtMs,
+    fixtureDirection,
+    namedTrackId,
+    printablePlain,
+    recognizedDirection,
+    recognizedTrack,
+    roomQuiet,
+    songPattern,
+    timedLines,
+    unsyncedKind,
+  ]);
 
   // The line on stage is chorus-like (`accent`, spec §4): the surge's lyric side.
   accentLineRef.current =
@@ -318,5 +522,12 @@ export function useStageSource({
     !source.scheduled.isEmpty &&
     (source.direction.lines[source.scheduled.index]?.accent ?? false);
 
-  return { source, beat, beatValues, nowMonotonicMs, pastOutro: current?.pastOutro ?? false };
+  return {
+    source,
+    beat,
+    beatValues,
+    nowMonotonicMs,
+    pastOutro: current?.pastOutro ?? false,
+    patternReading,
+  };
 }

@@ -4,6 +4,8 @@ import type {
   Hold,
   LineDirection,
   Ornament,
+  Palette,
+  Placement,
   Size,
   SongDirection,
   TempoFeel,
@@ -21,7 +23,18 @@ const FONTS: readonly FontKey[] = [
 const WEIGHTS: readonly FontWeight[] = ['light', 'regular', 'bold'];
 const SIZES: readonly Size[] = ['xs', 's', 'm', 'l', 'xl'];
 const ORIENTATIONS = ['vertical', 'horizontal'] as const;
-const ENTRANCES: readonly Entrance[] = ['cut', 'drop', 'rise', 'scatter', 'trace', 'fade'];
+const ENTRANCES: readonly Entrance[] = [
+  'cut',
+  'drop',
+  'rise',
+  'scatter',
+  'trace',
+  'fade',
+  'print',
+  'gather',
+  'slide',
+];
+const PLACEMENTS: readonly Placement[] = ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe'];
 const ORNAMENTS: readonly Ornament[] = ['none', 'rule', 'frame', 'grid', 'circle', 'numeral'];
 const TEXTURES: readonly Texture[] = ['paper', 'grain', 'void', 'scan'];
@@ -42,7 +55,9 @@ function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
 
 function parseLine(raw: unknown, text: string): LineDirection | null {
   if (!isRecord(raw)) return null;
-  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament } = raw;
+  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament, placement } = raw;
+  // The placement is optional; when given it must be one of the closed set.
+  if (placement !== undefined && !isOneOf(PLACEMENTS, placement)) return null;
   if (
     !isOneOf(FONTS, font) ||
     !isOneOf(WEIGHTS, weight) ||
@@ -61,7 +76,7 @@ function parseLine(raw: unknown, text: string): LineDirection | null {
   for (const i of emphasis) {
     if (!Number.isInteger(i) || i < 0 || i >= length) return null;
   }
-  return {
+  const line: LineDirection = {
     font,
     weight,
     size,
@@ -72,6 +87,8 @@ function parseLine(raw: unknown, text: string): LineDirection | null {
     accent,
     ornament,
   };
+  if (placement !== undefined) line.placement = placement;
+  return line;
 }
 
 /**
@@ -85,7 +102,7 @@ export function validateSongDirection(
   if (!isRecord(input)) return null;
   const { palette, texture, tempoFeel, idleGlyphs, lines } = input;
   if (!isRecord(palette)) return null;
-  const { background, ink, accent, accentHigh } = palette;
+  const { background, ink, accent, accentHigh, light } = palette;
   if (
     typeof background !== 'string' ||
     typeof ink !== 'string' ||
@@ -100,6 +117,13 @@ export function validateSongDirection(
   if (accentHigh !== undefined && (typeof accentHigh !== 'string' || !HEX_COLOR.test(accentHigh))) {
     return null;
   }
+  // The lamp colour is optional in the same way.
+  if (light !== undefined && (typeof light !== 'string' || !HEX_COLOR.test(light))) {
+    return null;
+  }
+  const cleanPalette: Palette = { background, ink, accent };
+  if (accentHigh !== undefined) cleanPalette.accentHigh = accentHigh;
+  if (light !== undefined) cleanPalette.light = light;
   if (!isOneOf(TEXTURES, texture) || !isOneOf(TEMPO_FEELS, tempoFeel)) return null;
   if (typeof idleGlyphs !== 'string') return null;
   if (!Array.isArray(lines) || lines.length !== lineTexts.length) return null;
@@ -122,7 +146,7 @@ export function validateSongDirection(
   }
 
   return {
-    palette: accentHigh === undefined ? { background, ink, accent } : { background, ink, accent, accentHigh },
+    palette: cleanPalette,
     texture,
     tempoFeel,
     idleGlyphs,

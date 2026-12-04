@@ -1,11 +1,12 @@
 import { clamp01 } from '../utils/clamp';
+import { EAR_CEILING_DB, EAR_FLOOR_DB } from './earLevel';
 import type { AudioFeatures, MeterFeatureProcessor } from './types';
 
 const SMOOTHING = 0.35;
 const TRANSIENT_SCALE = 0.35;
 const SILENCE_THRESHOLD = 0.018;
-const METER_FLOOR_DB = -72;
-const METER_CEILING_DB = -12;
+const METER_FLOOR_DB = EAR_FLOOR_DB;
+const METER_CEILING_DB = EAR_CEILING_DB;
 
 export const dbToEnergy = (meterDb: number | undefined): number => {
   if (!Number.isFinite(meterDb) || (meterDb ?? -160) <= METER_FLOOR_DB) return 0;

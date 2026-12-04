@@ -58,6 +58,21 @@ describe('validateSongDirection', () => {
     expect(validateSongDirection(direction([s, line(), s]), TEXTS)).not.toBeNull();
   });
 
+  test('accepts the entrances print, gather and slide (2026-11-11 evening)', () => {
+    const input = direction([line({ entrance: 'print' }), line({ entrance: 'gather' }), line({ entrance: 'slide' })]);
+    expect(validateSongDirection(input, TEXTS)).toEqual(input);
+    const unknown = direction([line({ entrance: 'spin' as never }), line(), line()]);
+    expect(validateSongDirection(unknown, TEXTS)).toBeNull();
+  });
+
+  test('placement is optional; when given it must be one of the five', () => {
+    const placed = direction([line({ placement: 'top-right' }), line({ placement: 'center' }), line()]);
+    const clean = validateSongDirection(placed, TEXTS);
+    expect(clean).toEqual(placed);
+    expect('placement' in clean!.lines[2]!).toBe(false);
+    expect(validateSongDirection(direction([line({ placement: 'middle' as never }), line(), line()]), TEXTS)).toBeNull();
+  });
+
   test('rejects shake followed directly by shake', () => {
     const s = line({ hold: 'shake' });
     expect(validateSongDirection(direction([s, s, line()]), TEXTS)).toBeNull();
@@ -96,6 +111,37 @@ describe('validateSongDirection', () => {
     test('fails when it is a broken colour or not a string', () => {
       for (const accentHigh of ['red', '#FF88', '#GGGGGG', 123, null]) {
         const input = { ...base, palette: { ...withoutHigh, accentHigh } };
+        expect(validateSongDirection(input, TEXTS)).toBeNull();
+      }
+    });
+  });
+
+  describe('the optional lamp colour (palette.light)', () => {
+    const base = direction([line(), line(), line()]);
+    const withoutLight = { ...DEFAULT_PALETTE };
+
+    test('passes and is kept when it is a well-formed colour', () => {
+      const input = { ...base, palette: { ...withoutLight, light: '#F0E6D2' } };
+      expect(validateSongDirection(input, TEXTS)?.palette).toEqual({ ...withoutLight, light: '#F0E6D2' });
+    });
+
+    test('passes when it is left out, and the result has no light', () => {
+      const palette = validateSongDirection({ ...base, palette: withoutLight }, TEXTS)?.palette;
+      expect(palette).toEqual(withoutLight);
+      expect(palette).not.toHaveProperty('light');
+    });
+
+    test('is kept without accentHigh too', () => {
+      const noHigh = { background: withoutLight.background, ink: withoutLight.ink, accent: withoutLight.accent };
+      const input = { ...base, palette: { ...noHigh, light: '#C9D6F2' } };
+      const palette = validateSongDirection(input, TEXTS)?.palette;
+      expect(palette).toEqual({ ...noHigh, light: '#C9D6F2' });
+      expect(palette).not.toHaveProperty('accentHigh');
+    });
+
+    test('fails when it is a broken colour or not a string', () => {
+      for (const light of ['white', '#FFF', '#GGGGGG', 0, null]) {
+        const input = { ...base, palette: { ...withoutLight, light } };
         expect(validateSongDirection(input, TEXTS)).toBeNull();
       }
     });
