@@ -96,7 +96,7 @@ function GlowGlyph({
   feel,
 }: GlowGlyphProps) {
   const { bar, confidence, lastOnsetAtMs, nextBeatAtMs, periodMs, low, surge, silence } = beat;
-  const { rotateDeg } = glyph;
+  const { rotateDeg, part } = glyph;
   const anchorMs = lineLandsAtMs ?? lineStartedAtMs;
   const anticipationMs = lineLandsAtMs !== null ? Math.max(0, lineLandsAtMs - lineStartedAtMs) : 0;
 
@@ -124,8 +124,13 @@ function GlowGlyph({
         anticipationMs,
         exiting: false,
         silent: silence.value >= 0.5,
+        // The build 15c line parts move the twin with its glyph.
+        trackX: part?.trackX ?? 0,
+        trackY: part?.trackY ?? 0,
+        emX: part?.emX ?? 0,
+        emY: part?.emY ?? 0,
       }),
-    [entrance, hold, anchorMs, anticipationMs, order, glyphCount, seed, feel, glyph.phaseOffset],
+    [entrance, hold, anchorMs, anticipationMs, order, glyphCount, seed, feel, glyph.phaseOffset, part],
   );
   const transform = useDerivedValue<Transforms3d>(
     () => [

@@ -2529,3 +2529,179 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(props.state.ripple.rings.value).toHaveLength(16);
   });
 });
+
+describe('the build 15c line parts on stage (design spec §9.2)', () => {
+  // The two lines of TEXTS in a plain setting (mincho regular, no emphasis, no
+  // ornament, fade in, still), so only the part under test moves anything.
+  const withLine = (over: Partial<SongDirection['lines'][number]>): SongDirection => ({
+    ...direction,
+    lines: direction.lines.map((line) => ({
+      ...line,
+      font: 'mincho' as const,
+      weight: 'regular' as const,
+      emphasis: [],
+      ornament: 'none' as const,
+      entrance: 'fade' as const,
+      hold: 'still' as const,
+      ...over,
+    })),
+  });
+  const stageAt = (songDirection: SongDirection, index: number, startedAtMs: number, reducedMotion = false) =>
+    inProvider(
+      <LyricStage
+        beatValues={beatValues}
+        source={{
+          kind: 'synced',
+          lines: toLines(TEXTS),
+          direction: songDirection,
+          scheduled: { index, startedAtMs, isEmpty: false },
+          track: null,
+        }}
+        beat={beat}
+        nowMonotonicMs={startedAtMs}
+        reducedMotion={reducedMotion}
+      />,
+    );
+  const flushUI = () =>
+    act(async () => {
+      jest.advanceTimersByTime(0);
+    });
+  const inputsOf = (spy: jest.SpyInstance) => spy.mock.calls.map(([input]) => input as motion.MotionInput);
+
+  test('kakejiku: the line is drawn inside the scroll’s clip under an accent rod with two knobs; the rod goes once it is down', async () => {
+    const nowSpy = jest.spyOn(performance, 'now').mockReturnValue(10_000);
+    const song = withLine({ entrance: 'kakejiku' });
+    const view = await render(stageAt(song, 0, 10_000));
+    expect(view.getAllByTestId('kakejiku-frame')).toHaveLength(1);
+    // The line's glyphs (and nothing else) are inside the clip.
+    expect(textsIn(view.getByTestId('kakejiku-clip') as unknown as Node)).toHaveLength(4);
+    expect(view.getAllByTestId('kakejiku-rod')).toHaveLength(1);
+    expect(view.getAllByTestId(/^kakejiku-rod-knob-/)).toHaveLength(2);
+    // The rod: 2px, 6px past each side of the line's block.
+    const bounds = stageLayout(TEXTS[0]!, song.lines[0]!).bounds;
+    const bar = view.getByTestId('kakejiku-rod-bar') as unknown as Node;
+    expect(bar.props.height).toBe(2);
+    expect(bar.props.x).toBeCloseTo(bounds.x - 6, 6);
+    expect(bar.props.width).toBeCloseTo(bounds.width + 12, 6);
+
+    // 800 ms of roll and 200 ms of fade later (and the timer's slack) the rod
+    // is removed; the line stays where it was, in the same tree.
+    nowSpy.mockReturnValue(11_200);
+    await act(async () => {
+      jest.advanceTimersByTime(1200);
+    });
+    expect(view.queryAllByTestId('kakejiku-rod')).toHaveLength(0);
+    expect(view.getAllByTestId('kakejiku-frame')).toHaveLength(1);
+    expect(textsIn(view.getByTestId('kakejiku-clip') as unknown as Node)).toHaveLength(4);
+  });
+
+  test('kakejiku under reduced motion: the line stands revealed, with no rod', async () => {
+    const view = await render(stageAt(withLine({ entrance: 'kakejiku' }), 0, 100, true));
+    expect(view.queryAllByTestId('kakejiku-rod')).toHaveLength(0);
+    expect(view.getAllByTestId(/^glyph-/)).toHaveLength(4);
+  });
+
+  test('a line with another entrance has no scroll', async () => {
+    const view = await render(stageAt(withLine({}), 0, 0));
+    expect(view.queryAllByTestId('kakejiku-frame')).toHaveLength(0);
+    expect(view.queryAllByTestId('kakejiku-rod')).toHaveLength(0);
+    expect(view.getAllByTestId(/^glyph-/)).toHaveLength(4);
+  });
+
+  test('track-in and the breathe hold: the glyphs are handed their letter-spacing geometry', async () => {
+    const spy = jest.spyOn(motion, 'glyphTransform');
+    const view = await render(stageAt(withLine({ entrance: 'track-in', hold: 'breathe' }), 0, 0));
+    await flushUI();
+    expect(view.getAllByTestId(/^glyph-/)).toHaveLength(4);
+    const line = inputsOf(spy).filter((i) => i.entrance === 'track-in' && !i.exiting);
+    expect(line.length).toBeGreaterThan(0);
+    // Four glyphs about their row's centre: none sits on it, so every one
+    // moves with the letter-spacing breath, and some start off home (all of
+    // them when the open block needs no shift to stay in the print area).
+    expect(line.every((i) => (i.emX ?? 0) !== 0 || (i.emY ?? 0) !== 0)).toBe(true);
+    expect(line.some((i) => (i.trackX ?? 0) !== 0 || (i.trackY ?? 0) !== 0)).toBe(true);
+  });
+
+  test('a line that uses none of the parts is handed no part geometry', async () => {
+    const spy = jest.spyOn(motion, 'glyphTransform');
+    await render(stageAt(withLine({}), 0, 0));
+    await flushUI();
+    const inputs = inputsOf(spy);
+    expect(inputs.length).toBeGreaterThan(0);
+    for (const i of inputs) {
+      expect(i.trackX ?? 0).toBe(0);
+      expect(i.trackY ?? 0).toBe(0);
+      expect(i.emX ?? 0).toBe(0);
+      expect(i.emY ?? 0).toBe(0);
+      expect(i.centerDx ?? 0).toBe(0);
+    }
+  });
+
+  test('proof-delete: a slash over each glyph of the leaving line, gone with it at the end of the exit', async () => {
+    const song = withLine({ exit: 'proof-delete' });
+    const view = await render(stageAt(song, 0, 0));
+    expect(view.queryAllByTestId('proof-marks')).toHaveLength(0);
+
+    const spy = jest.spyOn(motion, 'glyphTransform');
+    await view.rerender(stageAt(song, 1, 4000));
+    await flushUI();
+    expect(view.getAllByTestId(/^exit-glyph-/)).toHaveLength(4);
+    expect(view.getAllByTestId('proof-marks')).toHaveLength(1);
+    expect(view.getAllByTestId(/^proof-slash-/)).toHaveLength(4);
+    expect(view.queryAllByTestId('condense-rule')).toHaveLength(0);
+    const exits = inputsOf(spy).filter((i) => i.exiting);
+    expect(exits.length).toBeGreaterThan(0);
+    for (const i of exits) expect(i.exit).toBe('proof-delete');
+
+    // 480 ms without a beat grid (+80 ms of slack in the stage's timer).
+    await act(async () => {
+      jest.advanceTimersByTime(600);
+    });
+    expect(view.queryAllByTestId(/^exit-glyph-/)).toHaveLength(0);
+    expect(view.queryAllByTestId('proof-marks')).toHaveLength(0);
+    expect(view.queryAllByTestId(/^proof-slash-/)).toHaveLength(0);
+  });
+
+  test('condense: the leaving line is squeezed across onto a 2px rule on its block’s centre line', async () => {
+    const song = withLine({ exit: 'condense' });
+    const view = await render(stageAt(song, 0, 0));
+    expect(view.queryAllByTestId('condense-rule')).toHaveLength(0);
+
+    const spy = jest.spyOn(motion, 'glyphTransform');
+    await view.rerender(stageAt(song, 1, 4000));
+    await flushUI();
+    expect(view.getAllByTestId(/^exit-glyph-/)).toHaveLength(4);
+    expect(view.queryAllByTestId('proof-marks')).toHaveLength(0);
+    const bounds = stageLayout(TEXTS[0]!, song.lines[0]!).bounds;
+    const rule = view.getByTestId('condense-rule') as unknown as Node;
+    expect(rule.props.width).toBe(2);
+    expect(rule.props.x).toBeCloseTo(bounds.x + bounds.width / 2 - 1, 6);
+    const exits = inputsOf(spy).filter((i) => i.exiting);
+    expect(exits.length).toBeGreaterThan(0);
+    for (const i of exits) expect(i.exit).toBe('condense');
+    // A glyph's origin is its left edge, never on the centre line itself.
+    expect(exits.some((i) => (i.centerDx ?? 0) !== 0)).toBe(true);
+
+    await act(async () => {
+      jest.advanceTimersByTime(600);
+    });
+    expect(view.queryAllByTestId(/^exit-glyph-/)).toHaveLength(0);
+    expect(view.queryAllByTestId('condense-rule')).toHaveLength(0);
+  });
+
+  test('a named exit runs for a `cut` line too, and an `auto` exit draws no marks', async () => {
+    const cut = withLine({ entrance: 'cut', exit: 'proof-delete' });
+    const named = await render(stageAt(cut, 0, 0));
+    await named.rerender(stageAt(cut, 1, 4000));
+    expect(named.getAllByTestId(/^exit-glyph-/)).toHaveLength(4);
+    expect(named.getAllByTestId(/^proof-slash-/)).toHaveLength(4);
+    await named.unmount();
+
+    const auto = withLine({ exit: 'auto' });
+    const plain = await render(stageAt(auto, 0, 0));
+    await plain.rerender(stageAt(auto, 1, 4000));
+    expect(plain.getAllByTestId(/^exit-glyph-/)).toHaveLength(4);
+    expect(plain.queryAllByTestId('proof-marks')).toHaveLength(0);
+    expect(plain.queryAllByTestId('condense-rule')).toHaveLength(0);
+  });
+});

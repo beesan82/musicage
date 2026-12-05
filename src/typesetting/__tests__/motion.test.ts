@@ -340,20 +340,70 @@ test('hold shake moves at most 1.5px, steps with the beat phase, and only while 
   expect([a.dx, a.dy]).not.toEqual([b.dx, b.dy]);
 });
 
-test('hold breathe rides the continuous phase over a two-bar cycle, 2% + 2%·low', () => {
-  const s = (bar: number, phase: number, o: Partial<MotionInput> = {}) =>
-    at({ hold: 'breathe', bar, ...withPhase(phase), ...o }).scale;
-  expect(s(0, 0)).toBeCloseTo(1, 10);
-  expect(s(0, 0.5)).toBeCloseTo(1.02, 10);
-  expect(s(1, 0)).toBeCloseTo(1, 10);
-  expect(s(1, 0.5)).toBeCloseTo(0.98, 10);
-  expect(s(2, 0.5)).toBeCloseTo(s(0, 0.5), 10);
-  expect(s(3, 0.5)).toBeCloseTo(s(1, 0.5), 10);
-  // low lifts the breathing amplitude to 4%.
-  expect(s(0, 0.5, { low: 1 })).toBeCloseTo(1.04, 10);
-  // A per-glyph phase offset (the idle grid wave) shifts the cycle.
-  expect(s(0, 0, { phaseOffset: 0.25 })).toBeCloseTo(1.02, 10);
-  expect(s(0, 0.5, { phaseOffset: 0.25 })).toBeCloseTo(1, 10);
+describe('hold breathe (design spec §9.2 item 3, build 15c)', () => {
+  const b = (bar: number, phase: number, o: Partial<MotionInput> = {}) =>
+    at({ hold: 'breathe', bar, ...withPhase(phase), ...o });
+  const s = (bar: number, phase: number, o: Partial<MotionInput> = {}) => b(bar, phase, o).scale;
+
+  test('the scale rides the continuous phase over a two-bar cycle, within ±1.5%', () => {
+    expect(s(0, 0)).toBeCloseTo(1, 10);
+    expect(s(0, 0.5)).toBeCloseTo(1.015, 10);
+    expect(s(1, 0)).toBeCloseTo(1, 10);
+    expect(s(1, 0.5)).toBeCloseTo(0.985, 10);
+    expect(s(2, 0.5)).toBeCloseTo(s(0, 0.5), 10);
+    expect(s(3, 0.5)).toBeCloseTo(s(1, 0.5), 10);
+    for (let bar = 0; bar < 2; bar += 1) {
+      for (let phase = 0; phase < 1; phase += 0.05) {
+        expect(Math.abs(s(bar, phase) - 1)).toBeLessThanOrEqual(0.015 + 1e-12);
+      }
+    }
+    // A per-glyph phase offset shifts the cycle.
+    expect(s(0, 0, { phaseOffset: 0.25 })).toBeCloseTo(1.015, 10);
+    expect(s(0, 0.5, { phaseOffset: 0.25 })).toBeCloseTo(1, 10);
+  });
+
+  test('the amplitude never listens to the room', () => {
+    expect(s(0, 0.5, { low: 1 })).toBeCloseTo(s(0, 0.5, { low: 0 }), 12);
+    expect(b(0, 0.5, { low: 1, emY: 40 }).dy).toBeCloseTo(b(0, 0.5, { low: 0, emY: 40 }).dy, 12);
+  });
+
+  test('the letter-spacing breathes in the same phase, within ±4% of the advance', () => {
+    // A glyph 2 em below its column's centre per 1em of spacing (em = 20px).
+    const part = { emX: 0, emY: 40 };
+    expect(b(0, 0, part).dy).toBeCloseTo(0, 10);
+    expect(b(0, 0.5, part).dy).toBeCloseTo(40 * 0.04, 10);
+    expect(b(1, 0.5, part).dy).toBeCloseTo(-40 * 0.04, 10);
+    expect(b(0, 0.5, part).dx).toBe(0);
+    // Open when the scale is large, closed when it is small: one breath.
+    expect(Math.sign(b(0, 0.25, part).dy)).toBe(Math.sign(s(0, 0.25) - 1));
+    expect(Math.sign(b(1, 0.25, part).dy)).toBe(Math.sign(s(1, 0.25) - 1));
+    // The glyph above the centre moves the other way; a horizontal line breathes along x.
+    expect(b(0, 0.5, { emX: 0, emY: -40 }).dy).toBeCloseTo(-40 * 0.04, 10);
+    expect(b(0, 0.5, { emX: 30, emY: 0 })).toMatchObject({ dx: expect.closeTo(1.2, 10), dy: 0 });
+    for (let phase = 0; phase < 1; phase += 0.05) {
+      expect(Math.abs(b(0, phase, part).dy)).toBeLessThanOrEqual(40 * 0.04 + 1e-12);
+    }
+    // Without the part geometry the glyph only breathes in scale.
+    expect(b(0, 0.5)).toMatchObject({ dx: 0, dy: 0 });
+  });
+
+  test('off the grid, or on a grid the engine does not trust, the breath is a fixed 4 s', () => {
+    const free = (timeMs: number, o: Partial<MotionInput> = {}) =>
+      at({ hold: 'breathe', timeMs, elapsedMs: timeMs, emY: 40, ...o });
+    expect(free(0).scale).toBeCloseTo(1, 10);
+    expect(free(1000).scale).toBeCloseTo(1.015, 10);
+    expect(free(3000).scale).toBeCloseTo(0.985, 10);
+    expect(free(5000).scale).toBeCloseTo(free(1000).scale, 10);
+    expect(free(1000).dy).toBeCloseTo(1.6, 10);
+    // Low confidence: the same wall-clock breath, at full depth, whatever the grid says.
+    const guessed = free(1000, { periodMs: 500, nextBeatAtMs: 1100, bar: 1, confidence: 0.4 });
+    expect(guessed.scale).toBeCloseTo(1.015, 10);
+    expect(guessed.dy).toBeCloseTo(1.6, 10);
+  });
+
+  test('it rests in a silent room', () => {
+    expect(at({ hold: 'breathe', timeMs: 1000, elapsedMs: 1000, emY: 40, silent: true })).toEqual(identity);
+  });
 });
 
 test('hold drift amplitude is 2px + 4px·low', () => {
@@ -379,8 +429,7 @@ test('low confidence (< 0.5) damps beat-derived motion to a quarter', () => {
   expect(at({ hold: 'pulse', ...withOnset(), confidence: 0.5 }).scale).toBeCloseTo(1.06, 10);
   // The anticipation pull-back is beat-derived too.
   expect(at({ hold: 'pulse', ...withPhase(0.925), confidence: 0.4 }).scale).toBeCloseTo(0.995, 10);
-  // And so is the breathe wave.
-  expect(at({ hold: 'breathe', ...withPhase(0.5), confidence: 0.4 }).scale).toBeCloseTo(1.005, 10);
+  // (breathe is not damped: on a guess it leaves the grid for a fixed 4 s breath, see its own tests.)
   for (let step = 0; step < 16; step += 1) {
     const full = at({ hold: 'shake', ...withOnset(), ...withPhase(step / 16) });
     const low = at({ hold: 'shake', ...withOnset(), ...withPhase(step / 16), confidence: 0.1 });

@@ -12,7 +12,18 @@ export type Entrance =
   // gathered in from afar, slid in from the side.
   | 'print'
   | 'gather'
-  | 'slide';
+  | 'slide'
+  // Design spec §9.2 (build 15c): the hanging scroll let down over the line,
+  // the letter-spacing closing in, the letter-spacing opening out.
+  | 'kakejiku'
+  | 'track-in'
+  | 'track-out';
+/**
+ * How the line leaves (design spec §9.2, build 15c). Absent or `auto`: the
+ * exit follows from the entrance, as before. `proof-delete`: struck out glyph
+ * by glyph like a proof correction. `condense`: folded into one vertical rule.
+ */
+export type LineExit = 'auto' | 'proof-delete' | 'condense';
 /**
  * Where the line's block sits in its area (design spec §4, 2026-11-11
  * evening). Absent: the classic placement (vertical top-aligned in the centre
@@ -35,6 +46,7 @@ export interface LineDirection {
   accent: boolean;
   ornament: Ornament;
   placement?: Placement;
+  exit?: LineExit;
 }
 
 export interface Palette {

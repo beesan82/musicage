@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import { interpolateColor, useDerivedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
-import type { Entrance, Hold, Palette } from '../direction/types';
+import type { Entrance, Hold, LineExit, Palette } from '../direction/types';
 import type { PlacedGlyph } from './layout';
 import { derivePulse, entranceDurationMs, glyphTransform, SETTLED_TRANSFORM } from './motion';
 import type { GlyphTransform } from './motion';
@@ -72,6 +72,11 @@ export interface GlyphLayerProps {
   heavy?: boolean;
   /** This layer is a leaving line: glyphs play the exit derived from `entrance`. */
   exiting?: boolean;
+  /**
+   * The exit a leaving line plays instead of the one derived from `entrance`
+   * (design spec §9.2, build 15c). Only read while `exiting`.
+   */
+  exit?: LineExit;
   beat: BeatSharedValues;
   reducedMotion: boolean;
   /** Per-line seed for the motion's deterministic jitter. */
@@ -207,6 +212,7 @@ interface AnimatedGlyphProps extends Pick<
   | 'accent'
   | 'heavy'
   | 'exiting'
+  | 'exit'
   | 'beat'
   | 'reducedMotion'
   | 'seed'
@@ -317,6 +323,7 @@ function AnimatedGlyph({
   accent,
   heavy = false,
   exiting = false,
+  exit = 'auto',
   beat,
   reducedMotion,
   seed,
@@ -325,6 +332,15 @@ function AnimatedGlyph({
   const { bar, confidence, lastOnsetAtMs, nextBeatAtMs, periodMs, low, silence } = beat;
   const { emphasized, rotateDeg } = glyph;
   const phaseOffset = glyph.phaseOffset ?? 0;
+  // The build 15c line parts' per-glyph geometry (lineParts.ts); all 0 on a
+  // glyph that takes no part in them.
+  const trackX = glyph.part?.trackX ?? 0;
+  const trackY = glyph.part?.trackY ?? 0;
+  const emX = glyph.part?.emX ?? 0;
+  const emY = glyph.part?.emY ?? 0;
+  const centerDx = glyph.part?.centerDx ?? 0;
+  // Only a line folding into its rule is squeezed across (motion's `scaleX`).
+  const squeezed = exiting && exit === 'condense';
   // An idle glyph may be marked accent (drawn in the accent outright, with no
   // migration) or carry an opacity multiplier (visual overhaul spec §3e).
   const glyphAccent = glyph.accent === true;
@@ -368,6 +384,12 @@ function AnimatedGlyph({
         anticipationMs,
         exiting,
         silent: motionInputs.silence.value >= 0.5,
+        exit,
+        trackX,
+        trackY,
+        emX,
+        emY,
+        centerDx,
       });
     },
     [
@@ -377,6 +399,12 @@ function AnimatedGlyph({
       anchorMs,
       anticipationMs,
       exiting,
+      exit,
+      trackX,
+      trackY,
+      emX,
+      emY,
+      centerDx,
       order,
       glyphCount,
       emphasized,
@@ -387,13 +415,24 @@ function AnimatedGlyph({
     ],
   );
   const transform = useDerivedValue<Transforms3d>(
-    () => [
-      { translateX: motion.value.dx },
-      { translateY: motion.value.dy },
-      { rotate: ((rotateDeg + motion.value.rotateDeg) * Math.PI) / 180 },
-      { scale: motion.value.scale },
-    ],
-    [rotateDeg],
+    () =>
+      squeezed
+        ? [
+            { translateX: motion.value.dx },
+            { translateY: motion.value.dy },
+            // Before the turn, so a glyph turned for vertical setting is
+            // still squeezed across the screen, not along its own advance.
+            { scaleX: motion.value.scaleX ?? 1 },
+            { rotate: ((rotateDeg + motion.value.rotateDeg) * Math.PI) / 180 },
+            { scale: motion.value.scale },
+          ]
+        : [
+            { translateX: motion.value.dx },
+            { translateY: motion.value.dy },
+            { rotate: ((rotateDeg + motion.value.rotateDeg) * Math.PI) / 180 },
+            { scale: motion.value.scale },
+          ],
+    [rotateDeg, squeezed],
   );
   const opacity = useDerivedValue(() => motion.value.opacity * alpha, [alpha]);
   // Emphasis migrates: across the line's span the emphasized glyphs take the

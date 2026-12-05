@@ -31,7 +31,7 @@ export const FIXTURE_LRC = `[00:02.00]夜明け前の街
 export const FIXTURE_TRACK: IdleTrack = { title: '仮題', artist: 'MUSICAGE' };
 
 type Spec = Pick<LineDirection, 'font' | 'size' | 'orientation' | 'entrance' | 'hold'> &
-  Partial<Pick<LineDirection, 'emphasis' | 'accent' | 'weight'>>;
+  Partial<Pick<LineDirection, 'emphasis' | 'accent' | 'weight' | 'exit'>>;
 
 const line = (spec: Spec): LineDirection => ({
   weight: 'regular',
@@ -58,7 +58,10 @@ export const FIXTURE_DIRECTION: SongDirection = {
   tempoFeel: 'sway',
   idleGlyphs: '夜明暁鼓動0123○△□',
   lines: [
-    line({ font: 'mincho', size: 'l', orientation: 'vertical', entrance: 'trace', hold: 'still' }),
+    // Build 15c line parts (design spec §9.2) are tried on five lines here:
+    // kakejiku, condense, track-in, proof-delete and track-out, with the
+    // extended breathe on the lines that already held it.
+    line({ font: 'mincho', size: 'l', orientation: 'vertical', entrance: 'kakejiku', hold: 'still' }),
     line({
       font: 'mincho',
       weight: 'light',
@@ -126,12 +129,13 @@ export const FIXTURE_DIRECTION: SongDirection = {
       orientation: 'vertical',
       entrance: 'trace',
       hold: 'breathe',
+      exit: 'condense',
     }),
     line({
       font: 'mincho',
       size: 'm',
       orientation: 'horizontal',
-      entrance: 'fade',
+      entrance: 'track-in',
       hold: 'still',
     }),
     EMPTY_LINE,
@@ -169,6 +173,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       entrance: 'trace',
       hold: 'still',
       emphasis: [0, 3],
+      exit: 'proof-delete',
     }),
     line({
       font: 'mincho',
@@ -192,7 +197,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       weight: 'bold',
       size: 'l',
       orientation: 'vertical',
-      entrance: 'fade',
+      entrance: 'track-out',
       hold: 'still',
       emphasis: [0],
     }),

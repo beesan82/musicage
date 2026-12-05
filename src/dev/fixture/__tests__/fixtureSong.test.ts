@@ -33,8 +33,10 @@ test('fixture direction validates against the fixture lines', () => {
 test('fixture direction uses every entrance and every hold at least once', () => {
   const dirs = FIXTURE_DIRECTION.lines;
   expect(new Set(dirs.map((d) => d.entrance))).toEqual(
-    new Set(['cut', 'drop', 'rise', 'scatter', 'trace', 'fade']),
+    new Set(['cut', 'drop', 'rise', 'scatter', 'trace', 'fade', 'kakejiku', 'track-in', 'track-out']),
   );
+  // Build 15c: the two named exits are tried too (the rest leave by their entrance).
+  expect(new Set(dirs.map((d) => d.exit ?? 'auto'))).toEqual(new Set(['auto', 'proof-delete', 'condense']));
   expect(new Set(dirs.map((d) => d.hold))).toEqual(
     new Set(['still', 'pulse', 'drift', 'shake', 'breathe']),
   );

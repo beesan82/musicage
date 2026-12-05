@@ -1,4 +1,5 @@
-import type { Entrance, Hold, TempoFeel } from '../direction/types';
+import type { Entrance, Hold, LineExit, TempoFeel } from '../direction/types';
+import { BREATHE_TRACKING_EM, condenseGlyphOpacity, condenseScaleX, proofGlyphOpacity } from './lineParts';
 
 export interface GlyphTransform {
   dx: number;
@@ -6,6 +7,12 @@ export interface GlyphTransform {
   scale: number;
   opacity: number;
   rotateDeg: number;
+  /**
+   * Horizontal squeeze on the screen's x axis, about the glyph's origin. Only
+   * the `condense` exit sets it (the block folding to its centre line); unset
+   * reads as 1.
+   */
+  scaleX?: number;
 }
 
 export interface MotionInput {
@@ -53,6 +60,26 @@ export interface MotionInput {
    * Unset reads as false. `drift` is not beat-driven and is unaffected.
    */
   silent?: boolean;
+  /**
+   * How the line leaves (design spec §9.2, build 15c); only read while
+   * `exiting`. Unset or `auto`: the exit derived from `entrance`.
+   */
+  exit?: LineExit;
+  /**
+   * Where the glyph starts a `track-in` / `track-out` entrance, px from home
+   * (lineParts.ts `withLineParts`). Unset reads as 0.
+   */
+  trackX?: number;
+  trackY?: number;
+  /**
+   * The glyph's displacement per 1em of extra letter-spacing, px: the
+   * letter-spacing breath of `breathe`. Unset reads as 0 (the glyph only
+   * breathes in scale).
+   */
+  emX?: number;
+  emY?: number;
+  /** From the glyph's origin to its block's centre x, px (`condense`). Unset reads as 0. */
+  centerDx?: number;
 }
 
 /** Per-song amplitude coefficient for `tempoFeel` (groove analysis 3.4). */
@@ -75,6 +102,12 @@ export const ENTRANCE_DURATION_MS: Record<Entrance, number> = {
   print: 160,
   gather: 700,
   slide: 360,
+  // Design spec §9.2 (build 15c). kakejiku: the rod's roll down the block
+  // (two beats at most on a grid, see entranceDurationMs); the tracking
+  // entrances: the whole line at once.
+  kakejiku: 800,
+  'track-in': 600,
+  'track-out': 500,
 };
 
 const SCATTER_STAGGER_MS = 40;
@@ -97,6 +130,17 @@ const SLIDE_SPREAD_MAX_MS = 600;
 const SLIDE_DISTANCE = 56;
 /** The slide exit: how far right the line slides away as it fades, px. */
 const SLIDE_EXIT_DISTANCE = 48;
+/** track-out has no fade of its own in the spec: the closed-up line inks in over this long. */
+const TRACK_OUT_INK_MS = 200;
+/** kakejiku: on a beat grid the rod is down within this many beats. */
+const KAKEJIKU_MAX_BEATS = 2;
+/**
+ * breathe (design spec §9.2 item 3): the scale breathes within ±1.5% and the
+ * letter-spacing within ±4% of the advance, in the same phase. Neither
+ * amplitude listens to the room. Off the grid the cycle is a fixed 4 s.
+ */
+const BREATHE_SCALE = 0.015;
+const BREATHE_FREE_PERIOD_MS = 4000;
 /** Lines with more glyphs than this spread their scatter over two beats. */
 const SCATTER_WIDE_GLYPH_COUNT = 8;
 
@@ -166,6 +210,12 @@ function easeOut(t: number): number {
 /** How long an entrance runs for the whole line: the duration plus the last glyph's stagger. */
 export function entranceDurationMs(entrance: Entrance, glyphCount: number, periodMs = 0): number {
   'worklet';
+  if (entrance === 'kakejiku') {
+    // The rod's roll: its fixed length, or two beats when that is shorter.
+    const natural = ENTRANCE_DURATION_MS.kakejiku;
+    const cap = KAKEJIKU_MAX_BEATS * periodMs;
+    return periodMs > 0 && cap < natural ? cap : natural;
+  }
   const last = glyphCount > 0 ? glyphCount - 1 : 0;
   return ENTRANCE_DURATION_MS[entrance] + staggerMs(entrance, last, glyphCount, periodMs);
 }
@@ -256,6 +306,11 @@ export function exitForEntrance(entrance: Entrance): ExitKind {
     case 'print':
       return 'trace';
     case 'fade':
+    // The build 15c entrances have no exit of their own to mirror: the line
+    // fades unless its direction names an exit.
+    case 'kakejiku':
+    case 'track-in':
+    case 'track-out':
       return 'fade';
     case 'cut':
       return 'cut';
@@ -266,14 +321,26 @@ export function exitForEntrance(entrance: Entrance): ExitKind {
 
 const EXIT_TRACE_STAGGER_MS = 45;
 const EXIT_TRACE_RAMP_MS = 110;
+/** proof-delete and condense run this long without a beat grid (design spec §9.2). */
+export const PART_EXIT_MS = 480;
 
 /**
  * How long an exit runs. Exits always converge within one beat when a beat
  * grid exists (the natural duration is capped at the period), so a leaving
  * line never lingers into the next line's space.
  */
-export function exitDurationMs(entrance: Entrance, glyphCount: number, periodMs: number): number {
+export function exitDurationMs(
+  entrance: Entrance,
+  glyphCount: number,
+  periodMs: number,
+  exit: LineExit = 'auto',
+): number {
   'worklet';
+  if (exit === 'proof-delete' || exit === 'condense') {
+    // A named exit runs whatever the entrance was (a `cut` line too), within
+    // one beat like every exit.
+    return periodMs > 0 && periodMs < PART_EXIT_MS ? periodMs : PART_EXIT_MS;
+  }
   const kind = exitForEntrance(entrance);
   let natural: number;
   switch (kind) {
@@ -336,8 +403,29 @@ function exitTransform(input: MotionInput): GlyphTransform {
   'worklet';
   const zero: GlyphTransform = { dx: 0, dy: 0, scale: 1, opacity: 0, rotateDeg: 0 };
   if (input.elapsedMs < 0) return { dx: 0, dy: 0, scale: 1, opacity: 1, rotateDeg: 0 };
-  const duration = exitDurationMs(input.entrance, input.glyphCount, input.periodMs);
+  const exit = input.exit ?? 'auto';
+  const duration = exitDurationMs(input.entrance, input.glyphCount, input.periodMs, exit);
   if (duration <= 0) return zero;
+  if (exit === 'proof-delete') {
+    // Struck out from the head of the line: the glyph stays put and fades
+    // under its slash (LineParts.tsx draws the slashes on the same timing).
+    return {
+      ...zero,
+      opacity: proofGlyphOpacity(input.elapsedMs, input.glyphIndex, input.glyphCount, duration),
+    };
+  }
+  if (exit === 'condense') {
+    // Folded to the block's centre line: squeezed across, thinning out. The
+    // squeeze is about the glyph's own origin, so the origin is carried
+    // toward the centre line by the same factor.
+    const scaleX = condenseScaleX(input.elapsedMs, duration);
+    return {
+      ...zero,
+      dx: (input.centerDx ?? 0) * (1 - scaleX) + 0,
+      opacity: condenseGlyphOpacity(input.elapsedMs, duration),
+      scaleX,
+    };
+  }
   const p = clamp01(input.elapsedMs / duration);
   const kind = exitForEntrance(input.entrance);
   if (kind === 'fall') {
@@ -453,7 +541,17 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
     const e = easeOut(clamp01((elapsedMs - delay) / ENTRANCE_DURATION_MS.slide));
     dx = -SLIDE_DISTANCE * (1 - e);
     opacity = e;
+  } else if (entrance === 'track-in' || entrance === 'track-out') {
+    // The letter-spacing comes home, every glyph at once and none changing
+    // size: track-in closes from wide open as it inks in, track-out opens
+    // from just short of touching.
+    const e = easeOut(clamp01(elapsedMs / ENTRANCE_DURATION_MS[entrance]));
+    dx = (input.trackX ?? 0) * (1 - e);
+    dy = (input.trackY ?? 0) * (1 - e);
+    opacity = entrance === 'track-in' ? e : clamp01(elapsedMs / TRACK_OUT_INK_MS);
   }
+  // kakejiku: the glyphs neither move nor fade; the stage reveals them under
+  // the rod with a clip (LineParts.tsx).
 
   if (input.hold !== 'still' && entranceDone(entrance, input.glyphCount, elapsedMs, input.periodMs)) {
     // Anti-goal: never look synced on a guess. Everything the beat drives is
@@ -489,8 +587,17 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
         dy = 1.5 * hashSigned(k + 0.5, step + 101) * damp;
       }
     } else if (hold === 'breathe') {
-      const cycle = ((input.bar % 2) + phase) / 2 + input.phaseOffset;
-      scale = 1 + (0.02 + 0.02 * input.low) * damp * Math.sin(2 * Math.PI * cycle);
+      // Two bars a breath on a grid the engine trusts; a fixed 4 s otherwise
+      // (a wall-clock breath claims nothing about the beat, so it is not
+      // damped). The scale and the letter-spacing breathe in the same phase.
+      const onGrid = input.periodMs > 0 && input.nextBeatAtMs > 0 && input.confidence >= 0.5;
+      const cycle =
+        (onGrid ? ((input.bar % 2) + phase) / 2 : input.timeMs / BREATHE_FREE_PERIOD_MS) +
+        input.phaseOffset;
+      const wave = Math.sin(2 * Math.PI * cycle);
+      scale = 1 + BREATHE_SCALE * wave;
+      dx = (input.emX ?? 0) * BREATHE_TRACKING_EM * wave;
+      dy = (input.emY ?? 0) * BREATHE_TRACKING_EM * wave;
     } else if (hold === 'drift') {
       const amplitude = 2 + 4 * input.low;
       dx = amplitude * Math.sin(elapsedMs / 1300 + glyphIndex * 1.7 + input.seed);

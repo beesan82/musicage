@@ -64,6 +64,29 @@ export interface PlacedGlyph {
    * composition sets it (the clock's seconds and date); unset reads as 1.
    */
   alpha?: number;
+  /**
+   * Which column (vertical) or row (horizontal) of its line the glyph is in,
+   * 0 first. Set by `layoutLine`; the line parts (lineParts.ts) group the
+   * glyphs by it. Unset reads as 0.
+   */
+  line?: number;
+  /**
+   * What the build 15c line parts need to know about this glyph (lineParts.ts
+   * `withLineParts`): unset on every glyph that takes no part in them.
+   */
+  part?: GlyphPart;
+}
+
+/** Per-glyph geometry of the build 15c line parts (design spec §9.2); see lineParts.ts. */
+export interface GlyphPart {
+  /** Displacement, px, at the start of `track-in` / `track-out`; 0 for other entrances. */
+  trackX: number;
+  trackY: number;
+  /** Displacement, px, per 1em of extra letter-spacing spread about the row's centre (`breathe`). */
+  emX: number;
+  emY: number;
+  /** From the glyph's origin to the block's centre x, px (`condense`). */
+  centerDx: number;
 }
 
 export interface LineLayout {
@@ -238,7 +261,7 @@ function layoutAtSize(
       const centerX = (area.left + area.right) / 2 - line * sizePx * COLUMN_GAP;
       const cellTop = top + offset;
       const { x, y, rotateDeg } = verticalOrigin(cell.char, cell, cell.sizePx, centerX, cellTop);
-      glyphs.push(place(cell, x, y, rotateDeg));
+      glyphs.push(place(cell, x, y, rotateDeg, line));
       boxes.push({ x: centerX - cell.sizePx / 2, y: cellTop, width: cell.sizePx, height: cell.sizePx });
     }
   } else {
@@ -249,7 +272,7 @@ function layoutAtSize(
     for (const { cell, line, offset } of slots) {
       const x = area.left + offset;
       const y = firstBaseline + line * sizePx * ROW_GAP;
-      glyphs.push(place(cell, x, y, 0));
+      glyphs.push(place(cell, x, y, 0, line));
       boxes.push({ x, y: y + cell.ascent, width: cell.advance, height: cell.descent - cell.ascent });
     }
   }
@@ -298,8 +321,8 @@ function wrap(cells: Cell[], extentOf: (cell: Cell) => number, limit: number): S
   return slots;
 }
 
-function place(cell: Cell, x: number, y: number, rotateDeg: 0 | 90): PlacedGlyph {
-  return { char: cell.char, index: cell.index, x, y, rotateDeg, sizePx: cell.sizePx, emphasized: cell.emphasized };
+function place(cell: Cell, x: number, y: number, rotateDeg: 0 | 90, line: number): PlacedGlyph {
+  return { char: cell.char, index: cell.index, x, y, rotateDeg, sizePx: cell.sizePx, emphasized: cell.emphasized, line };
 }
 
 function union(boxes: Box[]): Box {

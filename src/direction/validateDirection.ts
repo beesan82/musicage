@@ -3,6 +3,7 @@ import type {
   Entrance,
   Hold,
   LineDirection,
+  LineExit,
   Ornament,
   Palette,
   Placement,
@@ -33,7 +34,11 @@ const ENTRANCES: readonly Entrance[] = [
   'print',
   'gather',
   'slide',
+  'kakejiku',
+  'track-in',
+  'track-out',
 ];
+const EXITS: readonly LineExit[] = ['auto', 'proof-delete', 'condense'];
 const PLACEMENTS: readonly Placement[] = ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe'];
 const ORNAMENTS: readonly Ornament[] = ['none', 'rule', 'frame', 'grid', 'circle', 'numeral'];
@@ -55,9 +60,11 @@ function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
 
 function parseLine(raw: unknown, text: string): LineDirection | null {
   if (!isRecord(raw)) return null;
-  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament, placement } = raw;
+  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament, placement, exit } = raw;
   // The placement is optional; when given it must be one of the closed set.
   if (placement !== undefined && !isOneOf(PLACEMENTS, placement)) return null;
+  // So is the exit (design spec §9.2, build 15c).
+  if (exit !== undefined && !isOneOf(EXITS, exit)) return null;
   if (
     !isOneOf(FONTS, font) ||
     !isOneOf(WEIGHTS, weight) ||
@@ -88,6 +95,7 @@ function parseLine(raw: unknown, text: string): LineDirection | null {
     ornament,
   };
   if (placement !== undefined) line.placement = placement;
+  if (exit !== undefined) line.exit = exit;
   return line;
 }
 

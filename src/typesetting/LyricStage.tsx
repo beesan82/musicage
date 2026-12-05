@@ -1,6 +1,7 @@
 import { Canvas, Group, Paint, Rect, Shadow, Text } from '@shopify/react-native-skia';
 import type { SkFont } from '@shopify/react-native-skia';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { LayoutChangeEvent } from 'react-native';
 import { useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-reanimated';
@@ -35,6 +36,8 @@ import type { GlyphMeasure, LineLayout, PlacedGlyph, PrintArea, Viewport } from 
 import { dropHeadMs, ENTRANCE_DURATION_MS, entranceDurationMs, exitDurationMs, TEMPO_FEEL_FACTOR } from './motion';
 import { composeNameplate } from './nameplate';
 import type { Nameplate } from './nameplate';
+import { CondenseRule, KakejikuReveal, ProofDeleteMarks } from './LineParts';
+import { proofSlashes, withLineParts } from './lineParts';
 import { lineArea, Ornament } from './Ornaments';
 import { PlainBody } from './PlainBody';
 import type { PlainBodyProps } from './PlainBody';
@@ -551,11 +554,11 @@ export function LyricStage({
     const direction = songDirection.lines[lineIndex] ?? FALLBACK_DIRECTION;
     // The line and its context lines keep clear of the room its ornament takes.
     const inner = lineArea(area, direction, numeralFont.getMetrics());
-    const layout = layoutLine(
-      text,
+    // With the per-glyph geometry of the build 15c line parts, when the
+    // direction uses one (lineParts.ts; otherwise the layout as it is).
+    const layout = withLineParts(
+      layoutLine(text, direction, viewport, measureWith(fonts, direction.font, direction.weight), inner),
       direction,
-      viewport,
-      measureWith(fonts, direction.font, direction.weight),
       inner,
     );
     const showContext = direction.size !== 'xl';
@@ -699,7 +702,11 @@ export function LyricStage({
   // The leaving line: when the displayed scene changes, the previous scene is
   // kept for the length of its exit (derived from its entrance, capped at one
   // beat) so a line change is a handover in one tempo, not an instant swap.
-  const [exiting, setExiting] = useState<{ scene: LineScene; startedAtMs: number } | null>(null);
+  // `durationMs` is the exit's length as it was when the exit began: what the
+  // marks of a named exit (the proof slashes, the rule) are timed by.
+  const [exiting, setExiting] = useState<{ scene: LineScene; startedAtMs: number; durationMs: number } | null>(
+    null,
+  );
   const lastSceneRef = useRef<LineScene | null>(null);
   useEffect(() => {
     const prev = lastSceneRef.current;
@@ -709,6 +716,7 @@ export function LyricStage({
       prev.direction.entrance,
       prev.layout.glyphs.length,
       beatValues.periodMs.value,
+      prev.direction.exit,
     );
     if (duration <= 0 || reducedMotion) {
       setExiting(null);
@@ -720,7 +728,7 @@ export function LyricStage({
     // anchor (nowMonotonicMs) is the last line change, possibly long ago, and
     // an exit timed from it would be over before it was drawn.
     const startedAtMs = scheduled?.startedAtMs ?? performance.now();
-    setExiting({ scene: prev, startedAtMs });
+    setExiting({ scene: prev, startedAtMs, durationMs: duration });
   }, [scene, beatValues, scheduled, reducedMotion]);
   useEffect(() => {
     if (exiting === null) return undefined;
@@ -728,6 +736,7 @@ export function LyricStage({
       exiting.scene.direction.entrance,
       exiting.scene.layout.glyphs.length,
       beatValues.periodMs.value,
+      exiting.scene.direction.exit,
     );
     const id = setTimeout(
       () => setExiting((current) => (current === exiting ? null : current)),
@@ -1039,9 +1048,30 @@ export function LyricStage({
         exiting.scene.direction.entrance,
         exiting.scene.layout.glyphs.length,
         beatValues.periodMs.value,
+        exiting.scene.direction.exit,
       ),
     };
   }, [exiting, beatValues]);
+  // The marks of the build 15c line parts (LineParts.tsx). The leaving line's
+  // named exit: a slash over each glyph (proof-delete). The line on stage's
+  // kakejiku entrance: how long its rod rolls, read once per line like the
+  // cut-out's hole.
+  const exitKind = exiting?.scene.direction.exit ?? 'auto';
+  const exitSlashes = useMemo(() => {
+    if (exiting === null || fonts === null || exiting.scene.direction.exit !== 'proof-delete') return null;
+    const { direction, layout } = exiting.scene;
+    return proofSlashes(
+      layout.glyphs,
+      direction.orientation === 'vertical',
+      measureWith(fonts, direction.font, direction.weight),
+    );
+  }, [exiting, fonts]);
+  const kakejikuKey = scene !== null && scene.direction.entrance === 'kakejiku' ? scene.key : null;
+  const kakejikuMs = useMemo(
+    () =>
+      kakejikuKey === null ? 0 : entranceDurationMs('kakejiku', 0, beatValues.periodMs.value),
+    [beatValues, kakejikuKey],
+  );
   const holes = useMemo<CutoutHole[]>(() => {
     const list: CutoutHole[] = [];
     if (vizStage !== 'synced' && vizStage !== 'interlude') return list;
@@ -1049,6 +1079,27 @@ export function LyricStage({
     if (arrivingHole !== null) list.push(arrivingHole);
     return list;
   }, [arrivingHole, leavingHole, vizStage]);
+
+  // kakejiku: the line on stage's own layers (its glow and its glyphs under
+  // their shadow) show only where the scroll's rod has passed. Every other
+  // line's layers are drawn as they are.
+  const kakejikuStartMs = lineLandsAtMs ?? lineStartedAtMs;
+  const lineReveal = (layers: ReactElement): ReactElement =>
+    scene !== null && kakejikuKey !== null ? (
+      <KakejikuReveal
+        key={kakejikuKey}
+        bounds={scene.layout.bounds}
+        time={time}
+        startMs={kakejikuStartMs}
+        durationMs={kakejikuMs}
+        accent={accentNow}
+        reducedMotion={reducedMotion}
+      >
+        {layers}
+      </KakejikuReveal>
+    ) : (
+      layers
+    );
 
   return (
     <View
@@ -1128,8 +1179,29 @@ export function LyricStage({
               accent={exiting.scene.direction.accent}
               heavy={exitHeavy}
               exiting
+              exit={exitKind}
               seed={exiting.scene.index + 1}
               testIDPrefix="exit-glyph"
+            />
+          ) : null}
+          {exiting !== null && exitSlashes !== null ? (
+            // proof-delete: the slashes over the leaving line, above its glyphs.
+            <ProofDeleteMarks
+              slashes={exitSlashes}
+              time={time}
+              startMs={exiting.startedAtMs}
+              durationMs={exiting.durationMs}
+              accent={accentNow}
+            />
+          ) : null}
+          {exiting !== null && exitKind === 'condense' ? (
+            // condense: the rule the leaving line folds into.
+            <CondenseRule
+              bounds={exiting.scene.layout.bounds}
+              time={time}
+              startMs={exiting.startedAtMs}
+              durationMs={exiting.durationMs}
+              ink={inkNow}
             />
           ) : null}
           {scene !== null && area !== null && numeralFont !== null ? (
@@ -1145,6 +1217,8 @@ export function LyricStage({
                 bar={beat.bar}
                 numeralFont={numeralFont}
               />
+              {lineReveal(
+                <>
               {!reducedMotion ? (
                 // The beat-head glow of the surge (spec §5): blurred twins of
                 // the emphasized glyphs only, under the line, dark outside a
@@ -1188,6 +1262,8 @@ export function LyricStage({
                   seed={scene.index + 1}
                 />
               </Group>
+                </>,
+              )}
               {(['prev', 'next'] as const).map((side) => {
                 const context = scene[side];
                 if (context === null) return null;

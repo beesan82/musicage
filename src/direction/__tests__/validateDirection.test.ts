@@ -73,6 +73,26 @@ describe('validateSongDirection', () => {
     expect(validateSongDirection(direction([line({ placement: 'middle' as never }), line(), line()]), TEXTS)).toBeNull();
   });
 
+  test('accepts the build 15c entrances kakejiku, track-in and track-out (design spec §9.2)', () => {
+    const input = direction([
+      line({ entrance: 'kakejiku' }),
+      line({ entrance: 'track-in' }),
+      line({ entrance: 'track-out' }),
+    ]);
+    expect(validateSongDirection(input, TEXTS)).toEqual(input);
+  });
+
+  test('exit is optional; when given it must be auto, proof-delete or condense', () => {
+    const named = direction([line({ exit: 'proof-delete' }), line({ exit: 'condense' }), line()]);
+    const clean = validateSongDirection(named, TEXTS);
+    expect(clean).toEqual(named);
+    expect('exit' in clean!.lines[2]!).toBe(false);
+    const auto = direction([line({ exit: 'auto' }), line(), line()]);
+    expect(validateSongDirection(auto, TEXTS)).toEqual(auto);
+    expect(validateSongDirection(direction([line({ exit: 'erase' as never }), line(), line()]), TEXTS)).toBeNull();
+    expect(validateSongDirection(direction([line({ exit: 3 as never }), line(), line()]), TEXTS)).toBeNull();
+  });
+
   test('rejects shake followed directly by shake', () => {
     const s = line({ hold: 'shake' });
     expect(validateSongDirection(direction([s, s, line()]), TEXTS)).toBeNull();
