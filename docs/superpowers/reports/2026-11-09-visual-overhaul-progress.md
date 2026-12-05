@@ -1068,3 +1068,52 @@
 - Skia にプレーンなオブジェクトで渡した矩形（`clip` に `{ x, y, width, height }`、反転クリップに `{ rect, rx, ry }`）が実機で効くか。jest のモックでは描画は確かめられない。
 
 **未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（呼び出し側が実行する）。Swift と依存の変更は無い。
+
+## 銘板の強化（2026-12-05、ブランチ `feat/nameplate-boost`）
+
+所有者の実機所見「帯メーターがすごい薄いし、ワンパターンで面白くない」への対応。仕様は設計書 §9.6（新設）。
+
+### 分かったこと
+
+- 銘板は 15a の時点で曲のパターンを出す作りになっていた（`planStageVisualizer('nameplate', …)`）。「ワンパターン」に見える原因は選択の仕組みが掛かっていないことではなく、(a) どの舞台でも同じ薄い見た目で描くこと、(b) `stipple`・`curtain`・`ring` にレンダラが無く `bars` に落ちること（選択規則の表 6 行のうち 4 行がこの 3 つのどれかを候補に持つ）だった。
+
+### やったこと
+
+1. **描く強さの段 `VisualizerPresence`（`standard` / `plate`）** を `discipline.ts` に足した。`planStageVisualizer` が銘板のときだけ `plate` を返し、`StageVisualizer` がレンダラに渡す。変わるのは見た目だけで、パターンの状態・追従は同じ。
+2. **銘板の見た目**: 足元の帯 36 → 56px（`PLATE_METER_MAX_HEIGHT`）。`bars` は罫 4px・0.85、`bars-bold` は罫 2px のまま刻み 3px・0.85、`wave` は線 3 / 2 / 2px・0.85 / 0.4 / 0.22、`ripple` は輪 2px・0.6、`landscape` は線 2px・等高線 0.14〜0.6。各パターンに `…Look(presence)` を置き、純関数は省略時に従来の値になる引数を足した。
+3. **銘板の上限**: 不透明度 足元型 0.85・背面型 0.6、常時の寄与 +6/255（`PLATE_STEADY_LIGHT_MAX_255`）。拍の閃光の上限（+2/255、10%）は共通のまま。レジストリの各レンダラに `plateBudget` を足し、テストで 375 × 667 と 390 × 844 の両方について判定する。
+4. **代役 `NAMEPLATE_STAND_IN`**: 銘板に限り、レンダラの無い `ring` → `ripple`、`curtain` → `wave`、`stipple` → `bars-bold`。保存するキーと選択規則の版番号は変えない。
+5. **銘板の組版**: `composeNameplate` のメーターの高さを `PLATE_METER_MAX_HEIGHT` にした。曲名の領域が 20px 低くなる。
+
+### 判断
+
+- 帯の高さは 64px ではなく 56px にした。64px だと、390 × 844 で縦組みの曲名が s のとき 1 列 17 字から 16 字に減り、長い曲名の収まり（既存テストの 34 字・33 字＋「…」）が変わるため。56px なら変わらない（領域の高さ約 398px、17 字で 397.8px）。
+- `bars-bold` の罫は太くしなかった。48 本を 4px にすると 375 × 667 で常時 +9.3/255 になり、銘板の上限も超える。
+- `VIZ_GAIN` は変えていない。振れ幅は帯の高さ（行程 33 → 53px）で広げた。
+- 代役は銘板だけ。同期歌詞の舞台・間奏は従来どおり `bars` に落とす。
+
+### 既存テストの更新と理由
+
+| ファイル | 変更 | 理由 |
+| --- | --- | --- |
+| `src/typesetting/__tests__/nameplate.test.ts` | メーターの高さの期待値を `PLATE_METER_MAX_HEIGHT` に。帯が高くなっても曲名が欠けず xl のままであることのテストを追加 | 銘板の帯を 56px にした |
+| `src/typesetting/__tests__/LyricStage.test.tsx` | 銘板のメーターの期待値を「2px・0.7」から「4px・0.85」に。「レンダラの無いパターンは `bars`」を「代役（`curtain` → `wave`）」に。`plate` / `standard` の出し分けのテストを追加 | §9.6 |
+| `src/visualizer/__tests__/patterns.test.ts` | 銘板の `curtain` の期待値を `bars` から `wave` に。§9.6 の節を追加 | 代役 |
+| `src/visualizer/patterns/__tests__/PatternRenderers.test.tsx` | `plate` のときの `wave` / `ripple` / `landscape` の描画のテストを追加 | §9.6 |
+
+### 変更ファイル
+
+- 新規: `src/visualizer/__tests__/platePresence.test.ts`
+- 変更: `src/visualizer/discipline.ts`、`patterns.ts`、`registry.tsx`、`StageVisualizer.tsx`、`src/visualizer/patterns/wave.ts`、`WavePattern.tsx`、`ripple.ts`、`RipplePattern.tsx`、`landscape.ts`、`LandscapePattern.tsx`、`src/typesetting/bandMeter.ts`、`BandMeter.tsx`、`nameplate.ts`、上の表のテスト 4 本、設計書（改定履歴、§7、§9.1、§9.4、§9.6）、この節
+
+### 実機で確認すること（銘板の強化）
+
+- 銘板の罫バーが「薄い」と感じなくなったか。逆にうるさくないか（とくに `bars-bold` と `landscape`）。
+- 背面型（`ripple`・`landscape`）が曲名の後ろを通るとき、曲名が読みにくくならないか。
+- 曲によって銘板の見え方が変わるか。設定画面の開発用表示でキーを見て、`ring` の曲が波紋、`curtain` の曲が波形、`stipple` の曲が罫バー強化版になっているか。
+- パターンが決まる前の `bars` から曲のパターンへのクロスフェード（1.2 秒）が、太くなった罫でも目障りでないか。
+- 銘板 ⇄ 時計（無音 4 秒）の切り替わりで、罫の太さと高さが変わるのが気にならないか。
+- 長い曲名・短い曲名の位置（曲名の領域が 20px 低くなった）。
+- fps（55 以上か）: 銘板で `landscape`、`ripple`。
+
+**未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる。呼び出し側が実行する）。Swift と依存の変更は無い。

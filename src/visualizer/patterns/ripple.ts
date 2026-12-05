@@ -12,8 +12,8 @@
 // Pure worklets; RipplePattern.tsx only moves shared values with them. The
 // ring table is a flat number[] written only when a ring is born or expires.
 
-import { BACK_OPACITY_MAX } from '../discipline';
-import type { VisualizerBudget } from '../discipline';
+import { BACK_OPACITY_MAX, PLATE_BACK_OPACITY_MAX } from '../discipline';
+import type { VisualizerBudget, VisualizerPresence } from '../discipline';
 import { bandTarget, flashAt, frameDt, kickAt } from '../follow';
 
 export const RIPPLE_MAX_RINGS = 4;
@@ -32,6 +32,25 @@ export const RIPPLE_FLASH_MS = 360;
 /** Under reduced motion: two still rings at the lamp, printed rather than moving. */
 export const RIPPLE_STILL_RADII = [48, 96] as const;
 export const RIPPLE_STILL_OPACITY = 0.2;
+/** On the nameplate (design spec §9.6): a ring twice as thick, born darker; the still rings darker too. */
+export const RIPPLE_PLATE_STROKE = 2;
+export const RIPPLE_PLATE_OPACITY = PLATE_BACK_OPACITY_MAX;
+export const RIPPLE_PLATE_STILL_OPACITY = 0.3;
+
+/** How the rings are drawn at a presence. */
+export interface RippleLook {
+  stroke: number;
+  /** A ring's opacity at birth. */
+  opacity: number;
+  stillOpacity: number;
+}
+
+export function rippleLook(presence: VisualizerPresence = 'standard'): RippleLook {
+  return presence === 'plate'
+    ? { stroke: RIPPLE_PLATE_STROKE, opacity: RIPPLE_PLATE_OPACITY, stillOpacity: RIPPLE_PLATE_STILL_OPACITY }
+    : { stroke: RIPPLE_STROKE, opacity: RIPPLE_OPACITY, stillOpacity: RIPPLE_STILL_OPACITY };
+}
+
 /** Fields per ring in the flat table. */
 export const RIPPLE_FIELDS = 4;
 
@@ -49,18 +68,18 @@ export function rippleRadius(ageMs: number, speed: number): number {
   return RIPPLE_R0 + (s * a) / 1000;
 }
 
-/** A ring's opacity `ageMs` after its birth: RIPPLE_OPACITY fading linearly to 0 over its life. */
-export function rippleOpacity(ageMs: number): number {
+/** A ring's opacity `ageMs` after its birth: `max` (RIPPLE_OPACITY) fading linearly to 0 over its life. */
+export function rippleOpacity(ageMs: number, max: number = RIPPLE_OPACITY): number {
   'worklet';
   if (!(ageMs >= 0) || ageMs >= RIPPLE_LIFE_MS) return 0;
-  return RIPPLE_OPACITY * (1 - ageMs / RIPPLE_LIFE_MS);
+  return max * (1 - ageMs / RIPPLE_LIFE_MS);
 }
 
-/** The newborn ring's accent flash `ageMs` after its birth (0 after RIPPLE_FLASH_MS). */
-export function rippleFlashOpacity(ageMs: number): number {
+/** The newborn ring's accent flash `ageMs` after its birth, from `max` (0 after RIPPLE_FLASH_MS). */
+export function rippleFlashOpacity(ageMs: number, max: number = RIPPLE_OPACITY): number {
   'worklet';
   if (!(ageMs >= 0) || ageMs >= RIPPLE_FLASH_MS) return 0;
-  return RIPPLE_OPACITY * flashAt(ageMs);
+  return max * flashAt(ageMs);
 }
 
 /** Whether slot `i` holds a ring alive at `now`. */
@@ -198,12 +217,13 @@ export function rippleFrame(
  * refractory time allows); the flash is the newborn ring's accent twin, its
  * stroke at the largest radius it can reach while it is drawn.
  */
-export function rippleBudget(): VisualizerBudget {
+export function rippleBudget(presence: VisualizerPresence = 'standard'): VisualizerBudget {
+  const look = rippleLook(presence);
   let peak = 0;
   for (let a = 0; a <= RIPPLE_LIFE_MS; a += 10) {
-    const ink = 2 * Math.PI * rippleRadius(a, RIPPLE_SPEED_MAX) * RIPPLE_STROKE * rippleOpacity(a);
+    const ink = 2 * Math.PI * rippleRadius(a, RIPPLE_SPEED_MAX) * look.stroke * rippleOpacity(a, look.opacity);
     if (ink > peak) peak = ink;
   }
-  const flashArea = 2 * Math.PI * rippleRadius(RIPPLE_FLASH_MS, RIPPLE_SPEED_MAX) * RIPPLE_STROKE;
-  return { steadyInk: peak * RIPPLE_MAX_RINGS, flashArea, flashInk: flashArea * RIPPLE_OPACITY };
+  const flashArea = 2 * Math.PI * rippleRadius(RIPPLE_FLASH_MS, RIPPLE_SPEED_MAX) * look.stroke;
+  return { steadyInk: peak * RIPPLE_MAX_RINGS, flashArea, flashInk: flashArea * look.opacity };
 }

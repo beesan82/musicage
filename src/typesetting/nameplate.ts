@@ -3,7 +3,7 @@ import type { FontKey, FontWeight } from './fonts';
 import type { IdleFaces } from './idleComposition';
 import { layoutLine, SIZE_RATIO } from './layout';
 import type { GlyphMeasure, LineLayout, PlacedGlyph, PrintArea, Viewport } from './layout';
-import { METER_MAX_HEIGHT } from './bandMeter';
+import { PLATE_METER_MAX_HEIGHT } from './bandMeter';
 
 // The nameplate: what the stage prints for a recognised song it cannot follow
 // line by line (no synced lyrics). The song's title is the line on stage, set
@@ -19,8 +19,13 @@ import { METER_MAX_HEIGHT } from './bandMeter';
 //   ARTIST_GAP
 //   accent rule 12×2, RULE_GAP, artist line (secondary face, s)
 //   METER_GAP
-//   the meter (METER_MAX_HEIGHT tall, standing on area.bottom)
+//   the meter (PLATE_METER_MAX_HEIGHT tall, standing on area.bottom)
 // and on the caption baseline, the note (gothic xs, like the idle caption).
+//
+// The meter's room is the nameplate's own, taller than the clock's and the
+// lyric sheet's (design spec §9.6, 2026-12-05): the song's pattern is drawn
+// stronger here. The rest of the composition is as before, with 20 px less
+// room for the title above.
 //
 // Fitting a long name (design spec §7, 2026-11-09 evening):
 // - The title steps down xl → l → m → s, at most two columns (rows), as any
@@ -166,8 +171,13 @@ export function composeNameplate(
   const secondary = measureFor(faces.secondary, 'regular');
 
   // The meter stands on the foot of the print area.
-  const meterTop = area.bottom - METER_MAX_HEIGHT;
-  const meter = { x: area.left, width: area.right - area.left, baseline: area.bottom, maxHeight: METER_MAX_HEIGHT };
+  const meterTop = area.bottom - PLATE_METER_MAX_HEIGHT;
+  const meter = {
+    x: area.left,
+    width: area.right - area.left,
+    baseline: area.bottom,
+    maxHeight: PLATE_METER_MAX_HEIGHT,
+  };
 
   // The artist line above it, in s; a name too wide for the area drops to xs,
   // and one too wide even then is cut to fit.

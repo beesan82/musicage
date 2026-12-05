@@ -18,6 +18,14 @@
 // Until a song's pattern is chosen (selectPattern.ts) it is `bars`. A pattern
 // without a renderer yet (build 15b fills them in, see registry.tsx) is drawn
 // as `bars`.
+//
+// The nameplate (design spec §9.6, 2026-12-05) differs in two ways: its
+// pattern is drawn at the `plate` presence (discipline.ts: darker, thicker, a
+// taller foot band), and a song's pattern without a renderer yet is drawn as
+// its stand-in (NAMEPLATE_STAND_IN) rather than as `bars`, so songs without
+// lyrics do not all look alike while the last renderers are missing.
+
+import type { VisualizerPresence } from './discipline';
 
 /** Every pattern of the first set, the default first. */
 export const VISUALIZER_KEYS = [
@@ -55,6 +63,19 @@ export const SHEET_PATTERN: VisualizerKey = 'bars-bold';
 export const SYNCED_BACK_OPACITY_SCALE = 0.6;
 /** A back pattern on the synced stage keeps this far outside the line's bounds, px. */
 export const LINE_CLEARANCE_PX = 16;
+/**
+ * On the nameplate, what is drawn for a pattern that has no renderer yet
+ * (design spec §9.6): the drawn pattern nearest to it. `ring` → `ripple` (both
+ * rings about the centre), `curtain` → `wave` (its partner in the selection
+ * table), `stipple` → `bars-bold` (the densest of the foot patterns). An entry
+ * is used only while its key has no renderer and its stand-in has one; when
+ * the pattern's own renderer arrives it takes over without a change here.
+ */
+export const NAMEPLATE_STAND_IN: Readonly<Partial<Record<VisualizerKey, VisualizerKey>>> = {
+  ring: 'ripple',
+  curtain: 'wave',
+  stipple: 'bars-bold',
+};
 /** The one crossfade from `bars` to the song's pattern, ms. */
 export const PATTERN_CROSSFADE_MS = 1200;
 
@@ -85,9 +106,11 @@ export function stagePatternKey(stage: VisualizerStage, songPattern: VisualizerK
 export interface StageVisualizerPlan {
   /** The pattern the stage asks for (what a song's choice says). */
   requested: VisualizerKey;
-  /** The pattern drawn: `requested`, or `bars` while it has no renderer. */
+  /** The pattern drawn: `requested`, or while it has no renderer `bars` (on the nameplate, its stand-in). */
   key: VisualizerKey;
   place: VisualizerPlace;
+  /** How strongly it is drawn: `plate` on the nameplate, `standard` elsewhere. */
+  presence: VisualizerPresence;
   /** Multiplies the pattern's own opacity (never above 1). */
   opacityScale: number;
   /** The pattern keeps clear of the line on stage (LINE_CLEARANCE_PX around its bounds). */
@@ -98,7 +121,9 @@ export interface StageVisualizerPlan {
  * What a stage draws: the stage's pattern (stagePatternKey), `bars` in its
  * place while it has no renderer (`drawable`), and on the synced stage a back
  * pattern dimmed and cut away around the line. Foot patterns everywhere keep
- * their own opacity and their place in the band.
+ * their own opacity and their place in the band. The nameplate draws a
+ * pattern without a renderer as its stand-in, and whatever it draws at the
+ * `plate` presence.
  */
 export function planStageVisualizer(
   stage: VisualizerStage,
@@ -106,7 +131,12 @@ export function planStageVisualizer(
   drawable: (key: VisualizerKey) => boolean,
 ): StageVisualizerPlan {
   const requested = stagePatternKey(stage, songPattern);
-  const key = drawable(requested) ? requested : DEFAULT_PATTERN;
+  const standIn = stage === 'nameplate' ? NAMEPLATE_STAND_IN[requested] : undefined;
+  const key = drawable(requested)
+    ? requested
+    : standIn !== undefined && drawable(standIn)
+      ? standIn
+      : DEFAULT_PATTERN;
   const place = VISUALIZER_PLACE[key];
   // Between lines the back pattern keeps the synced stage's dimming (no jump
   // in brightness at each blank line) and its cut-out, which then only closes
@@ -116,6 +146,7 @@ export function planStageVisualizer(
     requested,
     key,
     place,
+    presence: stage === 'nameplate' ? 'plate' : 'standard',
     opacityScale: behindLine ? SYNCED_BACK_OPACITY_SCALE : 1,
     clearsLine: behindLine,
   };

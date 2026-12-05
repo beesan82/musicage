@@ -13,6 +13,7 @@ import { DEFAULT_PALETTE } from '../direction/types';
 import { chromeTheme, withAlpha } from '../theme/chrome';
 import { parseLrc } from '../recognition/lrc';
 import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
+import { FOLLOW_PATROL_MS } from '../recognition/songFollow';
 import type {
   LyricResult,
   RecognitionViewState,
@@ -596,7 +597,8 @@ describe('MusicageApp', () => {
 
       // Well inside the song, after the settle time: music, 2 s without sound
       // (too short to be "the needle was lifted"), then music again.
-      clockMs = 60_000;
+      // (Before the patrol interval is over: that is the next test.)
+      clockMs = 50_000;
       await emit(0.3, 400);
       expect(recognition.recognize).toHaveBeenCalledTimes(1);
       await emit(0, 2_000);
@@ -613,6 +615,56 @@ describe('MusicageApp', () => {
       await emit(0, 2_000);
       await emit(0.3, 300);
       expect(recognition.recognize).toHaveBeenCalledTimes(2);
+    });
+
+    it('follows a song change that gives no sign: with unbroken sound it asks for a match once the patrol interval has passed', async () => {
+      // A long made-up song, so the clock stays far from its last line.
+      const result: TimestampedLyricResult = {
+        kind: 'timestamped',
+        track,
+        lines: [
+          { startMs: 0, text: '夜の底で' },
+          { startMs: 4_000, text: '走れ！' },
+          { startMs: 600_000, text: '朝の端まで' },
+        ],
+        anchor: { offsetMs: 1_000, anchoredAtMonotonicMs: 10_000 },
+      };
+      const emitter = createEarEmitter();
+      const { recognition } = mockApp({
+        ear: createEar({ emitter }),
+        recognition: createRecognition({ ...IDLE_STATE, result }),
+      });
+      await renderApp();
+
+      // The same level throughout: no gap and no change of the sound.
+      let frameMs = 0;
+      const emit = async (forMs: number) => {
+        for (const end = frameMs + forMs; frameMs < end; frameMs += 20) {
+          clockMs += 20;
+          await act(async () => emitter.emit(frame(frameMs, 0.3)));
+        }
+      };
+
+      // The first sound asks once (the sure case).
+      await emit(300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(1);
+
+      // Short of the patrol interval: nothing.
+      clockMs += FOLLOW_PATROL_MS - 5_000;
+      await emit(300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(1);
+
+      // Past it, with the music still going: it asks, and only once.
+      clockMs += 5_000;
+      await emit(300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(2);
+      await emit(300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(2);
+
+      // Asking changed nothing on stage.
+      const { source } = lastStageProps();
+      if (source.kind !== 'synced') throw new Error(`expected a synced source, got ${source.kind}`);
+      expect(source.lines).toBe(result.lines);
     });
 
     it('advances the fixture from its first line to its second on the scheduler tick', async () => {

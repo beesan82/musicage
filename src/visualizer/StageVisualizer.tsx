@@ -154,6 +154,9 @@ export function StageVisualizer({
     accent,
     reducedMotion,
     gain: VIZ_GAIN,
+    // The nameplate's stronger look (§9.6). The outgoing pattern of a
+    // crossfade is on the same stage, so it has the same presence.
+    presence: plan.presence,
   };
   const Shown = rendererFor(plan.key).Component;
   const Leaving = leaving !== null ? rendererFor(leaving.key).Component : null;

@@ -19,8 +19,8 @@
 //
 // Pure worklets; LandscapePattern.tsx moves primitive shared values only.
 
-import { BACK_OPACITY_MAX } from '../discipline';
-import type { VisualizerBudget } from '../discipline';
+import { BACK_OPACITY_MAX, PLATE_BACK_OPACITY_MAX } from '../discipline';
+import type { VisualizerBudget, VisualizerPresence } from '../discipline';
 import { bandTarget, clamp01, followTo, frameDt, kickAt } from '../follow';
 
 /** Passes per second with sound at the least energy: a contour reaches the foot in 3 s. */
@@ -57,6 +57,38 @@ export const LANDSCAPE_CONTOUR_OPACITY_MAX = BACK_OPACITY_MAX;
 export const LANDSCAPE_RAY_OPACITY = 0.12;
 export const LANDSCAPE_HORIZON_OPACITY = 0.15;
 export const LANDSCAPE_STROKE = 1;
+
+/** How the land is drawn at a presence: the lines' width and their opacities. */
+export interface LandscapeLook {
+  stroke: number;
+  contourOpacityMin: number;
+  contourOpacityMax: number;
+  rayOpacity: number;
+  horizonOpacity: number;
+}
+
+/**
+ * `standard` is the land as on the synced stage. On the nameplate (`plate`,
+ * design spec §9.6) every line is twice as thick, the contours reach the
+ * nameplate's cap, and the rays and the horizon are darker in proportion.
+ */
+export function landscapeLook(presence: VisualizerPresence = 'standard'): LandscapeLook {
+  return presence === 'plate'
+    ? {
+        stroke: 2,
+        contourOpacityMin: 0.14,
+        contourOpacityMax: PLATE_BACK_OPACITY_MAX,
+        rayOpacity: 0.18,
+        horizonOpacity: 0.25,
+      }
+    : {
+        stroke: LANDSCAPE_STROKE,
+        contourOpacityMin: LANDSCAPE_CONTOUR_OPACITY_MIN,
+        contourOpacityMax: LANDSCAPE_CONTOUR_OPACITY_MAX,
+        rayOpacity: LANDSCAPE_RAY_OPACITY,
+        horizonOpacity: LANDSCAPE_HORIZON_OPACITY,
+      };
+}
 /**
  * The ridges' sideways drift, for the step that draws them (§9.1: far 1 : mid
  * 2.5 : near 6), in print-area widths per pass. Every layer drifts the same
@@ -166,10 +198,17 @@ export function landscapeDepthY(depth: number, area: Area): number {
   return yH + (area.bottom - yH) * Math.pow(clamp01(depth), LANDSCAPE_PERSPECTIVE);
 }
 
-/** A contour at `depth` as a 1 px rule: where it lies, how wide (between the outer rays, kept in the area), how dark. */
+/**
+ * A contour at `depth` as a rule `stroke` px thick: where it lies, how wide
+ * (between the outer rays, kept in the area), how dark (opacityMin at the
+ * horizon … opacityMax at the foot). The defaults are the standard look's.
+ */
 export function landscapeContour(
   depth: number,
   area: Area,
+  stroke: number = LANDSCAPE_STROKE,
+  opacityMin: number = LANDSCAPE_CONTOUR_OPACITY_MIN,
+  opacityMax: number = LANDSCAPE_CONTOUR_OPACITY_MAX,
 ): { x: number; y: number; width: number; opacity: number } {
   'worklet';
   const d = clamp01(depth);
@@ -179,9 +218,9 @@ export function landscapeContour(
   const t = area.bottom > yH ? (y - yH) / (area.bottom - yH) : 0;
   const half = Math.min(width / 2, ((t * LANDSCAPE_FAN) / 2) * width);
   const cx = (area.left + area.right) / 2;
-  const opacity = LANDSCAPE_CONTOUR_OPACITY_MIN + (LANDSCAPE_CONTOUR_OPACITY_MAX - LANDSCAPE_CONTOUR_OPACITY_MIN) * d;
-  // The 1 px rule's top stays inside the area at the foot.
-  const top = y > area.bottom - LANDSCAPE_STROKE ? area.bottom - LANDSCAPE_STROKE : y;
+  const opacity = opacityMin + (opacityMax - opacityMin) * d;
+  // The rule's top stays inside the area at the foot.
+  const top = y > area.bottom - stroke ? area.bottom - stroke : y;
   return { x: cx - half, y: top, width: half * 2, opacity };
 }
 
@@ -219,10 +258,15 @@ export function landscapeRidgeOffset(travel: number, layer: number, areaWidth: n
  * the horizon, every ray at its full length, every contour at full width
  * and the cap's opacity. No flash (a kick pushes the land, it lights nothing).
  */
-export function landscapeBudget(width: number = 430, height: number = 932): VisualizerBudget {
-  const horizon = width * LANDSCAPE_STROKE * LANDSCAPE_HORIZON_OPACITY;
+export function landscapeBudget(
+  width: number = 430,
+  height: number = 932,
+  presence: VisualizerPresence = 'standard',
+): VisualizerBudget {
+  const look = landscapeLook(presence);
+  const horizon = width * look.stroke * look.horizonOpacity;
   const ray = Math.hypot((LANDSCAPE_FAN * width) / 2, height * LANDSCAPE_HORIZON);
-  const rays = LANDSCAPE_RAYS * ray * LANDSCAPE_STROKE * LANDSCAPE_RAY_OPACITY;
-  const contours = LANDSCAPE_CONTOURS * width * LANDSCAPE_STROKE * LANDSCAPE_CONTOUR_OPACITY_MAX;
+  const rays = LANDSCAPE_RAYS * ray * look.stroke * look.rayOpacity;
+  const contours = LANDSCAPE_CONTOURS * width * look.stroke * look.contourOpacityMax;
   return { steadyInk: horizon + rays + contours, flashArea: 0, flashInk: 0 };
 }

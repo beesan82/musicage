@@ -5,6 +5,7 @@ import {
   interludeShowsClock,
   isVisualizerKey,
   lineClearance,
+  NAMEPLATE_STAND_IN,
   PATTERN_CROSSFADE_MS,
   planStageVisualizer,
   stagePatternKey,
@@ -105,13 +106,80 @@ describe('the registry (15a: `bars`, `bars-bold`; 15b first step: `wave`, `rippl
     expect(drawn('clock', 'landscape')).toBe('bars');
     expect(drawn('nameplate', 'bars-bold')).toBe('bars-bold');
     expect(drawn('nameplate', 'ripple')).toBe('ripple');
-    expect(drawn('nameplate', 'curtain')).toBe('bars');
+    // Rewritten 2026-12-05 (§9.6): the nameplate draws a stand-in, no longer `bars`.
+    expect(drawn('nameplate', 'curtain')).toBe('wave');
     expect(drawn('sheet', 'ripple')).toBe('bars-bold');
     expect(drawn('synced', 'landscape')).toBe('landscape');
     expect(drawn('synced', 'wave')).toBe('wave');
     expect(drawn('synced', 'ring')).toBe('bars');
     expect(drawn('synced', null)).toBe('bars');
     expect(drawn('interlude', 'ripple')).toBe('ripple');
+  });
+});
+
+describe('the nameplate’s stronger stage (design spec §9.6, 2026-12-05)', () => {
+  const only = (keys: VisualizerKey[]) => (k: VisualizerKey) => keys.includes(k);
+
+  test('the nameplate draws at the `plate` presence, every other stage at `standard`', () => {
+    for (const stage of STAGES) {
+      for (const song of [null, ...VISUALIZER_KEYS]) {
+        expect(planStageVisualizer(stage, song, all).presence).toBe(stage === 'nameplate' ? 'plate' : 'standard');
+        expect(planStageVisualizer(stage, song, isDrawable).presence).toBe(stage === 'nameplate' ? 'plate' : 'standard');
+      }
+    }
+  });
+
+  test('the stand-ins: ring → ripple, curtain → wave, stipple → bars-bold; never for a key itself, never `bars`', () => {
+    expect(NAMEPLATE_STAND_IN).toEqual({ ring: 'ripple', curtain: 'wave', stipple: 'bars-bold' });
+    for (const [key, standIn] of Object.entries(NAMEPLATE_STAND_IN)) {
+      expect(isVisualizerKey(key)).toBe(true);
+      expect(isVisualizerKey(standIn)).toBe(true);
+      expect(standIn).not.toBe(key);
+      expect(standIn).not.toBe(DEFAULT_PATTERN);
+      // A stand-in is not itself stood in for (no chains).
+      expect(NAMEPLATE_STAND_IN[standIn as VisualizerKey]).toBeUndefined();
+    }
+  });
+
+  test('on the nameplate a pattern without a renderer is drawn as its stand-in; the request is kept', () => {
+    const today = only(['bars', 'bars-bold', 'wave', 'ripple', 'landscape']);
+    expect(planStageVisualizer('nameplate', 'ring', today)).toMatchObject({ requested: 'ring', key: 'ripple', place: 'back' });
+    expect(planStageVisualizer('nameplate', 'curtain', today)).toMatchObject({ requested: 'curtain', key: 'wave', place: 'foot' });
+    expect(planStageVisualizer('nameplate', 'stipple', today)).toMatchObject({
+      requested: 'stipple',
+      key: 'bars-bold',
+      place: 'foot',
+    });
+    // A stand-in on the nameplate is not dimmed and nothing is cut away, like any pattern there.
+    expect(planStageVisualizer('nameplate', 'ring', today)).toMatchObject({ opacityScale: 1, clearsLine: false });
+  });
+
+  test('a pattern with its own renderer is drawn as itself (the stand-in steps aside when the renderer arrives)', () => {
+    for (const key of VISUALIZER_KEYS) expect(planStageVisualizer('nameplate', key, all).key).toBe(key);
+    expect(planStageVisualizer('nameplate', 'ring', only(['bars', 'ripple', 'ring'])).key).toBe('ring');
+  });
+
+  test('a stand-in that has no renderer either falls back to `bars`', () => {
+    expect(planStageVisualizer('nameplate', 'ring', only(['bars'])).key).toBe('bars');
+    expect(planStageVisualizer('nameplate', 'curtain', only(['bars', 'ripple'])).key).toBe('bars');
+  });
+
+  test('the other stages keep the plain fallback: no stand-in off the nameplate', () => {
+    const today = only(['bars', 'bars-bold', 'wave', 'ripple', 'landscape']);
+    for (const stage of ['synced', 'interlude'] as const) {
+      for (const key of ['ring', 'curtain', 'stipple'] as const) {
+        expect(planStageVisualizer(stage, key, today).key).toBe('bars');
+      }
+    }
+    expect(interludeShowsClock('ring', today)).toBe(true);
+  });
+
+  test('with today’s registry, every pattern the selection table can give shows on the nameplate as one of the five drawn; only `bars` itself as `bars`', () => {
+    const drawn = VISUALIZER_KEYS.map((key) => planStageVisualizer('nameplate', key, isDrawable).key);
+    for (const key of drawn) expect(isDrawable(key)).toBe(true);
+    // Only a song whose own pattern is `bars` shows `bars`.
+    expect(drawn.filter((key) => key === 'bars')).toHaveLength(1);
+    expect(new Set(drawn)).toEqual(new Set(['bars', 'bars-bold', 'wave', 'ripple', 'landscape']));
   });
 });
 

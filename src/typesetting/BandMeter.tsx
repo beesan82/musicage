@@ -4,14 +4,13 @@ import { useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
 import { VIZ_GAIN } from '../visualizer/discipline';
+import type { VisualizerPresence } from '../visualizer/discipline';
 import {
-  METER_OPACITY,
-  METER_PEAK_HEIGHT,
-  METER_RULE_WIDTH,
   meterBandAt,
   meterFollow,
   meterKickFlash,
   meterKickSide,
+  meterLook,
   meterPeakFollow,
   meterPeakTop,
   meterRuleCount,
@@ -20,7 +19,7 @@ import {
   meterShape,
   meterTarget,
 } from './bandMeter';
-import type { MeterVariant } from './bandMeter';
+import type { MeterLook, MeterVariant } from './bandMeter';
 import type { BeatSharedValues } from './useBeatSharedValues';
 
 export interface BandMeterProps {
@@ -41,6 +40,8 @@ export interface BandMeterProps {
   accent?: SharedValue<string>;
   /** The visualizer gain on the band readings (design spec §9.1). */
   gain?: number;
+  /** `plate` on the nameplate: a taller band, thicker rules, a darker ink (design spec §9.6). */
+  presence?: VisualizerPresence;
   count?: number;
   /**
    * testID of each rule is `${testIDPrefix}-${index}`; of a `bars-bold`
@@ -58,7 +59,8 @@ export interface BandMeterProps {
  * rectangle from them. As `bars-bold` the same callback also carries a peak
  * per rule and the kick's flash. Nothing here re-renders per frame. Under
  * reduced motion the followers stand still at 0 and the row is the printed
- * base scale (no peaks, no flash).
+ * base scale (no peaks, no flash). The presence only changes the row's look
+ * (meterLook); the followers and what they write are the same.
  */
 export const BandMeter = memo(function BandMeter({
   x,
@@ -70,11 +72,14 @@ export const BandMeter = memo(function BandMeter({
   variant = 'bars',
   accent,
   gain = VIZ_GAIN,
+  presence = 'standard',
   count: countProp,
   testIDPrefix = 'band-rule',
 }: BandMeterProps) {
   const count = countProp ?? meterRuleCount(variant);
   const bold = variant === 'bars-bold';
+  const look = useMemo(() => meterLook(variant, presence), [variant, presence]);
+  const lookOpacity = look.opacity;
   const lowNow = useSharedValue(0);
   const midNow = useSharedValue(0);
   const highNow = useSharedValue(0);
@@ -86,7 +91,7 @@ export const BandMeter = memo(function BandMeter({
   const peaksSettled = useSharedValue(false);
   const flash = useSharedValue(0);
   // The lit ticks' opacity, one for the whole low side (every lit tick shows the same flash).
-  const kickOpacity = useDerivedValue(() => METER_OPACITY * flash.value);
+  const kickOpacity = useDerivedValue(() => lookOpacity * flash.value, [lookOpacity]);
   const { low, mid, high, silence, pulse } = beat;
 
   const onFrame = useCallback(
@@ -157,7 +162,7 @@ export const BandMeter = memo(function BandMeter({
   return (
     <>
       {Array.from({ length: count }, (_, index) => {
-        const ruleX = meterRuleX(index, count, x, width);
+        const ruleX = meterRuleX(index, count, x, width, look.ruleWidth);
         return (
           <MeterRule
             key={index}
@@ -166,6 +171,7 @@ export const BandMeter = memo(function BandMeter({
             shape={shapes[index]!}
             x={ruleX}
             baseline={baseline}
+            look={look}
             low={lowNow}
             mid={midNow}
             high={highNow}
@@ -179,8 +185,9 @@ export const BandMeter = memo(function BandMeter({
             <PeakTick
               key={`peak-${index}`}
               index={index}
-              x={meterRuleX(index, count, x, width)}
+              x={meterRuleX(index, count, x, width, look.ruleWidth)}
               baseline={baseline}
+              look={look}
               peaks={peaks}
               ink={ink}
               lit={accent !== undefined && meterKickSide(index, count) ? { accent, opacity: kickOpacity } : null}
@@ -198,6 +205,7 @@ interface MeterRuleProps {
   shape: number;
   x: number;
   baseline: number;
+  look: MeterLook;
   low: SharedValue<number>;
   mid: SharedValue<number>;
   high: SharedValue<number>;
@@ -205,21 +213,23 @@ interface MeterRuleProps {
   testID: string;
 }
 
-function MeterRule({ index, count, shape, x, baseline, low, mid, high, ink, testID }: MeterRuleProps) {
+function MeterRule({ index, count, shape, x, baseline, look, low, mid, high, ink, testID }: MeterRuleProps) {
   const p = count <= 1 ? 0 : index / (count - 1);
+  const { maxHeight, ruleWidth, opacity } = look;
   const rect = useDerivedValue(() => {
-    const height = meterRuleHeight(meterBandAt(p, low.value, mid.value, high.value), shape);
-    return { x, y: baseline - height, width: METER_RULE_WIDTH, height };
-  }, [p, shape, x, baseline]);
+    const height = meterRuleHeight(meterBandAt(p, low.value, mid.value, high.value), shape, maxHeight);
+    return { x, y: baseline - height, width: ruleWidth, height };
+  }, [p, shape, x, baseline, maxHeight, ruleWidth]);
   // Skia's Rect types omit testID; it is only read by tests under the Skia mock.
   const testProps = { testID } as object;
-  return <Rect rect={rect} color={ink} opacity={METER_OPACITY} {...testProps} />;
+  return <Rect rect={rect} color={ink} opacity={opacity} {...testProps} />;
 }
 
 interface PeakTickProps {
   index: number;
   x: number;
   baseline: number;
+  look: MeterLook;
   peaks: SharedValue<number[]>;
   ink: SharedValue<string>;
   /** On the low side: the accent twin the kick lights, at the flash's share of the rules' opacity. */
@@ -227,22 +237,23 @@ interface PeakTickProps {
   testIDPrefix: string;
 }
 
-function PeakTick({ index, x, baseline, peaks, ink, lit, testIDPrefix }: PeakTickProps) {
+function PeakTick({ index, x, baseline, look, peaks, ink, lit, testIDPrefix }: PeakTickProps) {
+  const { maxHeight, ruleWidth, peakHeight } = look;
   const rect = useDerivedValue(
     () => ({
       x,
-      y: meterPeakTop(peaks.value[index] ?? 0, baseline),
-      width: METER_RULE_WIDTH,
-      height: METER_PEAK_HEIGHT,
+      y: meterPeakTop(peaks.value[index] ?? 0, baseline, maxHeight, peakHeight),
+      width: ruleWidth,
+      height: peakHeight,
     }),
-    [index, x, baseline],
+    [index, x, baseline, maxHeight, ruleWidth, peakHeight],
   );
   return (
     <>
       <Rect
         rect={rect}
         color={ink}
-        opacity={METER_OPACITY}
+        opacity={look.opacity}
         {...({ testID: `peak-${testIDPrefix}-${index}` } as object)}
       />
       {lit !== null ? (

@@ -4,15 +4,21 @@ import type { ComponentType } from 'react';
 import { makeMutable } from 'react-native-reanimated';
 
 import type { Uv } from '../../../textures/surfaceModel';
-import { METER_MAX_HEIGHT } from '../../../typesetting/bandMeter';
+import { METER_MAX_HEIGHT, PLATE_METER_MAX_HEIGHT } from '../../../typesetting/bandMeter';
 import type { PrintArea } from '../../../typesetting/layout';
 import type { BeatSharedValues } from '../../../typesetting/useBeatSharedValues';
 import type { CutoutHole } from '../../cutout';
-import { BACK_OPACITY_MAX, FOOT_OPACITY_MAX, VIZ_GAIN } from '../../discipline';
+import {
+  BACK_OPACITY_MAX,
+  FOOT_OPACITY_MAX,
+  PLATE_BACK_OPACITY_MAX,
+  PLATE_FOOT_OPACITY_MAX,
+  VIZ_GAIN,
+} from '../../discipline';
 import { LineCutout } from '../../LineCutout';
 import { usePatternState } from '../../patternState';
 import type { PatternRendererProps } from '../../registry';
-import { LANDSCAPE_CONTOURS } from '../landscape';
+import { LANDSCAPE_CONTOURS, LANDSCAPE_HORIZON_OPACITY } from '../landscape';
 import { LandscapePattern } from '../LandscapePattern';
 import { RIPPLE_MAX_RINGS, RIPPLE_STILL_OPACITY, RIPPLE_STILL_RADII } from '../ripple';
 import { RipplePattern } from '../RipplePattern';
@@ -151,6 +157,75 @@ describe('the 15b renderers under the Skia mock', () => {
   test('`landscape` without a print area draws nothing', async () => {
     const view = await renderPattern(LandscapePattern, { area: null });
     expect(view.queryAllByTestId(/^viz-/)).toHaveLength(0);
+  });
+
+  describe('on the nameplate (`plate`, design spec §9.6)', () => {
+    test('`wave`: clipped to the nameplate’s taller band, the lines thicker and darker, under the nameplate’s foot cap', async () => {
+      const view = await renderPattern(WavePattern, { presence: 'plate' });
+      const group = view.getByTestId('viz-line-band-rule-wave') as unknown as Node;
+      expect(group.props.clip).toEqual({
+        x: ROW.x,
+        y: ROW.baseline - PLATE_METER_MAX_HEIGHT,
+        width: ROW.width,
+        height: PLATE_METER_MAX_HEIGHT,
+      });
+      const line = view.getByTestId('viz-line-band-rule-wave-line') as unknown as Node;
+      expect(value(line, 'strokeWidth')).toBe(3);
+      expect(value(line, 'opacity')).toBe(PLATE_FOOT_OPACITY_MAX);
+      const lines = view.getAllByTestId(/^viz-line-band-rule-wave-/) as unknown as Node[];
+      expect(lines).toHaveLength(3);
+      for (const l of lines) {
+        expect(value(l, 'opacity')).toBeLessThanOrEqual(PLATE_FOOT_OPACITY_MAX);
+        expect(value(l, 'strokeWidth')).toBeGreaterThanOrEqual(2);
+        expect(value(l, 'points')).toHaveLength(WAVE_SAMPLES + 1);
+      }
+    });
+
+    test('`ripple`: the rings and the flash twin are 2 px, still nothing visible before a kick', async () => {
+      const view = await renderPattern(RipplePattern, { presence: 'plate' });
+      const rings = view.getAllByTestId(/^viz-line-band-rule-ripple-\d$/) as unknown as Node[];
+      expect(rings).toHaveLength(RIPPLE_MAX_RINGS);
+      for (const ring of rings) {
+        expect(value(ring, 'strokeWidth')).toBe(2);
+        expect(value(ring, 'opacity')).toBe(0);
+      }
+      const flash = view.getByTestId('viz-line-band-rule-ripple-flash') as unknown as Node;
+      expect(value(flash, 'strokeWidth')).toBe(2);
+      expect(value(flash, 'opacity')).toBe(0);
+    });
+
+    test('`ripple` under reduced motion: the two still rings, thicker and darker, under the nameplate’s back cap', async () => {
+      const view = await renderPattern(RipplePattern, { presence: 'plate', reducedMotion: true });
+      const still = view.getAllByTestId(/^viz-line-band-rule-ripple-still-/) as unknown as Node[];
+      expect(still).toHaveLength(2);
+      still.forEach((ring, i) => {
+        expect(value(ring, 'r')).toBe(RIPPLE_STILL_RADII[i]);
+        expect(value(ring, 'strokeWidth')).toBe(2);
+        expect(value(ring, 'opacity')).toBe(0.3);
+        expect(value(ring, 'opacity')).toBeGreaterThan(RIPPLE_STILL_OPACITY);
+        expect(value(ring, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
+      });
+    });
+
+    test('`landscape`: every line 2 px and darker, the contours under the nameplate’s back cap, still in the print area', async () => {
+      const view = await renderPattern(LandscapePattern, { presence: 'plate' });
+      const horizon = view.getByTestId('viz-line-band-rule-landscape-horizon') as unknown as Node;
+      expect(value(horizon, 'height')).toBe(2);
+      expect(value(horizon, 'opacity')).toBe(0.25);
+      expect(value(horizon, 'opacity')).toBeGreaterThan(LANDSCAPE_HORIZON_OPACITY);
+      const rays = view.getByTestId('viz-line-band-rule-landscape-rays') as unknown as Node;
+      expect(value(rays, 'strokeWidth')).toBe(2);
+      expect(value(rays, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
+      const contours = view.getAllByTestId(/^viz-line-band-rule-landscape-contour-/) as unknown as Node[];
+      expect(contours).toHaveLength(LANDSCAPE_CONTOURS);
+      for (const c of contours) {
+        expect(value(c, 'height')).toBe(2);
+        expect(value(c, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
+        expect(value(c, 'x')).toBeGreaterThanOrEqual(AREA.left);
+        expect(value(c, 'x') + value(c, 'width')).toBeLessThanOrEqual(AREA.right + 1e-9);
+        expect(value(c, 'y') + value(c, 'height')).toBeLessThanOrEqual(AREA.bottom + 1e-9);
+      }
+    });
   });
 
   test('`opacityScale` is told, never applied again by a renderer (no 0.6 × 0.6)', async () => {

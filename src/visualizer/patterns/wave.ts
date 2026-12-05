@@ -9,9 +9,9 @@
 // presence (silence lays it on its base) scales it about its base. So a frame
 // writes primitives only, and a settled room writes nothing at all.
 
-import { METER_MAX_HEIGHT } from '../../typesetting/bandMeter';
-import { FOOT_OPACITY_MAX } from '../discipline';
-import type { VisualizerBudget } from '../discipline';
+import { footBandHeight, METER_MAX_HEIGHT } from '../../typesetting/bandMeter';
+import { FOOT_OPACITY_MAX, PLATE_FOOT_OPACITY_MAX } from '../discipline';
+import type { VisualizerBudget, VisualizerPresence } from '../discipline';
 import { bandTarget, clamp01, follow, frameDt } from '../follow';
 
 /** Samples across the row (the oldest at the left edge, the newest at the right). */
@@ -36,6 +36,38 @@ export const WAVE_LINES = [
   { lag: 2, scale: 0.82, width: 1, opacity: 0.3 },
   { lag: 4, scale: 0.64, width: 1, opacity: 0.16 },
 ] as const;
+/**
+ * The lines on the nameplate (design spec §9.6): the same three, twice as
+ * thick and darker, in the nameplate's taller band.
+ */
+export const WAVE_PLATE_LINES = [
+  { lag: 0, scale: 1, width: 3, opacity: PLATE_FOOT_OPACITY_MAX },
+  { lag: 2, scale: 0.82, width: 2, opacity: 0.4 },
+  { lag: 4, scale: 0.64, width: 2, opacity: 0.22 },
+] as const;
+
+export interface WaveLine {
+  lag: number;
+  scale: number;
+  width: number;
+  opacity: number;
+}
+
+/** How the wave is drawn at a presence: the band it is clipped to, the line's travel in it, the lines. */
+export interface WaveLook {
+  bandHeight: number;
+  span: number;
+  lines: readonly WaveLine[];
+}
+
+export function waveLook(presence: VisualizerPresence = 'standard'): WaveLook {
+  const bandHeight = footBandHeight(presence);
+  return {
+    bandHeight,
+    span: bandHeight - WAVE_BASE - WAVE_TOP_PAD,
+    lines: presence === 'plate' ? WAVE_PLATE_LINES : WAVE_LINES,
+  };
+}
 
 /** An empty history: every sample at the base. */
 export function waveEmptyHistory(): number[] {
@@ -104,13 +136,15 @@ export function waveBaseY(baseline: number): number {
  * One of the lines as points, before the slide and the presence: sample i at
  * x = right + step × (i − WAVE_SAMPLES + 1) (the newest one step off the right
  * edge, sliding in as the head goes 0 → 1), y over the base by the sample ×
- * WAVE_SPAN × the line's scale. An after-line reads `lag` samples back.
+ * `span` (WAVE_SPAN; the nameplate's is longer) × the line's scale. An
+ * after-line reads `lag` samples back.
  */
 export function wavePoints(
   history: readonly number[],
   row: { x: number; width: number; baseline: number },
   lag: number,
   scale: number,
+  span: number = WAVE_SPAN,
 ): { x: number; y: number }[] {
   'worklet';
   const step = waveStepPx(row.width);
@@ -120,7 +154,7 @@ export function wavePoints(
   for (let i = 0; i < history.length; i += 1) {
     const from = i - lag;
     const v = from >= 0 ? clamp01(history[from] ?? 0) : 0;
-    points.push({ x: right + step * (i - WAVE_SAMPLES + 1), y: base - v * WAVE_SPAN * clamp01(scale) });
+    points.push({ x: right + step * (i - WAVE_SAMPLES + 1), y: base - v * span * clamp01(scale) });
   }
   return points;
 }
@@ -186,14 +220,16 @@ export function waveFrame(
 
 /**
  * The worst case (discipline.ts) on a row up to `rowWidth` wide: each line's
- * length is at most the row's width plus one 12 px rise per step (the slope
- * cap), its ink length × width × opacity. No flash.
+ * length is at most the row's width plus one rise per step (the slope cap:
+ * 12 px, about 17 px on the nameplate), its ink length × width × opacity. No
+ * flash.
  */
-export function waveBudget(rowWidth: number = 430): VisualizerBudget {
+export function waveBudget(rowWidth: number = 430, presence: VisualizerPresence = 'standard'): VisualizerBudget {
+  const look = waveLook(presence);
   const step = waveStepPx(rowWidth);
-  const rise = WAVE_SLOPE_MAX * WAVE_SPAN;
+  const rise = WAVE_SLOPE_MAX * look.span;
   const length = (WAVE_SAMPLES - 1) * Math.hypot(step, rise);
   let steadyInk = 0;
-  for (const line of WAVE_LINES) steadyInk += length * line.width * line.opacity;
+  for (const line of look.lines) steadyInk += length * line.width * line.opacity;
   return { steadyInk, flashArea: 0, flashInk: 0 };
 }

@@ -16,7 +16,17 @@ import { SILENCE_REARM_MS, createAutoRecognitionTrigger } from './autoRecognitio
 //    then one per interval, the interval doubling from
 //    FOLLOW_BASE_INTERVAL_MS to FOLLOW_MAX_INTERVAL_MS for as long as the
 //    same song stays confirmed (at most 5 guesses in a song's first 10
-//    minutes, then one per 8 minutes).
+//    minutes, then one per 8 minutes);
+//  - the patrol, added after the first device report (2026-12-05): one track
+//    following another with no gap, a similar sound and the old song's clock
+//    still inside its lyrics gives none of the signs above, so the song on
+//    stage stayed until someone pressed the button. While a song is confirmed
+//    and sound goes on, the follower asks once FOLLOW_PATROL_MS has passed
+//    since the last match of any kind ended. The patrol does not back off
+//    while its matches are answered (that is the state in which detection
+//    must not stop); it backs off, doubling up to FOLLOW_MAX_INTERVAL_MS,
+//    only while matches end without an answer (ShazamKit does not know what
+//    is playing, so asking often buys nothing).
 // All numbers are first values, to be tuned on the device.
 
 /**
@@ -33,6 +43,12 @@ export const FOLLOW_BASE_INTERVAL_MS = 30_000;
 export const FOLLOW_MAX_INTERVAL_MS = 480_000;
 /** A gap or a shift that could not be acted on within this is forgotten. */
 export const FOLLOW_PENDING_MS = 30_000;
+/**
+ * The patrol: with a song confirmed and sound going on, this long after the
+ * last match ended the follower asks again without any sign of a change. It
+ * doubles (up to FOLLOW_MAX_INTERVAL_MS) while matches end unanswered.
+ */
+export const FOLLOW_PATROL_MS = 45_000;
 
 export type FollowCue =
   /** Sound after SILENCE_REARM_MS of silence, or the first sound of all. */
@@ -46,7 +62,9 @@ export type FollowCue =
   /** The sound changed and stayed changed. */
   | 'shift'
   /** Sound still going on past the outro, the song on stage unchanged. */
-  | 'outro_retry';
+  | 'outro_retry'
+  /** No sign of a change, but nothing has been asked for a patrol interval. */
+  | 'patrol';
 
 export interface SongFollowInput {
   nowMs: number;
@@ -59,6 +77,12 @@ export interface SongFollowInput {
   shiftCount: number;
   /** The confirmed song, or null while nothing is recognized. */
   trackId: string | null;
+  /**
+   * How many matches have been answered so far (a song confirmed, the same
+   * one or another). A match that ends without this moving ended unanswered
+   * (timeout, failure, cancel).
+   */
+  answers: number;
   recognizing: boolean;
   enabled: boolean;
 }
@@ -80,16 +104,25 @@ export function createSongFollower(): SongFollower {
   let tailGapUsed = false;
   let intervalMs = FOLLOW_BASE_INTERVAL_MS;
   let nextGuessAtMs = 0;
+  // The patrol: when a match was last asked for or ended, how long to wait
+  // after it, and what the previous push saw of the matching.
+  let lastMatchAtMs = 0;
+  let patrolMs = FOLLOW_PATROL_MS;
+  let wasRecognizing = false;
+  let seenAnswers = 0;
 
   const startOver = (nowMs: number) => {
     pending = null;
     tailGapUsed = false;
     intervalMs = FOLLOW_BASE_INTERVAL_MS;
     nextGuessAtMs = nowMs + FOLLOW_SETTLE_MS;
+    lastMatchAtMs = nowMs;
+    patrolMs = FOLLOW_PATROL_MS;
   };
 
   const guess = (cue: FollowCue, nowMs: number): FollowCue => {
     pending = null;
+    lastMatchAtMs = nowMs;
     nextGuessAtMs = nowMs + intervalMs;
     intervalMs = Math.min(intervalMs * 2, FOLLOW_MAX_INTERVAL_MS);
     return cue;
@@ -123,8 +156,23 @@ export function createSongFollower(): SongFollower {
       const shifted = shiftCount > seenShiftCount;
       seenShiftCount = shiftCount;
 
+      // The patrol counts from the end of the last match, whoever asked for
+      // it (a cue, the button). Answered, the next patrol comes at the base
+      // interval; unanswered, the interval doubles.
+      const matchEnded = wasRecognizing && !recognizing;
+      if (recognizing || matchEnded) lastMatchAtMs = nowMs;
+      if (matchEnded && enabled && hasResult) {
+        patrolMs =
+          input.answers !== seenAnswers
+            ? FOLLOW_PATROL_MS
+            : Math.min(patrolMs * 2, FOLLOW_MAX_INTERVAL_MS);
+      }
+      wasRecognizing = recognizing;
+      seenAnswers = input.answers;
+
       if (sureFire) {
         pending = null;
+        lastMatchAtMs = nowMs;
         nextGuessAtMs = Math.max(nextGuessAtMs, nowMs + FOLLOW_SETTLE_MS);
         return outroEdge ? 'outro' : 'sound_returned';
       }
@@ -145,9 +193,18 @@ export function createSongFollower(): SongFollower {
       }
       if (pending !== null && nowMs - pending.atMs > FOLLOW_PENDING_MS) pending = null;
 
-      if (silence || nowMs < nextGuessAtMs) return null;
-      if (pending !== null) return guess(pending.cue, nowMs);
-      if (pastOutro) return guess('outro_retry', nowMs);
+      if (silence) return null;
+      if (nowMs >= nextGuessAtMs) {
+        if (pending !== null) return guess(pending.cue, nowMs);
+        if (pastOutro) return guess('outro_retry', nowMs);
+      }
+      // Nothing points at a change, which is also what a change with no gap
+      // and a similar sound looks like: ask anyway, at the patrol's pace.
+      if (nowMs - lastMatchAtMs >= patrolMs) {
+        pending = null;
+        lastMatchAtMs = nowMs;
+        return 'patrol';
+      }
       return null;
     },
     reset() {
@@ -161,6 +218,10 @@ export function createSongFollower(): SongFollower {
       tailGapUsed = false;
       intervalMs = FOLLOW_BASE_INTERVAL_MS;
       nextGuessAtMs = 0;
+      lastMatchAtMs = 0;
+      patrolMs = FOLLOW_PATROL_MS;
+      wasRecognizing = false;
+      seenAnswers = 0;
     },
   };
 }

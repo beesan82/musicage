@@ -24,6 +24,7 @@ import {
   METER_MAX_HEIGHT,
   METER_RULE_COUNT,
   METER_RULE_WIDTH,
+  PLATE_METER_RULE_WIDTH,
 } from '../bandMeter';
 import * as fonts from '../fonts';
 import * as idleComposition from '../idleComposition';
@@ -1453,21 +1454,24 @@ describe('a recognised song without synced lyrics: the nameplate', () => {
     },
   );
 
-  test('the band meter: 24 two-pixel rules on the foot of the print area, in the ink at 0.7, at the printed base before any sound', async () => {
+  // Rewritten 2026-12-05 (design spec §9.6): the nameplate's meter is drawn at
+  // the `plate` presence. It was "24 two-pixel rules … in the ink at 0.7".
+  test('the band meter: 24 four-pixel rules on the foot of the print area, in the ink at 0.85, at the printed base before any sound', async () => {
     const view = await renderStage({ source: unsynced(), beat, nowMonotonicMs: 100 });
     const rules = view.getAllByTestId(/^band-rule-/);
     expect(rules).toHaveLength(METER_RULE_COUNT);
     const xs = rules.map((rule) => rectOf(rule).x);
     for (const rule of rules) {
       const rect = rectOf(rule);
-      expect(rect.width).toBe(METER_RULE_WIDTH);
+      expect(rect.width).toBe(PLATE_METER_RULE_WIDTH);
+      expect(rect.width).toBeGreaterThan(METER_RULE_WIDTH);
       expect(rect.height).toBe(METER_BASE_HEIGHT);
       expect(rect.y + rect.height).toBeCloseTo(STAGE_AREA.bottom, 6);
       expect(rule.props.color.value).toBe(palette.ink);
-      expect(rule.props.opacity).toBe(0.7);
+      expect(rule.props.opacity).toBe(0.85);
     }
     expect(Math.min(...xs)).toBe(STAGE_AREA.left);
-    expect(Math.max(...xs)).toBeCloseTo(STAGE_AREA.right - METER_RULE_WIDTH, 6);
+    expect(Math.max(...xs)).toBeCloseTo(STAGE_AREA.right - PLATE_METER_RULE_WIDTH, 6);
     expect(new Set(xs).size).toBe(METER_RULE_COUNT);
   });
 
@@ -2268,15 +2272,66 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     for (const [props] of spy.mock.calls) expect((props as PatternRendererProps).gain).toBe(VIZ_GAIN);
   });
 
-  test('the nameplate shows the song’s pattern; one without a renderer yet falls back to `bars`', async () => {
+  // Rewritten 2026-12-05 (design spec §9.6): on the nameplate a pattern without
+  // a renderer is drawn as its stand-in. It was "… falls back to `bars`".
+  test('the nameplate shows the song’s pattern; one without a renderer yet is drawn as its stand-in, not as `bars`', async () => {
     const view = await render(at(nameplate('bars-bold')));
     expect(view.getByTestId('pattern-band-rule-bars-bold')).toBeTruthy();
     expect(view.getAllByTestId(/^band-rule-/)).toHaveLength(METER_BOLD_RULE_COUNT);
     expect(view.getAllByTestId(/^peak-band-rule-/)).toHaveLength(METER_BOLD_RULE_COUNT);
 
+    // `curtain` has no renderer: its stand-in `wave` takes the foot band, and no rules are drawn.
     await view.rerender(at(nameplate('curtain')));
-    expect(view.getByTestId('pattern-band-rule-bars')).toBeTruthy();
-    expect(view.getAllByTestId(/^band-rule-/)).toHaveLength(METER_RULE_COUNT);
+    expect(view.getByTestId('pattern-band-rule-wave')).toBeTruthy();
+    expect(view.getByTestId('viz-band-rule-wave-line')).toBeTruthy();
+    expect(view.queryByTestId('pattern-band-rule-bars')).toBeNull();
+    expect(view.queryAllByTestId(/^band-rule-\d+$/)).toHaveLength(0);
+  });
+
+  test('the nameplate draws its pattern at the `plate` presence; the clock, the sheet and the synced stage at `standard` (§9.6)', async () => {
+    const bars = jest.spyOn(renderers.bars!, 'Component');
+    const bold = jest.spyOn(renderers['bars-bold']!, 'Component');
+    const presenceOf = (spy: jest.SpyInstance) => (spy.mock.calls.at(-1)![0] as PatternRendererProps).presence;
+
+    // Each stage on a fresh mount, so no hand-over between stages is in play.
+    let view = await render(at(nameplate(null)));
+    expect(presenceOf(bars)).toBe('plate');
+    await view.unmount();
+
+    view = await render(at(nameplate('bars-bold')));
+    expect(presenceOf(bold)).toBe('plate');
+    // A taller tick and a darker ink than the sheet's `bars-bold` below.
+    const plateTick = view.getByTestId('peak-band-rule-0').props;
+    expect(plateTick.opacity).toBe(0.85);
+    expect(plateTick.rect.value.height).toBe(3);
+    await view.unmount();
+
+    view = await render(at(sheet('bars-bold')));
+    expect(presenceOf(bold)).toBe('standard');
+    const sheetTick = view.getByTestId('peak-band-rule-0').props;
+    expect(sheetTick.opacity).toBe(0.7);
+    expect(sheetTick.rect.value.height).toBe(2);
+    await view.unmount();
+
+    view = await render(at(withPattern(synced(TEXTS, 0), 'bars-bold')));
+    expect(presenceOf(bold)).toBe('standard');
+    await view.unmount();
+
+    bars.mockClear();
+    view = await render(at({ kind: 'idle', direction: null, track: null }));
+    expect(presenceOf(bars)).toBe('standard');
+  });
+
+  test('a back pattern on the nameplate is told the `plate` presence too, and its foot band stays empty', async () => {
+    const Back = jest.fn((_props: PatternRendererProps) => null);
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const view = await render(at(nameplate('ripple')));
+    expect(Back.mock.calls.at(-1)![0].presence).toBe('plate');
+    expect(view.queryAllByTestId(/^band-rule-\d+$/)).toHaveLength(0);
+    // `ring` has no renderer: on the nameplate it is drawn by its stand-in, the same `ripple`.
+    await view.rerender(at(nameplate('ring')));
+    expect(view.getByTestId('pattern-band-rule-ripple')).toBeTruthy();
+    expect(Back.mock.calls.at(-1)![0].presence).toBe('plate');
   });
 
   test('the nameplate hands `bars` over to the song’s pattern once it is chosen, by a crossfade that then lets go', async () => {

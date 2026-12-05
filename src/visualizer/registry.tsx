@@ -6,7 +6,7 @@ import { BandMeter } from '../typesetting/BandMeter';
 import { meterBudget } from '../typesetting/bandMeter';
 import type { PrintArea } from '../typesetting/layout';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
-import type { VisualizerBudget } from './discipline';
+import type { VisualizerBudget, VisualizerPresence } from './discipline';
 import type { PatternState } from './patternState';
 import { DEFAULT_PATTERN } from './patterns';
 import type { Box, VisualizerKey } from './patterns';
@@ -48,16 +48,24 @@ export interface PatternRendererProps {
   accent: SharedValue<string>;
   reducedMotion: boolean;
   gain: number;
+  /**
+   * How strongly the stage shows the pattern (design spec §9.6): `plate` on
+   * the nameplate (thicker, darker, a taller foot band), `standard` (the
+   * default) everywhere else. It changes the look only, never the state.
+   */
+  presence?: VisualizerPresence;
   testIDPrefix: string;
 }
 
 export interface PatternRenderer {
   Component: ComponentType<PatternRendererProps>;
-  /** Its worst case on any stage (discipline.ts lightBudgetOf checks it against the caps). */
+  /** Its worst case at the standard presence (discipline.ts lightBudgetOf checks it against the caps). */
   budget: VisualizerBudget;
+  /** Its worst case on the nameplate (checked against the nameplate's caps). */
+  plateBudget: VisualizerBudget;
 }
 
-function Bars({ row, beat, ink, reducedMotion, gain, testIDPrefix }: PatternRendererProps) {
+function Bars({ row, beat, ink, reducedMotion, gain, presence, testIDPrefix }: PatternRendererProps) {
   return (
     <BandMeter
       x={row.x}
@@ -67,12 +75,13 @@ function Bars({ row, beat, ink, reducedMotion, gain, testIDPrefix }: PatternRend
       ink={ink}
       reducedMotion={reducedMotion}
       gain={gain}
+      presence={presence}
       testIDPrefix={testIDPrefix}
     />
   );
 }
 
-function BarsBold({ row, beat, ink, accent, reducedMotion, gain, testIDPrefix }: PatternRendererProps) {
+function BarsBold({ row, beat, ink, accent, reducedMotion, gain, presence, testIDPrefix }: PatternRendererProps) {
   return (
     <BandMeter
       x={row.x}
@@ -84,17 +93,26 @@ function BarsBold({ row, beat, ink, accent, reducedMotion, gain, testIDPrefix }:
       reducedMotion={reducedMotion}
       variant="bars-bold"
       gain={gain}
+      presence={presence}
       testIDPrefix={testIDPrefix}
     />
   );
 }
 
 export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRenderer>>> = {
-  bars: { Component: Bars, budget: meterBudget('bars') },
-  'bars-bold': { Component: BarsBold, budget: meterBudget('bars-bold') },
-  wave: { Component: WavePattern, budget: waveBudget() },
-  ripple: { Component: RipplePattern, budget: rippleBudget() },
-  landscape: { Component: LandscapePattern, budget: landscapeBudget() },
+  bars: { Component: Bars, budget: meterBudget('bars'), plateBudget: meterBudget('bars', 'plate') },
+  'bars-bold': {
+    Component: BarsBold,
+    budget: meterBudget('bars-bold'),
+    plateBudget: meterBudget('bars-bold', 'plate'),
+  },
+  wave: { Component: WavePattern, budget: waveBudget(), plateBudget: waveBudget(undefined, 'plate') },
+  ripple: { Component: RipplePattern, budget: rippleBudget(), plateBudget: rippleBudget('plate') },
+  landscape: {
+    Component: LandscapePattern,
+    budget: landscapeBudget(),
+    plateBudget: landscapeBudget(undefined, undefined, 'plate'),
+  },
 };
 
 /** Whether the pattern has a renderer yet. */

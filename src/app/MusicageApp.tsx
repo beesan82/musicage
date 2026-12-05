@@ -149,7 +149,17 @@ export function MusicageApp({
   // a new answer is confirmed. The beat is published at most every 60 ms (and
   // on pulse heads), so this runs at that rate, not per audio frame. Only a
   // listening native ear can be matched.
+  //
+  // With no sign at all (one track following another with no gap and a
+  // similar sound) the follower still asks on its patrol. It tells an
+  // answered match from an unanswered one by this count: every answer puts a
+  // new `result` object in the recognition state (also the same song,
+  // re-anchored), a timeout or a failure keeps the one it had.
   const followerRef = useRef(createSongFollower());
+  const answersRef = useRef({ result, count: 0 });
+  if (answersRef.current.result !== result) {
+    answersRef.current = { result, count: answersRef.current.count + 1 };
+  }
   const autoInputRef = useRef({ recognition, settings, ready, ear, result, phase });
   autoInputRef.current = { recognition, settings, ready, ear, result, phase };
   useEffect(() => {
@@ -162,6 +172,7 @@ export function MusicageApp({
       afterLyrics: stage.afterLyrics,
       shiftCount: stage.shiftCount,
       trackId: r !== null && r.kind !== 'not_recognized' ? r.track.trackId : null,
+      answers: answersRef.current.count,
       recognizing: p === 'listening' || p === 'resolving_lyrics',
       // The default (on) must not fire before a stored "off" has loaded.
       enabled: loaded && s.autoRecognize && e.kind === 'native' && e.status === 'listening',

@@ -3,14 +3,13 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo } from 'react-native-reanimated';
 
-import { METER_MAX_HEIGHT } from '../../typesetting/bandMeter';
 import type { PatternRendererProps } from '../registry';
 import {
-  WAVE_LINES,
   waveBaseY,
   waveEmptyHistory,
   waveFlat,
   waveFrame,
+  waveLook,
   wavePoints,
   wavePush,
   waveSlideX,
@@ -24,9 +23,21 @@ import {
  * from the history; between pushes they slide by the group's transform, and
  * the presence scales them about their base. Clipped to the band. In a
  * settled silent room the callback returns before writing anything. Under
- * reduced motion: the base line alone, still.
+ * reduced motion: the base line alone, still. On the nameplate (`plate`) the
+ * band is taller and the lines thicker and darker (waveLook); the history is
+ * the same 0..1 samples either way.
  */
-export function WavePattern({ row, beat, ink, reducedMotion, gain, testIDPrefix, state }: PatternRendererProps) {
+export function WavePattern({
+  row,
+  beat,
+  ink,
+  reducedMotion,
+  gain,
+  testIDPrefix,
+  state,
+  presence: stagePresence = 'standard',
+}: PatternRendererProps) {
+  const look = useMemo(() => waveLook(stagePresence), [stagePresence]);
   const { level, presence, head, history, settled } = state.wave;
   const { low, mid, high, silence } = beat;
   const width = row.width;
@@ -78,10 +89,10 @@ export function WavePattern({ row, beat, ink, reducedMotion, gain, testIDPrefix,
   );
   const origin = useMemo(() => ({ x: 0, y: waveBaseY(row.baseline) }), [row.baseline]);
   const band = useMemo(
-    () => ({ x: row.x, y: row.baseline - METER_MAX_HEIGHT, width: Math.max(0, row.width), height: METER_MAX_HEIGHT }),
-    [row.baseline, row.width, row.x],
+    () => ({ x: row.x, y: row.baseline - look.bandHeight, width: Math.max(0, row.width), height: look.bandHeight }),
+    [look.bandHeight, row.baseline, row.width, row.x],
   );
-  const lines = reducedMotion ? WAVE_LINES.slice(0, 1) : WAVE_LINES;
+  const lines = reducedMotion ? look.lines.slice(0, 1) : look.lines;
   return (
     <Group clip={band} {...({ testID: `viz-${testIDPrefix}-wave` } as object)}>
       <Group origin={origin} transform={transform}>
@@ -93,6 +104,7 @@ export function WavePattern({ row, beat, ink, reducedMotion, gain, testIDPrefix,
             row={row}
             lag={line.lag}
             scale={line.scale}
+            span={look.span}
             strokeWidth={line.width}
             opacity={line.opacity}
             ink={ink}
@@ -109,17 +121,18 @@ interface WaveLineProps {
   row: PatternRendererProps['row'];
   lag: number;
   scale: number;
+  span: number;
   strokeWidth: number;
   opacity: number;
   ink: PatternRendererProps['ink'];
   testID: string;
 }
 
-function WaveLine({ history, row, lag, scale, strokeWidth, opacity, ink, testID }: WaveLineProps) {
+function WaveLine({ history, row, lag, scale, span, strokeWidth, opacity, ink, testID }: WaveLineProps) {
   const { x, width, baseline } = row;
   const points = useDerivedValue(
-    () => wavePoints(history.value, { x, width, baseline }, lag, scale),
-    [x, width, baseline, lag, scale],
+    () => wavePoints(history.value, { x, width, baseline }, lag, scale, span),
+    [x, width, baseline, lag, scale, span],
   );
   return (
     <Points

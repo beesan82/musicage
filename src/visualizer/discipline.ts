@@ -42,6 +42,26 @@ export const FLASH_LIGHT_MAX_255 = 2;
 export const FLASH_AREA_MAX_FRACTION = 0.1;
 
 /**
+ * How strongly a stage shows its pattern (design spec §9.6, 2026-12-05).
+ * `standard` is every stage's as before. `plate` is the nameplate's: the
+ * song's title is the only type on the stage and there are no lyrics for the
+ * pattern to compete with, so it is drawn darker, thicker and with a longer
+ * travel, under caps of its own (below). The flash caps are the same for both.
+ */
+export type VisualizerPresence = 'standard' | 'plate';
+/** Opacity cap of a foot pattern's elements on the nameplate. */
+export const PLATE_FOOT_OPACITY_MAX = 0.85;
+/** Opacity cap of a back pattern's elements on the nameplate (it passes behind the title). */
+export const PLATE_BACK_OPACITY_MAX = 0.6;
+/** What a pattern may add to the screen's mean level on the nameplate, in 1/255 (twice the standard). */
+export const PLATE_STEADY_LIGHT_MAX_255 = 6;
+
+/** The steady cap of a presence, in 1/255. */
+export function steadyLightMax(presence: VisualizerPresence = 'standard'): number {
+  return presence === 'plate' ? PLATE_STEADY_LIGHT_MAX_255 : STEADY_LIGHT_MAX_255;
+}
+
+/**
  * How steep a gain makes the reach against VIZ_GAIN's (1 at VIZ_GAIN; the
  * slider scales the dB slope from the floor). A broken gain answers nothing.
  */
@@ -95,9 +115,16 @@ export interface LightBudget {
 
 /**
  * A budget against the screen: the contribution assumes white ink on a black
- * ground (an upper bound for any palette, the ink is never brighter).
+ * ground (an upper bound for any palette, the ink is never brighter). The
+ * steady cap is the presence's (the nameplate's is higher); the flash caps
+ * are the same everywhere.
  */
-export function lightBudgetOf(budget: VisualizerBudget, screenWidth: number, screenHeight: number): LightBudget {
+export function lightBudgetOf(
+  budget: VisualizerBudget,
+  screenWidth: number,
+  screenHeight: number,
+  presence: VisualizerPresence = 'standard',
+): LightBudget {
   const screen = Math.max(1, screenWidth * screenHeight);
   const steady255 = (255 * budget.steadyInk) / screen;
   const flash255 = (255 * budget.flashInk) / screen;
@@ -107,7 +134,7 @@ export function lightBudgetOf(budget: VisualizerBudget, screenWidth: number, scr
     flash255,
     flashFraction,
     ok:
-      steady255 <= STEADY_LIGHT_MAX_255 &&
+      steady255 <= steadyLightMax(presence) &&
       flash255 <= FLASH_LIGHT_MAX_255 &&
       flashFraction <= FLASH_AREA_MAX_FRACTION,
   };

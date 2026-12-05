@@ -20,9 +20,13 @@
 // falls back over METER_PEAK_FALL_MS, and on a kick the low third's ticks lit
 // in the accent for the beat pulse's decay: the only flash, local to a few
 // two-pixel ticks.
+//
+// The nameplate (design spec §9.6, 2026-12-05) draws the same rows at the
+// `plate` presence (meterLook): a taller band, thicker rules, a darker ink.
+// What moves is still the height alone, by the same follower.
 
-import { FOOT_OPACITY_MAX, vizReading, VIZ_GAIN } from '../visualizer/discipline';
-import type { VisualizerBudget } from '../visualizer/discipline';
+import { FOOT_OPACITY_MAX, PLATE_FOOT_OPACITY_MAX, vizReading, VIZ_GAIN } from '../visualizer/discipline';
+import type { VisualizerBudget, VisualizerPresence } from '../visualizer/discipline';
 
 /** Rules across the row. */
 export const METER_RULE_COUNT = 24;
@@ -127,17 +131,23 @@ export function meterShape(index: number, count: number): number {
   return METER_SHAPE_MIN + (1 - METER_SHAPE_MIN) * frac;
 }
 
-/** A rule's height for a band reading 0..1 and its shape factor. */
-export function meterRuleHeight(value: number, shape: number): number {
+/** A rule's height for a band reading 0..1 and its shape factor, in a band `maxHeight` tall. */
+export function meterRuleHeight(value: number, shape: number, maxHeight: number = METER_MAX_HEIGHT): number {
   'worklet';
-  return METER_BASE_HEIGHT + (METER_MAX_HEIGHT - METER_BASE_HEIGHT) * clamp01(value) * shape;
+  return METER_BASE_HEIGHT + (maxHeight - METER_BASE_HEIGHT) * clamp01(value) * shape;
 }
 
-/** Left edge of rule `index` in a row starting at `x` and `width` wide, rules evenly spaced edge to edge. */
-export function meterRuleX(index: number, count: number, x: number, width: number): number {
+/** Left edge of rule `index` in a row starting at `x` and `width` wide, rules (`ruleWidth` wide) evenly spaced edge to edge. */
+export function meterRuleX(
+  index: number,
+  count: number,
+  x: number,
+  width: number,
+  ruleWidth: number = METER_RULE_WIDTH,
+): number {
   'worklet';
   if (count <= 1) return x;
-  return x + ((width - METER_RULE_WIDTH) * index) / (count - 1);
+  return x + ((width - ruleWidth) * index) / (count - 1);
 }
 
 /**
@@ -157,13 +167,18 @@ export function meterPeakFollow(peak: number, value: number, dtMs: number): numb
 
 /**
  * The top of a peak tick for a peak 0..1: just over the reach it marks, never
- * above the band (baseline − METER_MAX_HEIGHT).
+ * above the band (baseline − maxHeight).
  */
-export function meterPeakTop(peak: number, baseline: number): number {
+export function meterPeakTop(
+  peak: number,
+  baseline: number,
+  maxHeight: number = METER_MAX_HEIGHT,
+  peakHeight: number = METER_PEAK_HEIGHT,
+): number {
   'worklet';
-  const reach = METER_BASE_HEIGHT + (METER_MAX_HEIGHT - METER_BASE_HEIGHT) * clamp01(peak);
-  const top = baseline - reach - METER_PEAK_GAP - METER_PEAK_HEIGHT;
-  const highest = baseline - METER_MAX_HEIGHT;
+  const reach = METER_BASE_HEIGHT + (maxHeight - METER_BASE_HEIGHT) * clamp01(peak);
+  const top = baseline - reach - METER_PEAK_GAP - peakHeight;
+  const highest = baseline - maxHeight;
   return top < highest ? highest : top;
 }
 
@@ -192,20 +207,69 @@ export function meterRuleCount(variant: MeterVariant): number {
 }
 
 /**
+ * The band's height on the nameplate, px (design spec §9.6): the rules travel
+ * 53 px instead of 33. Not taller, so that on a 390 × 844 screen the title's
+ * room still takes 17 glyphs a column at s (the long-title rule's capacity).
+ */
+export const PLATE_METER_MAX_HEIGHT = 56;
+/** Width of one `bars` rule on the nameplate, px. */
+export const PLATE_METER_RULE_WIDTH = 4;
+/** Height of a `bars-bold` peak tick on the nameplate, px. */
+export const PLATE_METER_PEAK_HEIGHT = 3;
+
+/** How a row is drawn: the band's height, the rules' width, the ticks' height, the one opacity. */
+export interface MeterLook {
+  maxHeight: number;
+  ruleWidth: number;
+  peakHeight: number;
+  opacity: number;
+}
+
+/**
+ * The row's look at a presence. `standard` is the row as it always was. On
+ * the nameplate (`plate`, design spec §9.6) the band is PLATE_METER_MAX_HEIGHT
+ * tall and the ink PLATE_FOOT_OPACITY_MAX; `bars` has rules twice as wide,
+ * `bars-bold` keeps its 48 rules at 2 px (48 wider ones would pass the
+ * nameplate's light cap on the smallest screen) and gets a taller tick.
+ */
+export function meterLook(variant: MeterVariant, presence: VisualizerPresence = 'standard'): MeterLook {
+  if (presence !== 'plate') {
+    return {
+      maxHeight: METER_MAX_HEIGHT,
+      ruleWidth: METER_RULE_WIDTH,
+      peakHeight: METER_PEAK_HEIGHT,
+      opacity: METER_OPACITY,
+    };
+  }
+  return {
+    maxHeight: PLATE_METER_MAX_HEIGHT,
+    ruleWidth: variant === 'bars-bold' ? METER_RULE_WIDTH : PLATE_METER_RULE_WIDTH,
+    peakHeight: PLATE_METER_PEAK_HEIGHT,
+    opacity: PLATE_FOOT_OPACITY_MAX,
+  };
+}
+
+/** The height of the band a foot pattern draws in at a presence, px. */
+export function footBandHeight(presence: VisualizerPresence = 'standard'): number {
+  return presence === 'plate' ? PLATE_METER_MAX_HEIGHT : METER_MAX_HEIGHT;
+}
+
+/**
  * The row's worst case (discipline.ts): every rule at full reach, every tick
  * drawn; a kick lights the low side's ticks, accent at the rules' opacity.
  * `bars` never flashes.
  */
-export function meterBudget(variant: MeterVariant): VisualizerBudget {
+export function meterBudget(variant: MeterVariant, presence: VisualizerPresence = 'standard'): VisualizerBudget {
+  const look = meterLook(variant, presence);
   const count = meterRuleCount(variant);
-  const rules = count * METER_RULE_WIDTH * METER_MAX_HEIGHT * METER_OPACITY;
+  const rules = count * look.ruleWidth * look.maxHeight * look.opacity;
   if (variant === 'bars') return { steadyInk: rules, flashArea: 0, flashInk: 0 };
-  const tick = METER_RULE_WIDTH * METER_PEAK_HEIGHT;
+  const tick = look.ruleWidth * look.peakHeight;
   let lit = 0;
   for (let i = 0; i < count; i += 1) if (meterKickSide(i, count)) lit += 1;
   return {
-    steadyInk: rules + count * tick * METER_OPACITY,
+    steadyInk: rules + count * tick * look.opacity,
     flashArea: lit * tick,
-    flashInk: lit * tick * METER_OPACITY,
+    flashInk: lit * tick * look.opacity,
   };
 }

@@ -1,4 +1,4 @@
-import { METER_MAX_HEIGHT } from '../bandMeter';
+import { METER_MAX_HEIGHT, PLATE_METER_MAX_HEIGHT } from '../bandMeter';
 import { UNRECOGNIZED_IDLE_FACES } from '../idleComposition';
 import type { IdleFaces } from '../idleComposition';
 import { printArea, SIZE_RATIO } from '../layout';
@@ -62,14 +62,36 @@ describe('composeNameplate', () => {
 
   test('the meter stands on the foot of the print area, edge to edge', () => {
     const { meter } = compose();
-    expect(meter).toEqual({ x: AREA.left, width: AREA.right - AREA.left, baseline: AREA.bottom, maxHeight: METER_MAX_HEIGHT });
+    expect(meter).toEqual({ x: AREA.left, width: AREA.right - AREA.left, baseline: AREA.bottom, maxHeight: PLATE_METER_MAX_HEIGHT });
+  });
+
+  test('the meter’s room is the nameplate’s own: 56 px, taller than the clock’s 36 (design spec §9.6)', () => {
+    expect(PLATE_METER_MAX_HEIGHT).toBe(56);
+    expect(PLATE_METER_MAX_HEIGHT).toBeGreaterThan(METER_MAX_HEIGHT);
+    expect(compose().meter.maxHeight).toBe(PLATE_METER_MAX_HEIGHT);
+  });
+
+  test('the taller meter leaves the title whole and clear of the artist’s rule, the short one still at xl', () => {
+    // The short vertical title is not stepped down for the meter's sake.
+    expect(compose(song).title.layout.sizePx).toBeCloseTo(390 * SIZE_RATIO.xl, 6);
+    for (const track of [song, latin]) {
+      const plate = compose(track);
+      expect(plate.title.text).toBe(track.title);
+      const { bounds } = plate.title.layout;
+      expect(bounds.y).toBeGreaterThanOrEqual(AREA.top - 1e-6);
+      // ARTIST_GAP (24 px) over the artist's rule.
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(plate.artist.rule.y - 24 + 1e-6);
+      // And everything under the title stays over the meter's room.
+      const meterTop = plate.meter.baseline - plate.meter.maxHeight;
+      for (const glyph of plate.artist.glyphs) expect(glyph.y + S * 0.12).toBeLessThanOrEqual(meterTop - 20 + 1e-6);
+    }
   });
 
   test('the artist stands small (s) above the meter, under a 12×2 accent rule, from the left margin', () => {
     const { artist } = compose();
     expect(artist.sizePx).toBe(S);
     expect(artist.glyphs.map((g) => g.char)).toEqual([...song.artist]);
-    const baseline = AREA.bottom - METER_MAX_HEIGHT - 20 - S * 0.12;
+    const baseline = AREA.bottom - PLATE_METER_MAX_HEIGHT - 20 - S * 0.12;
     for (const glyph of artist.glyphs) {
       expect(glyph.y).toBeCloseTo(baseline, 6);
       expect(glyph.rotateDeg).toBe(0);
@@ -133,7 +155,8 @@ describe('composeNameplate', () => {
   });
 
   describe('fitting a long title (never below s, never outside its area)', () => {
-    // The room above the artist's rule is about 418px tall and 342px wide:
+    // The room above the artist's rule is about 398px tall (418 before the
+    // nameplate's taller meter, design spec §9.6) and 342px wide:
     // vertical s takes 17 glyphs a column, horizontal s 14 a row (jest Font).
     const fictional = (n: number) => Array.from({ length: n }, (_, i) => '架空夜歌'[i % 4]).join('');
     const latinOf = (n: number) => Array.from({ length: n }, (_, i) => 'Imaginary Song '[i % 15]).join('').trim();
@@ -233,7 +256,7 @@ describe('composeNameplate', () => {
         : { advance: sizePx, ascent: -sizePx * 0.88, descent: sizePx * 0.12 };
     const plate = composeNameplate({ title: song.title, artist: '架空のNobody' }, faces, VIEWPORT, AREA, () => mixed)!;
     const baseline = plate.artist.glyphs[0]!.y;
-    const meterTop = AREA.bottom - METER_MAX_HEIGHT;
+    const meterTop = AREA.bottom - PLATE_METER_MAX_HEIGHT;
     // The deepest descent (the Latin letters') ends METER_GAP (20px) above the meter.
     expect(baseline + S * 0.25).toBeCloseTo(meterTop - 20, 6);
     // The rule clears the tallest ascent (the kana's) by 6px.
