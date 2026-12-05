@@ -27,14 +27,20 @@
 
 import type { VisualizerPresence } from './discipline';
 
-/** Every pattern of the first set, the default first. */
+/**
+ * Every pattern of the first set, the default first. `tatewaku` (立涌, the
+ * rising-steam stripes) took the place of `curtain` in build 15b step 2: the
+ * curtain's 32 full-height rules could not be seen under the light cap (design
+ * spec §9.1 "縦罫のカーテンの見送り"). `curtain` is no key any more; a stored
+ * `curtain` is dropped on reading (patternStore.ts) and the song observed again.
+ */
 export const VISUALIZER_KEYS = [
   'bars',
   'bars-bold',
   'wave',
   'ripple',
   'stipple',
-  'curtain',
+  'tatewaku',
   'ring',
   'landscape',
 ] as const;
@@ -50,7 +56,7 @@ export const VISUALIZER_PLACE: Readonly<Record<VisualizerKey, VisualizerPlace>> 
   wave: 'foot',
   ripple: 'back',
   stipple: 'back',
-  curtain: 'back',
+  tatewaku: 'back',
   ring: 'back',
   landscape: 'back',
 };
@@ -65,15 +71,14 @@ export const SYNCED_BACK_OPACITY_SCALE = 0.6;
 export const LINE_CLEARANCE_PX = 16;
 /**
  * On the nameplate, what is drawn for a pattern that has no renderer yet
- * (design spec §9.6): the drawn pattern nearest to it. `ring` → `ripple` (both
- * rings about the centre), `curtain` → `wave` (its partner in the selection
- * table), `stipple` → `bars-bold` (the densest of the foot patterns). An entry
- * is used only while its key has no renderer and its stand-in has one; when
- * the pattern's own renderer arrives it takes over without a change here.
+ * (design spec §9.6): the drawn pattern nearest to it. `stipple` → `bars-bold`
+ * (the densest of the foot patterns) is the only one left since build 15b
+ * step 2 drew `ring` and `tatewaku` themselves (the entries `ring` → `ripple`
+ * and `curtain` → `wave` went with them). An entry is used only while its key
+ * has no renderer and its stand-in has one; when the pattern's own renderer
+ * arrives it takes over without a change here.
  */
 export const NAMEPLATE_STAND_IN: Readonly<Partial<Record<VisualizerKey, VisualizerKey>>> = {
-  ring: 'ripple',
-  curtain: 'wave',
   stipple: 'bars-bold',
 };
 /** The one crossfade from `bars` to the song's pattern, ms. */

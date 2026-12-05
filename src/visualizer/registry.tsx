@@ -12,8 +12,12 @@ import { DEFAULT_PATTERN } from './patterns';
 import type { Box, VisualizerKey } from './patterns';
 import { landscapeBudget } from './patterns/landscape';
 import { LandscapePattern } from './patterns/LandscapePattern';
+import { ringBudget } from './patterns/ring';
+import { RingPattern } from './patterns/RingPattern';
 import { rippleBudget } from './patterns/ripple';
 import { RipplePattern } from './patterns/RipplePattern';
+import { tatewakuBudget } from './patterns/tatewaku';
+import { TatewakuPattern } from './patterns/TatewakuPattern';
 import { waveBudget } from './patterns/wave';
 import { WavePattern } from './patterns/WavePattern';
 
@@ -21,8 +25,11 @@ import { WavePattern } from './patterns/WavePattern';
 // drew `bars` (the band meter as it was) and `bars-bold`; build 15b adds the
 // rest here, one entry per pattern, each with its worst-case light budget so
 // the brightness caps stay checked (see the registry tests). The first step
-// of 15b (§9.5) adds `wave`, `ripple` and the skeleton of `landscape`. A
-// pattern without an entry is drawn as `bars` (planStageVisualizer).
+// of 15b (§9.5) added `wave`, `ripple` and the skeleton of `landscape`; the
+// second adds `ring` and `tatewaku` (in `curtain`'s place) and finishes
+// `landscape` and `bars-bold`. Only `stipple` has no entry yet: a pattern
+// without one is drawn as `bars` (planStageVisualizer; on the nameplate as its
+// stand-in).
 
 export interface PatternRendererProps {
   /** The band at the foot of the print area, where a foot pattern draws. */
@@ -108,6 +115,16 @@ export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRe
   },
   wave: { Component: WavePattern, budget: waveBudget(), plateBudget: waveBudget(undefined, 'plate') },
   ripple: { Component: RipplePattern, budget: rippleBudget(), plateBudget: rippleBudget('plate') },
+  tatewaku: {
+    Component: TatewakuPattern,
+    budget: tatewakuBudget(),
+    plateBudget: tatewakuBudget(undefined, undefined, 'plate'),
+  },
+  ring: {
+    Component: RingPattern,
+    budget: ringBudget(),
+    plateBudget: ringBudget(undefined, undefined, 'plate'),
+  },
   landscape: {
     Component: LandscapePattern,
     budget: landscapeBudget(),

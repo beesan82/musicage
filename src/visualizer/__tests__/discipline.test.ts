@@ -102,13 +102,26 @@ describe('the brightness discipline, checked from each renderer’s worst case',
 
   test.each(SCREENS)('every registered pattern keeps within the caps on $name', ({ width, height }) => {
     const entries = Object.entries(PATTERN_RENDERERS);
-    expect(entries.length).toBeGreaterThanOrEqual(2);
+    // Build 15b step 2: seven of the eight are drawn (`ring` and `tatewaku` joined), so seven are checked.
+    expect(entries.length).toBeGreaterThanOrEqual(7);
     for (const [, renderer] of entries) {
       const light = lightBudgetOf(renderer!.budget, width, height);
       expect(light.steady255).toBeLessThanOrEqual(STEADY_LIGHT_MAX_255);
       expect(light.flash255).toBeLessThanOrEqual(FLASH_LIGHT_MAX_255);
       expect(light.flashFraction).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
       expect(light.ok).toBe(true);
+    }
+  });
+
+  test('only `bars-bold` and `ripple` flash; `ring`, `tatewaku`, `landscape`, `wave` and `bars` light nothing on a beat', () => {
+    const flashing = Object.entries(PATTERN_RENDERERS)
+      .filter(([, renderer]) => renderer!.budget.flashArea > 0 || renderer!.budget.flashInk > 0)
+      .map(([key]) => key)
+      .sort();
+    expect(flashing).toEqual(['bars-bold', 'ripple']);
+    for (const [, renderer] of Object.entries(PATTERN_RENDERERS)) {
+      // The nameplate lights the same elements only (§9.6).
+      expect(renderer!.plateBudget.flashArea > 0).toBe(renderer!.budget.flashArea > 0);
     }
   });
 

@@ -18,10 +18,20 @@ import {
   METER_KICK_SIDE,
   METER_PEAK_FALL_MS,
   METER_PEAK_HEIGHT,
+  METER_PEAK_HOLD_MS,
+  METER_PEAK_OVERHANG,
+  PLATE_METER_MAX_HEIGHT,
+  meterBudget,
   meterKickFlash,
   meterKickSide,
+  meterPeakClearance,
+  meterPeakFallDt,
   meterPeakFollow,
+  meterPeakHeld,
+  meterPeaksFrame,
   meterPeakTop,
+  meterPeakWidth,
+  meterPeakX,
   meterRuleCount,
 } from '../bandMeter';
 import { earLevelFromDb } from '../../audio/earLevel';
@@ -255,5 +265,192 @@ describe('bars-bold: the lyric sheet’s row (design spec §9.1)', () => {
     expect(meterKickFlash(0, 1, 0)).toBe(0);
     expect(meterKickFlash(1, 1, 1)).toBe(0);
     expect(meterKickFlash(Number.NaN, Number.NaN, 0)).toBe(0);
+  });
+});
+
+// Build 15b step 2 (design spec §9.1 "罫バー強化版の仕上げ"). The forecast was
+// that `bars-bold` could not be told from `bars` on the device. What tells
+// them apart is put in numbers here: the tick stands clear of its rule (held,
+// then falling) and is a cap wider than the rule.
+describe('bars-bold, finished: the tick leaves its rule (build 15b step 2)', () => {
+  /** One peak's table [peak, heldMs] run over `reaches`, one per frame. */
+  function runPeak(reaches: number[], start: number[] = [0, 0], dtMs = FRAME_MS): number[][] {
+    const out: number[][] = [];
+    let table = start;
+    for (const reach of reaches) {
+      table = meterPeaksFrame(table, 1, reach, reach, reach, [1], dtMs) ?? table;
+      out.push(table);
+    }
+    return out;
+  }
+  const frames = (ms: number) => Math.round(ms / FRAME_MS);
+
+  test('the numbers: a 300 ms hold, a cap 1 px past the rule on each side', () => {
+    expect(METER_PEAK_HOLD_MS).toBe(300);
+    expect(METER_PEAK_OVERHANG).toBe(1);
+    expect(meterPeakWidth()).toBe(METER_RULE_WIDTH + 2);
+    expect(meterPeakWidth(4)).toBe(6);
+  });
+
+  test('a peak pushed up stays where it was left for the hold, then falls at the old rate, never under its rule', () => {
+    // The rule drops from 0.8 to 0.2 at once.
+    const run = runPeak(Array.from({ length: frames(1200) }, () => 0.2), [0.8, 0]);
+    // Held: still at 0.8 just before the hold is over.
+    expect(run[frames(280) - 1]![0]).toBe(0.8);
+    // Falling after it: the full reach per METER_PEAK_FALL_MS.
+    const a = run[frames(400)]![0]!;
+    const b = run[frames(500)]![0]!;
+    expect(a).toBeLessThan(0.8);
+    expect((a - b) / (frames(500) - frames(400))).toBeCloseTo(FRAME_MS / METER_PEAK_FALL_MS, 9);
+    // It lands on the rule (0.6 of the reach falls in 360 ms after the hold) and stays.
+    expect(run[frames(300 + 360 + 60)]![0]).toBe(0.2);
+    expect(run.at(-1)![0]).toBe(0.2);
+    for (const [peak] of run) expect(peak!).toBeGreaterThanOrEqual(0.2);
+  });
+
+  test('a rule that comes back up takes its peak with it at once, and the hold starts over', () => {
+    const down = runPeak(Array.from({ length: frames(200) }, () => 0.2), [0.8, 0]).at(-1)!;
+    expect(down[0]).toBe(0.8);
+    expect(down[1]!).toBeGreaterThan(150);
+    const up = meterPeaksFrame(down, 1, 0.9, 0.9, 0.9, [1], FRAME_MS)!;
+    expect(up).toEqual([0.9, 0]);
+    // Dropped again: held a full 300 ms from here.
+    const again = runPeak(Array.from({ length: frames(280) }, () => 0.1), up);
+    expect(again.at(-1)![0]).toBe(0.9);
+  });
+
+  test('the held time: 0 on the rule, counting while over it, capped; the fall is the time past the hold', () => {
+    expect(meterPeakHeld(120, 0.5, 0.5, FRAME_MS)).toBe(0);
+    expect(meterPeakHeld(120, 0.5, 0.7, FRAME_MS)).toBe(0);
+    expect(meterPeakHeld(120, 0.5, 0.2, 10)).toBe(130);
+    expect(meterPeakHeld(120, 0.5, 0.2, 5000)).toBe(120 + METER_MAX_DT_MS);
+    expect(meterPeakHeld(10_000, 0.5, 0.2, FRAME_MS)).toBe(METER_PEAK_HOLD_MS + METER_MAX_DT_MS);
+    for (const broken of [Number.NaN, -5, -Infinity]) expect(meterPeakHeld(broken, 0.5, 0.2, 10)).toBe(10);
+    expect(meterPeakHeld(120, 0.5, 0.2, Number.NaN)).toBe(120);
+    expect(meterPeakFallDt(200, FRAME_MS)).toBe(0);
+    expect(meterPeakFallDt(300, FRAME_MS)).toBe(0);
+    expect(meterPeakFallDt(310, FRAME_MS)).toBeCloseTo(10, 9);
+    expect(meterPeakFallDt(340, FRAME_MS)).toBeCloseTo(FRAME_MS, 9);
+    expect(meterPeakFallDt(350, 5000)).toBe(METER_MAX_DT_MS);
+    expect(meterPeakFallDt(Number.NaN, FRAME_MS)).toBe(0);
+  });
+
+  test('the row’s table: `count` peaks then `count` held times; null when nothing changed (a still room writes nothing)', () => {
+    const count = 4;
+    const shapes = [1, 0.8, 0.9, 1];
+    const zeros = Array.from({ length: count * 2 }, () => 0);
+    // Nothing sounds, nothing was up: no change.
+    expect(meterPeaksFrame(zeros, count, 0, 0, 0, shapes, FRAME_MS)).toBeNull();
+    // A reading lifts every peak to its rule's reach (band × shape).
+    const up = meterPeaksFrame(zeros, count, 0.5, 0.5, 0.5, shapes, FRAME_MS)!;
+    expect(up).toHaveLength(count * 2);
+    expect(up.slice(0, count)).toEqual([0.5, 0.4, 0.45, 0.5]);
+    expect(up.slice(count)).toEqual([0, 0, 0, 0]);
+    // The same reading again: on its rule, nothing to write.
+    expect(meterPeaksFrame(up, count, 0.5, 0.5, 0.5, shapes, FRAME_MS)).toBeNull();
+    // Silence: the peaks hold (the held times count: a change), fall, land, and then nothing is written.
+    let table = up;
+    let writes = 0;
+    let lastWriteAt = -1;
+    for (let i = 0; i < frames(2000); i += 1) {
+      const next = meterPeaksFrame(table, count, 0, 0, 0, shapes, FRAME_MS);
+      if (next !== null) {
+        table = next;
+        writes += 1;
+        lastWriteAt = i;
+      }
+    }
+    expect(writes).toBeGreaterThan(0);
+    expect(table.slice(0, count)).toEqual([0, 0, 0, 0]);
+    expect(table.slice(count)).toEqual([0, 0, 0, 0]);
+    // Hold 300 + fall 0.5 × 600 = 600 ms, and a frame to clear the held time.
+    expect(lastWriteAt).toBeLessThan(frames(700));
+    // A table of another length (the row's count changed) is rebuilt.
+    expect(meterPeaksFrame([0, 0], count, 0, 0, 0, shapes, FRAME_MS)).toHaveLength(count * 2);
+  });
+
+  test('no time, no change; a late frame is one capped frame; broken entries come out clean', () => {
+    const held = [0.8, 100];
+    expect(meterPeaksFrame(held, 1, 0.2, 0.2, 0.2, [1], 0)).toBeNull();
+    expect(meterPeaksFrame(held, 1, 0.2, 0.2, 0.2, [1], Number.NaN)).toBeNull();
+    expect(meterPeaksFrame(held, 1, 0.2, 0.2, 0.2, [1], 5000)).toEqual(
+      meterPeaksFrame(held, 1, 0.2, 0.2, 0.2, [1], METER_MAX_DT_MS),
+    );
+    const clean = meterPeaksFrame([Number.NaN, Number.NaN], 1, 0.3, 0.3, 0.3, [1], FRAME_MS)!;
+    expect(clean).toEqual([0.3, 0]);
+    for (const v of [Infinity, -Infinity, 7, -3]) {
+      const out = meterPeaksFrame([v, v], 1, 0.3, 0.3, 0.3, [1], FRAME_MS)!;
+      expect(out[0]!).toBeGreaterThanOrEqual(0.3);
+      expect(out[0]!).toBeLessThanOrEqual(1);
+      expect(out[1]!).toBeGreaterThanOrEqual(0);
+      expect(out[1]!).toBeLessThanOrEqual(METER_PEAK_HOLD_MS + METER_MAX_DT_MS);
+    }
+  });
+
+  test('the cap is centred on its rule and stays in the row at both ends', () => {
+    const x = 24;
+    const width = 342;
+    const count = METER_BOLD_RULE_COUNT;
+    for (let i = 0; i < count; i += 1) {
+      const ruleX = meterRuleX(i, count, x, width);
+      const tickX = meterPeakX(ruleX, x, width);
+      expect(tickX).toBeGreaterThanOrEqual(x);
+      expect(tickX + meterPeakWidth()).toBeLessThanOrEqual(x + width + 1e-9);
+      if (i > 0 && i < count - 1) expect(tickX).toBeCloseTo(ruleX - METER_PEAK_OVERHANG, 9);
+    }
+    expect(meterPeakX(meterRuleX(0, count, x, width), x, width)).toBe(x);
+    expect(meterPeakX(meterRuleX(count - 1, count, x, width), x, width)).toBeCloseTo(x + width - meterPeakWidth(), 9);
+    // Neighbouring caps do not touch: the pitch (about 7 px) is wider than a cap (4 px).
+    const pitch = meterRuleX(1, count, x, width) - meterRuleX(0, count, x, width);
+    expect(pitch).toBeGreaterThan(meterPeakWidth() + 2);
+    // A row too narrow for a cap keeps it at the row's left edge.
+    expect(meterPeakX(5, 5, 3)).toBe(5);
+  });
+
+  describe('told from `bars`, in numbers', () => {
+    // A band falling by 9 dB (0.3 of the 30 dB travel) and by 6 dB (0.2): ordinary music between two hits.
+    const NINE_DB = [0.6, 0.3] as const;
+    const SIX_DB = [0.5, 0.3] as const;
+
+    test('as first built (no hold) the tick rode on its rule: under 1 px clear after a 9 dB drop, nothing after 6 dB', () => {
+      const nine = meterPeakClearance(NINE_DB[0], NINE_DB[1], 0);
+      expect(nine.maxGapPx).toBeLessThan(1);
+      expect(nine.visibleMs).toBe(0);
+      const six = meterPeakClearance(SIX_DB[0], SIX_DB[1], 0);
+      expect(six.maxGapPx).toBeLessThan(0.05);
+      expect(six.visibleMs).toBe(0);
+    });
+
+    test('now: about 9 px clear for over a third of a second after a 9 dB drop; 6 px after 6 dB', () => {
+      const nine = meterPeakClearance(NINE_DB[0], NINE_DB[1]);
+      expect(nine.maxGapPx).toBeGreaterThan(8);
+      expect(nine.maxGapPx).toBeLessThan(0.3 * TRAVEL + 1e-9);
+      expect(nine.visibleMs).toBeGreaterThan(330);
+      expect(nine.visibleMs).toBeLessThan(450);
+      const six = meterPeakClearance(SIX_DB[0], SIX_DB[1]);
+      expect(six.maxGapPx).toBeGreaterThan(5.5);
+      expect(six.visibleMs).toBeGreaterThan(250);
+      // At least ten times the gap the first build gave.
+      expect(nine.maxGapPx).toBeGreaterThan(10 * meterPeakClearance(NINE_DB[0], NINE_DB[1], 0).maxGapPx);
+    });
+
+    test('on the nameplate’s taller band the same drop stands further clear', () => {
+      const plate = meterPeakClearance(NINE_DB[0], NINE_DB[1], METER_PEAK_HOLD_MS, PLATE_METER_MAX_HEIGHT - METER_BASE_HEIGHT);
+      expect(plate.maxGapPx).toBeGreaterThan(14);
+      expect(plate.visibleMs).toBeGreaterThan(meterPeakClearance(NINE_DB[0], NINE_DB[1]).visibleMs);
+    });
+
+    test('the still picture differs too: twice the rules at half the pitch, each with a cap twice its width', () => {
+      const x = 24;
+      const width = 342;
+      const barsPitch = meterRuleX(1, METER_RULE_COUNT, x, width) - x;
+      const boldPitch = meterRuleX(1, METER_BOLD_RULE_COUNT, x, width) - x;
+      expect(METER_BOLD_RULE_COUNT).toBe(METER_RULE_COUNT * 2);
+      expect(barsPitch / boldPitch).toBeGreaterThan(2);
+      expect(meterPeakWidth() / METER_RULE_WIDTH).toBe(2);
+      // `bars` has nothing over its rules: the ticks are ink it does not have.
+      const ticks = meterBudget('bars-bold').steadyInk - 2 * meterBudget('bars').steadyInk;
+      expect(ticks).toBeCloseTo(METER_BOLD_RULE_COUNT * meterPeakWidth() * METER_PEAK_HEIGHT * METER_OPACITY, 6);
+    });
   });
 });

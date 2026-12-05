@@ -11,8 +11,10 @@ import {
   meterKickFlash,
   meterKickSide,
   meterLook,
-  meterPeakFollow,
   meterPeakTop,
+  meterPeakWidth,
+  meterPeakX,
+  meterPeaksFrame,
   meterRuleCount,
   meterRuleHeight,
   meterRuleX,
@@ -57,7 +59,7 @@ export interface BandMeterProps {
  * followers on the UI thread (meterFollow, heading for meterTarget at the
  * visualizer gain: 0 while the room is silent); each rule derives its
  * rectangle from them. As `bars-bold` the same callback also carries a peak
- * per rule and the kick's flash. Nothing here re-renders per frame. Under
+ * per rule (held, then falling: meterPeaksFrame) and the kick's flash. Nothing here re-renders per frame. Under
  * reduced motion the followers stand still at 0 and the row is the printed
  * base scale (no peaks, no flash). The presence only changes the row's look
  * (meterLook); the followers and what they write are the same.
@@ -83,7 +85,8 @@ export const BandMeter = memo(function BandMeter({
   const lowNow = useSharedValue(0);
   const midNow = useSharedValue(0);
   const highNow = useSharedValue(0);
-  const zeros = useMemo(() => Array.from({ length: count }, () => 0), [count]);
+  // The peaks' table: `count` peaks, then `count` held times (meterPeaksFrame).
+  const zeros = useMemo(() => Array.from({ length: count * 2 }, () => 0), [count]);
   const shapes = useMemo(() => Array.from({ length: count }, (_, i) => meterShape(i, count)), [count]);
   const peaks = useSharedValue<number[]>(zeros);
   // Every peak sits on its rule's reach and the followers have not moved
@@ -112,20 +115,13 @@ export const BandMeter = memo(function BandMeter({
       // A new array is a new value to Reanimated (every tick's mapper re-runs),
       // so the peaks are written only on a frame that moves one of them: a
       // settled row (a silent room) costs the ticks nothing per frame.
-      const previous = peaks.value;
-      let next: number[] | null = null;
-      for (let i = 0; i < count; i += 1) {
-        const p = count <= 1 ? 0 : i / (count - 1);
-        const reach = meterBandAt(p, lowNext, midNext, highNext) * shapes[i]!;
-        const peak = meterPeakFollow(previous[i] ?? 0, reach, dt);
-        if (next === null && peak !== previous[i]) next = previous.slice(0, i);
-        if (next !== null) next.push(peak);
-      }
+      const next = meterPeaksFrame(peaks.value, count, lowNext, midNext, highNext, shapes, dt);
       if (next !== null) peaks.value = next;
       // Settled only on a frame that took time (dt > 0): with no time a peak
       // over its reach does not fall either, and would look settled. With
-      // time, a peak that did not move is exactly on its reach, and stays
-      // there for as long as the followers stand still.
+      // time, a peak that did not change is exactly on its reach (one held
+      // over it counts its hold up, which is a change), and stays there for
+      // as long as the followers stand still.
       peaksSettled.value = !moved && next === null && dt > 0;
     },
     [
@@ -185,7 +181,7 @@ export const BandMeter = memo(function BandMeter({
             <PeakTick
               key={`peak-${index}`}
               index={index}
-              x={meterRuleX(index, count, x, width, look.ruleWidth)}
+              x={meterPeakX(meterRuleX(index, count, x, width, look.ruleWidth), x, width, look.ruleWidth)}
               baseline={baseline}
               look={look}
               peaks={peaks}
@@ -238,15 +234,17 @@ interface PeakTickProps {
 }
 
 function PeakTick({ index, x, baseline, look, peaks, ink, lit, testIDPrefix }: PeakTickProps) {
-  const { maxHeight, ruleWidth, peakHeight } = look;
+  const { maxHeight, peakHeight } = look;
+  // A cap wider than its rule (meterPeakWidth), so a held tick reads as a mark of its own.
+  const tickWidth = meterPeakWidth(look.ruleWidth);
   const rect = useDerivedValue(
     () => ({
       x,
       y: meterPeakTop(peaks.value[index] ?? 0, baseline, maxHeight, peakHeight),
-      width: ruleWidth,
+      width: tickWidth,
       height: peakHeight,
     }),
-    [index, x, baseline, maxHeight, ruleWidth, peakHeight],
+    [index, x, baseline, maxHeight, tickWidth, peakHeight],
   );
   return (
     <>

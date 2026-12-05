@@ -21,6 +21,16 @@
 // in the accent for the beat pulse's decay: the only flash, local to a few
 // two-pixel ticks.
 //
+// Build 15b step 2 (design spec §9.1 "罫バー強化版の仕上げ"): what tells
+// `bars-bold` from `bars` on the device is the tick, so the tick is made to
+// leave its rule. As first built it fell at once, at the full reach per
+// METER_PEAK_FALL_MS: slower than the rule only when the band dropped by more
+// than METER_TAU_MS / METER_PEAK_FALL_MS = a fifth of the travel (6 dB) at a
+// stroke, so over ordinary music it rode on the rule and the row read as a
+// denser `bars`. Now a tick holds where it was pushed for METER_PEAK_HOLD_MS
+// before it falls, and it is a cap wider than its rule (METER_PEAK_OVERHANG
+// each side). meterPeakClearance puts the difference in numbers.
+//
 // The nameplate (design spec §9.6, 2026-12-05) draws the same rows at the
 // `plate` presence (meterLook): a taller band, thicker rules, a darker ink.
 // What moves is still the height alone, by the same follower.
@@ -46,6 +56,10 @@ export const METER_PEAK_HEIGHT = 2;
 export const METER_PEAK_GAP = 1;
 /** A peak tick falls the rule's full reach in this long, ms. */
 export const METER_PEAK_FALL_MS = 600;
+/** A peak tick stays where its rule pushed it this long before it starts to fall, ms. */
+export const METER_PEAK_HOLD_MS = 300;
+/** A peak tick reaches this far past its rule on each side, px: a cap, not the rule's own tip. */
+export const METER_PEAK_OVERHANG = 1;
 /** The share of the row from the left (the low end) whose ticks a kick lights. */
 export const METER_KICK_SIDE = 1 / 3;
 /** The low reading (after the reach mapping: half the travel) at which a kick lights the ticks fully. */
@@ -166,6 +180,116 @@ export function meterPeakFollow(peak: number, value: number, dtMs: number): numb
 }
 
 /**
+ * How long a peak has stood over its rule after this frame, ms: 0 while the
+ * rule is at it (or pushing it up), else the time since. Kept from growing
+ * past the hold by more than one capped frame, so a fallen peak's count stops
+ * changing.
+ */
+export function meterPeakHeld(heldMs: number, peak: number, value: number, dtMs: number): number {
+  'worklet';
+  if (clamp01(value) >= clamp01(peak)) return 0;
+  const dt = dtMs > METER_MAX_DT_MS ? METER_MAX_DT_MS : dtMs > 0 ? dtMs : 0;
+  const held = (heldMs > 0 ? heldMs : 0) + dt;
+  const most = METER_PEAK_HOLD_MS + METER_MAX_DT_MS;
+  return held > most ? most : held;
+}
+
+/**
+ * The part of this frame a peak spends falling: nothing while it is held
+ * (`heldMs` after the frame, meterPeakHeld, within `holdMs`), then the time
+ * past the hold, at most the frame (capped).
+ */
+export function meterPeakFallDt(heldMs: number, dtMs: number, holdMs: number = METER_PEAK_HOLD_MS): number {
+  'worklet';
+  const dt = dtMs > METER_MAX_DT_MS ? METER_MAX_DT_MS : dtMs > 0 ? dtMs : 0;
+  const over = heldMs - (holdMs > 0 ? holdMs : 0);
+  if (!(over > 0)) return 0;
+  return over < dt ? over : dt;
+}
+
+/**
+ * One frame of every `bars-bold` peak. `previous` is the row's table: `count`
+ * peaks (each in its rule's reach, 0..1) and then `count` held times
+ * (meterPeakHeld). A peak jumps up with its rule, holds METER_PEAK_HOLD_MS
+ * where it was left, then falls (meterPeakFollow). Returns the new table, or
+ * null when no entry changed (the caller then writes nothing).
+ */
+export function meterPeaksFrame(
+  previous: number[],
+  count: number,
+  low: number,
+  mid: number,
+  high: number,
+  shapes: number[],
+  dtMs: number,
+  holdMs: number = METER_PEAK_HOLD_MS,
+): number[] | null {
+  'worklet';
+  const next: number[] = [];
+  let changed = previous.length !== count * 2;
+  for (let i = 0; i < count; i += 1) {
+    const p = count <= 1 ? 0 : i / (count - 1);
+    const reach = meterBandAt(p, low, mid, high) * (shapes[i] ?? 1);
+    const peak0 = previous[i] ?? 0;
+    const held = meterPeakHeld(previous[count + i] ?? 0, peak0, reach, dtMs);
+    const peak = meterPeakFollow(peak0, reach, meterPeakFallDt(held, dtMs, holdMs));
+    next[i] = peak;
+    next[count + i] = held;
+    if (peak !== previous[i] || held !== previous[count + i]) changed = true;
+  }
+  return changed ? next : null;
+}
+
+/** A peak tick's width over a rule `ruleWidth` wide, px. */
+export function meterPeakWidth(ruleWidth: number = METER_RULE_WIDTH): number {
+  'worklet';
+  return ruleWidth + METER_PEAK_OVERHANG * 2;
+}
+
+/**
+ * A peak tick's left edge over the rule at `ruleX`: centred on the rule, and
+ * kept inside the row (`x` … `x + width`) at its two ends.
+ */
+export function meterPeakX(ruleX: number, x: number, width: number, ruleWidth: number = METER_RULE_WIDTH): number {
+  'worklet';
+  const left = ruleX - METER_PEAK_OVERHANG;
+  const most = x + width - meterPeakWidth(ruleWidth);
+  if (left < x || most < x) return x;
+  return left > most ? most : left;
+}
+
+/**
+ * How far a tick stands clear of its rule after the band's reach steps down
+ * from `from` to `to` (0..1), frame by frame at `frameMs`, in a band whose
+ * travel is `travelPx`: the widest gap between the peak and the rule's top,
+ * px, and for how long the gap is at least `visiblePx`, ms. This is the
+ * number behind "`bars-bold` is told from `bars`": `bars` has nothing over
+ * its rules, and with `holdMs` 0 (the tick as first built) a step of a fifth
+ * of the travel or less gives no gap at all.
+ */
+export function meterPeakClearance(
+  from: number,
+  to: number,
+  holdMs: number = METER_PEAK_HOLD_MS,
+  travelPx: number = METER_MAX_HEIGHT - METER_BASE_HEIGHT,
+  visiblePx: number = 3,
+  frameMs: number = 1000 / 60,
+): { maxGapPx: number; visibleMs: number } {
+  let rule = clamp01(from);
+  let table = [rule, 0];
+  let maxGapPx = 0;
+  let visibleMs = 0;
+  for (let t = 0; t < 2000; t += frameMs) {
+    rule = meterFollow(rule, to, frameMs);
+    table = meterPeaksFrame(table, 1, rule, rule, rule, [1], frameMs, holdMs) ?? table;
+    const gap = (table[0]! - rule) * travelPx;
+    if (gap > maxGapPx) maxGapPx = gap;
+    if (gap >= visiblePx) visibleMs += frameMs;
+  }
+  return { maxGapPx, visibleMs };
+}
+
+/**
  * The top of a peak tick for a peak 0..1: just over the reach it marks, never
  * above the band (baseline − maxHeight).
  */
@@ -264,7 +388,7 @@ export function meterBudget(variant: MeterVariant, presence: VisualizerPresence 
   const count = meterRuleCount(variant);
   const rules = count * look.ruleWidth * look.maxHeight * look.opacity;
   if (variant === 'bars') return { steadyInk: rules, flashArea: 0, flashInk: 0 };
-  const tick = look.ruleWidth * look.peakHeight;
+  const tick = meterPeakWidth(look.ruleWidth) * look.peakHeight;
   let lit = 0;
   for (let i = 0; i < count; i += 1) if (meterKickSide(i, count)) lit += 1;
   return {

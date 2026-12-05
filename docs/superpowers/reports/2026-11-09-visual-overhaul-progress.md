@@ -1117,3 +1117,55 @@
 - fps（55 以上か）: 銘板で `landscape`、`ripple`。
 
 **未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる。呼び出し側が実行する）。Swift と依存の変更は無い。
+
+## ビルド 15b 第2段: `bars-bold` の仕上げ・`ring`・`landscape` の稜線と岩影・立涌（2026-12-05、ブランチ `feat/15b-stage2`、b537212 の上）
+
+設計書 §9.5 の 6（残り）。設計書は §9.1・§9.4・§9.5・§9.6 を「2026-12-05 第2段 改定」として直した。
+
+### 実施内容
+
+1. **`bars-bold` の仕上げ**（`src/typesetting/bandMeter.ts`、`BandMeter.tsx`）: 刻みを 300ms 保持してから落とす（`meterPeaksFrame`。刻みの表は「刻み 48 個 + 保持時間 48 個」）。刻みを罫より左右 1px 広い笠にした（`meterPeakWidth` / `meterPeakX`）。見分けの根拠は `meterPeakClearance` が数値で出す（9 dB の下がりで、保持なしは最大約 0.6px、保持ありは最大約 9px・3px 以上が約 380ms）。
+2. **`ring`**（`src/visualizer/patterns/ring.ts`、`RingPattern.tsx`）: 版面の短辺の 0.34 倍の半径の円周に 64 本。下が低域、上が高域、左右対称。罫は外へ伸びる（3px〜短辺の 0.13 倍）。拍で半径が 2% まで呼吸する（拍の信頼度 0.5 未満は比例して弱める）。閃光なし。`Points` 1 つ。
+3. **`landscape` の稜線と岩影**（`landscape.ts`、`LandscapePattern.tsx`）: 稜線 3 層（視差 1 : 2.5 : 6、隠線は幾何）、岩影の枠 3 つ（進みに縛る）。景色全体を版面でクリップする。`Points` が 6 つ増えた（稜線 3、岩 3）。
+4. **立涌 `tatewaku`**（`tatewaku.ts`、`TatewakuPattern.tsx`）: `curtain` の代わり。波打つ縦線 6 本、0.45。キー `curtain` を `tatewaku` に置き換え、選択規則の版番号を 3 にした。`Points` 6 つ。
+5. **状態と登録**: `patternState.ts` に `ring` と `tatewaku` の状態（すべてプリミティブ）、`registry.tsx` に 2 項目。銘板の代役は `stipple` → `bars-bold` だけになった。
+
+### 判断
+
+- **検討書を読めなかった.** `~/workspace/projects/musicage-review/effects-study.md` は、この実行環境では読み取りが許可されず開けなかった。15b に関する結論は、依頼文と設計書（§9.1、§9.4、§9.5）に書かれている範囲で従った。立涌の形（検討書 §6）は参照できていないので、本数・波の高さ・振れ幅・音との対応は実装者の初期値。検討書と違う所があれば直す。
+- **立涌を 6 本にした理由.** 版面の高さいっぱいの線は総延長が長い。0.45 で描いて +3/255 に収まるのは 6 本まで（7 本だと 375 × 667 で約 3.3/255）。銘板は 2px・0.45（0.6 だと約 7.5/255 で銘板の上限を超える）。
+- **立涌の無音の姿.** まっすぐな罫には戻さず、狭い文様（列の幅の 0.1 倍の振れ）で止める。文様であることが立涌の中身なので。
+- **`landscape` の最悪値の数え方を改めた.** 等高線を「7 本とも全幅・最大の不透明度」と数える前のやり方のままだと、稜線と岩影を足した銘板の値が +6/255 を超える。等高線は奥行きに等間隔なので、地平から k 本目は k/7 より手前に来ない。この作りに沿って上限を出すようにした（岩影も同じ）。申告が実際に描く量を下回らないことは、進みを細かく動かして比べるテストで確かめる。
+- **岩影はどれも左右の辺から出ていく.** 下端まで来て消える岩が無いように、行き先を版面の辺の外に置いた。岩が辺をまたぐ間は、クリップで欠けながら出ていく。
+- **「キックで岩を 1 つ」は入れていない**（設計書は「出てよい」）。出る頻度は速度に比例している。
+- **`ring`・`tatewaku`・`landscape` の継ぎ目.** `Points` は線分を 1 本ずつ描くので、半透明の線に丸い端を使うと継ぎ目が濃くなる。立涌と稜線は端を丸めていない。岩影だけ角があるので丸めた。実機で見る。
+- **`bars-bold` の保持時間 300ms、笠の張り出し 1px** は初期値。
+
+### 既存テストの更新と理由
+
+| ファイル | 変更 | 理由 |
+| --- | --- | --- |
+| `src/visualizer/__tests__/patterns.test.ts` | キーの一覧の `curtain` を `tatewaku` に。「描けないのは `stipple`・`curtain`・`ring`」を「`stipple` だけ」に。代役の表を `stipple` → `bars-bold` だけに。銘板で見える種類を 5 から 7 に。同期歌詞の舞台の `ring` の期待値を `bars` から `ring` に | `ring` と `tatewaku` にレンダラができ、`curtain` を外した |
+| `src/visualizer/__tests__/selectPattern.test.ts` | 表の `curtain` を `tatewaku` に。`curtain` がどの行にも無いことのテストを追加 | 選択規則の表の置き換え |
+| `src/visualizer/__tests__/patternStore.test.ts` | 版番号の期待値を 2 から 3 に。例に使っていた `curtain` を `tatewaku` に。保存されていた `curtain` が読み込みで捨てられるテストを追加 | 規則の版を上げた。`curtain` はキーでなくなった |
+| `src/visualizer/__tests__/discipline.test.ts` | 登録数の下限を 2 から 7 に。閃光を持つのが `bars-bold` と `ripple` だけであることのテストを追加 | 登録が増えた |
+| `src/typesetting/__tests__/LyricStage.test.tsx` | 銘板の代役のテストを `curtain` → `wave` から `stipple` → `bars-bold` に。`ring` が `ripple` で描かれる期待を外し、`tatewaku` と `ring` が自分のレンダラで描かれるテストを追加 | 代役が `stipple` だけになった |
+| `src/visualizer/patterns/__tests__/landscape.test.ts` | 稜線・岩影・最悪値のテストを追加（既存のテストは変えていない） | 第2段 |
+| `src/visualizer/patterns/__tests__/PatternRenderers.test.tsx` | `ring`・`tatewaku`、`landscape` の稜線・岩影・クリップのテストを追加 | 第2段 |
+| `src/typesetting/__tests__/bandMeter.test.ts` | 刻みの保持・笠・見分けの数値のテストを追加（既存のテストは変えていない） | 第2段 |
+
+### 変更ファイル
+
+- 新規: `src/visualizer/patterns/ring.ts`、`RingPattern.tsx`、`tatewaku.ts`、`TatewakuPattern.tsx`、`src/visualizer/patterns/__tests__/ring.test.ts`、`tatewaku.test.ts`
+- 変更: `src/typesetting/bandMeter.ts`、`BandMeter.tsx`、`src/visualizer/patterns.ts`、`selectPattern.ts`、`patternState.ts`、`registry.tsx`、`src/visualizer/patterns/landscape.ts`、`LandscapePattern.tsx`、上の表のテスト 8 本、設計書（改定履歴、§9.1、§9.4、§9.5、§9.6）、この節
+
+### 実機で確認すること（15b 第2段）
+
+- `bars-bold` と `bars` が見分けられるか（刻みが罫から離れて留まるのが見えるか、笠が読めるか）。保持 300ms が長すぎ・短すぎないか。
+- `ring`: 同期歌詞の舞台（0.6 倍、切り抜きあり）で見えるか。行が輪の内側に収まるときと、輪を横切るときの見え方。呼吸 2% が分かるか。
+- `tatewaku`: 6 本・0.45（同期歌詞の舞台で 0.27）で見えるか。文様として立涌に見えるか（間隔が広すぎないか）。流れる速さ（毎秒 0.06〜0.3 波）と、線の継ぎ目。無音で狭い文様に落ち着く動きが自然か。
+- `landscape`: 稜線が横に流れるのが「前へ進む」の邪魔をしないか。岩影が版面の辺で欠けながら出ていくのが気にならないか。岩が寂しくないか（キックで足すかの判断）。fps と 10 分の発熱（`Points` が 6 つ増えた）。
+- 銘板で 7 種類が出るか（設定画面の開発用表示でキーを見る）。規則の版が 3 になり、覚えていた曲が観測し直しになること。
+- fps（55 以上か）: 同期歌詞の舞台で `ring`・`tatewaku`・`landscape`（切り抜き E3 のまま）。
+
+**未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる。呼び出し側が実行する）。追加したテストの期待値は手計算で確かめたが、実行はしていない。Swift と依存の変更は無い。

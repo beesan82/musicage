@@ -18,10 +18,22 @@ import {
 import { LineCutout } from '../../LineCutout';
 import { usePatternState } from '../../patternState';
 import type { PatternRendererProps } from '../../registry';
-import { LANDSCAPE_CONTOURS, LANDSCAPE_HORIZON_OPACITY } from '../landscape';
+import {
+  LANDSCAPE_CONTOURS,
+  LANDSCAPE_HORIZON_OPACITY,
+  LANDSCAPE_PLATE_RIDGE_OPACITIES,
+  LANDSCAPE_RIDGE_LAYERS,
+  LANDSCAPE_RIDGE_OPACITIES,
+  LANDSCAPE_RIDGE_SAMPLES,
+  LANDSCAPE_ROCK_SLOTS,
+} from '../landscape';
 import { LandscapePattern } from '../LandscapePattern';
+import { RING_BASE, RING_RULES, RING_STROKE } from '../ring';
+import { RingPattern } from '../RingPattern';
 import { RIPPLE_MAX_RINGS, RIPPLE_STILL_OPACITY, RIPPLE_STILL_RADII } from '../ripple';
 import { RipplePattern } from '../RipplePattern';
+import { TATEWAKU_AMP_REST, TATEWAKU_LINES, TATEWAKU_SEGMENTS } from '../tatewaku';
+import { TatewakuPattern } from '../TatewakuPattern';
 import { WAVE_SAMPLES } from '../wave';
 import { WavePattern } from '../WavePattern';
 
@@ -159,6 +171,119 @@ describe('the 15b renderers under the Skia mock', () => {
     expect(view.queryAllByTestId(/^viz-/)).toHaveLength(0);
   });
 
+  // Build 15b step 2: the ridges and the rocks, `ring`, `tatewaku`.
+  type Point = { x: number; y: number };
+  const inArea = (points: Point[]) => {
+    for (const p of points) {
+      expect(p.x).toBeGreaterThanOrEqual(AREA.left - 1e-9);
+      expect(p.x).toBeLessThanOrEqual(AREA.right + 1e-9);
+      expect(p.y).toBeGreaterThanOrEqual(AREA.top - 1e-9);
+      expect(p.y).toBeLessThanOrEqual(AREA.bottom + 1e-9);
+    }
+  };
+
+  test('`landscape`: three ridges far to near and the rocks’ slots, the whole land clipped to the print area', async () => {
+    const view = await renderPattern(LandscapePattern);
+    const group = view.getByTestId('viz-line-band-rule-landscape') as unknown as Node;
+    expect(group.props.clip).toEqual({
+      x: AREA.left,
+      y: AREA.top,
+      width: AREA.right - AREA.left,
+      height: AREA.bottom - AREA.top,
+    });
+    const ridges = view.getAllByTestId(/^viz-line-band-rule-landscape-ridge-\d$/) as unknown as Node[];
+    expect(ridges).toHaveLength(LANDSCAPE_RIDGE_LAYERS);
+    ridges.forEach((ridge, layer) => {
+      expect(value(ridge, 'mode')).toBe('lines');
+      expect(value(ridge, 'strokeWidth')).toBe(1);
+      expect(value(ridge, 'opacity')).toBe(LANDSCAPE_RIDGE_OPACITIES[layer]);
+      expect(value(ridge, 'opacity')).toBeLessThanOrEqual(BACK_OPACITY_MAX);
+      const points = value(ridge, 'points') as Point[];
+      expect(points.length % 2).toBe(0);
+      inArea(points);
+    });
+    // The near ridge is whole.
+    expect(value(ridges.at(-1)!, 'points')).toHaveLength(LANDSCAPE_RIDGE_SAMPLES * 2);
+    const rocks = view.getAllByTestId(/^viz-line-band-rule-landscape-rock-\d$/) as unknown as Node[];
+    expect(rocks).toHaveLength(LANDSCAPE_ROCK_SLOTS);
+    for (const rock of rocks) {
+      expect(value(rock, 'mode')).toBe('polygon');
+      expect(value(rock, 'style')).toBe('stroke');
+      expect(value(rock, 'opacity')).toBeLessThanOrEqual(BACK_OPACITY_MAX);
+      // A slot without a rock draws nothing; one with a rock, its open outline.
+      const points = value(rock, 'points') as Point[];
+      if (points.length === 0) expect(value(rock, 'opacity')).toBe(0);
+      else expect(value(rock, 'opacity')).toBeGreaterThan(0);
+    }
+  });
+
+  test('`ring`: one line set of 64 rules about the middle of the print area, at its printed base in a silent room', async () => {
+    const view = await renderPattern(RingPattern);
+    expect(view.getByTestId('viz-line-band-rule-ring')).toBeTruthy();
+    const rules = view.getByTestId('viz-line-band-rule-ring-rules') as unknown as Node;
+    expect(value(rules, 'mode')).toBe('lines');
+    expect(value(rules, 'strokeWidth')).toBe(RING_STROKE);
+    expect(value(rules, 'opacity')).toBe(BACK_OPACITY_MAX);
+    const points = value(rules, 'points') as Point[];
+    expect(points).toHaveLength(RING_RULES * 2);
+    inArea(points);
+    for (let i = 0; i < points.length; i += 2) {
+      expect(Math.hypot(points[i + 1]!.x - points[i]!.x, points[i + 1]!.y - points[i]!.y)).toBeCloseTo(RING_BASE, 6);
+    }
+    // Its elements never match the foot rules' testIDs.
+    expect(view.queryAllByTestId(/^line-band-rule-\d+$/)).toHaveLength(0);
+  });
+
+  test('`ring` under reduced motion is the same still dial', async () => {
+    const view = await renderPattern(RingPattern, { reducedMotion: true });
+    const points = value(view.getByTestId('viz-line-band-rule-ring-rules') as unknown as Node, 'points') as Point[];
+    expect(points).toHaveLength(RING_RULES * 2);
+    for (let i = 0; i < points.length; i += 2) {
+      expect(Math.hypot(points[i + 1]!.x - points[i]!.x, points[i + 1]!.y - points[i]!.y)).toBeCloseTo(RING_BASE, 6);
+    }
+  });
+
+  test('`ring` without a print area draws nothing', async () => {
+    const view = await renderPattern(RingPattern, { area: null });
+    expect(view.queryAllByTestId(/^viz-/)).toHaveLength(0);
+  });
+
+  test('`tatewaku`: six waving lines down the print area, at the back cap; the narrow printed pattern in a silent room', async () => {
+    const view = await renderPattern(TatewakuPattern);
+    expect(view.getByTestId('viz-line-band-rule-tatewaku')).toBeTruthy();
+    const lines = view.getAllByTestId(/^viz-line-band-rule-tatewaku-line-\d$/) as unknown as Node[];
+    expect(lines).toHaveLength(TATEWAKU_LINES);
+    const pitch = (AREA.right - AREA.left) / TATEWAKU_LINES;
+    lines.forEach((line, i) => {
+      expect(value(line, 'mode')).toBe('polygon');
+      expect(value(line, 'strokeWidth')).toBe(1);
+      expect(value(line, 'opacity')).toBe(BACK_OPACITY_MAX);
+      const points = value(line, 'points') as Point[];
+      expect(points).toHaveLength(TATEWAKU_SEGMENTS + 1);
+      inArea(points);
+      expect(points[0]!.y).toBe(AREA.top);
+      expect(points.at(-1)!.y).toBeCloseTo(AREA.bottom, 9);
+      // At rest: within the rest swing of its column's middle, and not a straight rule.
+      const middle = AREA.left + pitch * (i + 0.5);
+      const off = points.map((p) => Math.abs(p.x - middle));
+      expect(Math.max(...off)).toBeLessThanOrEqual(TATEWAKU_AMP_REST * pitch + 1e-9);
+      expect(Math.max(...off)).toBeGreaterThan(0.5 * TATEWAKU_AMP_REST * pitch);
+    });
+    expect(view.queryAllByTestId(/^line-band-rule-\d+$/)).toHaveLength(0);
+  });
+
+  test('`tatewaku` under reduced motion is the same still pattern', async () => {
+    const view = await renderPattern(TatewakuPattern, { reducedMotion: true });
+    const lines = view.getAllByTestId(/^viz-line-band-rule-tatewaku-line-\d$/) as unknown as Node[];
+    expect(lines).toHaveLength(TATEWAKU_LINES);
+    for (const line of lines) expect(value(line, 'points')).toHaveLength(TATEWAKU_SEGMENTS + 1);
+  });
+
+  test('`tatewaku` without a print area draws nothing', async () => {
+    const view = await renderPattern(TatewakuPattern, { area: null });
+    expect(view.queryAllByTestId(/^viz-/)).toHaveLength(0);
+  });
+
   describe('on the nameplate (`plate`, design spec §9.6)', () => {
     test('`wave`: clipped to the nameplate’s taller band, the lines thicker and darker, under the nameplate’s foot cap', async () => {
       const view = await renderPattern(WavePattern, { presence: 'plate' });
@@ -224,6 +349,36 @@ describe('the 15b renderers under the Skia mock', () => {
         expect(value(c, 'x')).toBeGreaterThanOrEqual(AREA.left);
         expect(value(c, 'x') + value(c, 'width')).toBeLessThanOrEqual(AREA.right + 1e-9);
         expect(value(c, 'y') + value(c, 'height')).toBeLessThanOrEqual(AREA.bottom + 1e-9);
+      }
+      const ridges = view.getAllByTestId(/^viz-line-band-rule-landscape-ridge-\d$/) as unknown as Node[];
+      expect(ridges).toHaveLength(LANDSCAPE_RIDGE_LAYERS);
+      ridges.forEach((ridge, layer) => {
+        expect(value(ridge, 'strokeWidth')).toBe(2);
+        expect(value(ridge, 'opacity')).toBe(LANDSCAPE_PLATE_RIDGE_OPACITIES[layer]);
+        expect(value(ridge, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
+      });
+      for (const rock of view.getAllByTestId(/^viz-line-band-rule-landscape-rock-\d$/) as unknown as Node[]) {
+        expect(value(rock, 'strokeWidth')).toBe(2);
+        expect(value(rock, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
+      }
+    });
+
+    test('`ring`: the rules 2 px at the nameplate’s back cap, the same dial', async () => {
+      const view = await renderPattern(RingPattern, { presence: 'plate' });
+      const rules = view.getByTestId('viz-line-band-rule-ring-rules') as unknown as Node;
+      expect(value(rules, 'strokeWidth')).toBe(2);
+      expect(value(rules, 'opacity')).toBe(PLATE_BACK_OPACITY_MAX);
+      expect(value(rules, 'points')).toHaveLength(RING_RULES * 2);
+    });
+
+    test('`tatewaku`: the lines 2 px, under the nameplate’s back cap, the same six', async () => {
+      const view = await renderPattern(TatewakuPattern, { presence: 'plate' });
+      const lines = view.getAllByTestId(/^viz-line-band-rule-tatewaku-line-\d$/) as unknown as Node[];
+      expect(lines).toHaveLength(TATEWAKU_LINES);
+      for (const line of lines) {
+        expect(value(line, 'strokeWidth')).toBe(2);
+        expect(value(line, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
+        expect(value(line, 'points')).toHaveLength(TATEWAKU_SEGMENTS + 1);
       }
     });
   });

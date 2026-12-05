@@ -39,8 +39,17 @@ describe('the stored patterns hold the keys and the rules’ version only (desig
     expect(JSON.parse(text)).toEqual({ version: V, patterns: { 'shazam-1': 'ripple', 'shazam-2': 'bars-bold' } });
   });
 
-  test('the version is the selection rules’ (2 since the dBFS rules)', () => {
-    expect(V).toBe(2);
+  // Rewritten for build 15b step 2: the table changed (`tatewaku` in `curtain`'s place), so the version went 2 → 3.
+  test('the version is the selection rules’ (3 since `tatewaku` took `curtain`’s place in the table)', () => {
+    expect(V).toBe(3);
+  });
+
+  test('a `curtain` kept from the older rules is not a pattern any more: dropped on reading, even under the current version', () => {
+    expect(parsePatternEntries('{"version":2,"patterns":{"a":"curtain","b":"wave"}}')).toEqual({});
+    expect(parsePatternEntries(`{"version":${V},"patterns":{"a":"curtain","b":"wave","c":"tatewaku"}}`)).toEqual({
+      b: 'wave',
+      c: 'tatewaku',
+    });
   });
 
   test('a file written under other rules, or before versions (build 15a), is no patterns', () => {
@@ -60,11 +69,11 @@ describe('the stored patterns hold the keys and the rules’ version only (desig
     await book.ready;
     // Not remembered: the stage observes the song again.
     expect(book.recall('shazam-1')).toBeUndefined();
-    book.remember('shazam-1', 'curtain');
+    book.remember('shazam-1', 'tatewaku');
     await settle();
     // The file now holds the new choice under the current version, and nothing from the old rules.
     const written = JSON.parse(mockFile.write.mock.calls.at(-1)![0] as string);
-    expect(written).toEqual({ version: V, patterns: { 'shazam-1': 'curtain' } });
+    expect(written).toEqual({ version: V, patterns: { 'shazam-1': 'tatewaku' } });
   });
 
   test('whatever else an entry carries is not written: no feature values, no title, no audio', () => {
@@ -115,10 +124,10 @@ describe('createPatternBook: the same song gets the same pattern', () => {
     const book = createPatternBook(store);
     await book.ready;
     expect(book.recall('shazam-1')).toBeUndefined();
-    book.remember('shazam-1', 'curtain');
-    expect(book.recall('shazam-1')).toBe('curtain');
+    book.remember('shazam-1', 'tatewaku');
+    expect(book.recall('shazam-1')).toBe('tatewaku');
     await settle();
-    expect(JSON.parse(store.saved!)).toEqual({ version: V, patterns: { 'shazam-1': 'curtain' } });
+    expect(JSON.parse(store.saved!)).toEqual({ version: V, patterns: { 'shazam-1': 'tatewaku' } });
   });
 
   test('after a restart (a new book over the same store) the song is recalled', async () => {
@@ -174,10 +183,10 @@ describe('createPatternBook: the same song gets the same pattern', () => {
     book.remember('a', 'wave');
     book.remember('b', 'ring');
     book.recall('a');
-    book.remember('c', 'curtain');
+    book.remember('c', 'tatewaku');
     expect(book.recall('b')).toBeUndefined();
     expect(book.recall('a')).toBe('wave');
-    expect(book.recall('c')).toBe('curtain');
+    expect(book.recall('c')).toBe('tatewaku');
   });
 
   test('refuses an empty trackId or an unknown key', async () => {

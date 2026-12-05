@@ -20,15 +20,19 @@ const all = () => true;
 
 describe('the patterns of the first set (design spec §9.1)', () => {
   test('eight keys, `bars` first; foot and back as the spec’s table', () => {
-    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'stipple', 'curtain', 'ring', 'landscape']);
+    // Rewritten for build 15b step 2: `tatewaku` stands where `curtain` stood (design spec §9.1).
+    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'stipple', 'tatewaku', 'ring', 'landscape']);
     expect(DEFAULT_PATTERN).toBe('bars');
     const foot = VISUALIZER_KEYS.filter((k) => VISUALIZER_PLACE[k] === 'foot');
     expect(foot).toEqual(['bars', 'bars-bold', 'wave']);
+    expect(VISUALIZER_PLACE.tatewaku).toBe('back');
   });
 
   test('isVisualizerKey accepts the keys only', () => {
     for (const key of VISUALIZER_KEYS) expect(isVisualizerKey(key)).toBe(true);
     for (const value of ['', 'mandala', 'BARS', null, undefined, 3, {}]) expect(isVisualizerKey(value)).toBe(false);
+    // `curtain` was shelved (build 15b step 2): no key any more, so a stored one is dropped.
+    expect(isVisualizerKey('curtain')).toBe(false);
   });
 });
 
@@ -85,19 +89,18 @@ describe('which pattern each stage shows (decided 2026-11-16)', () => {
   });
 });
 
-describe('the registry (15a: `bars`, `bars-bold`; 15b first step: `wave`, `ripple`, `landscape`)', () => {
-  // Rewritten for build 15b: the 15a test said every pattern but the two bars
-  // fell back. The fallback itself is still checked, on the patterns not
-  // drawn yet.
-  test('bars, bars-bold, wave, ripple and landscape have renderers; the rest fall back to bars’s', () => {
-    for (const key of ['bars', 'bars-bold', 'wave', 'ripple', 'landscape'] as const) {
+describe('the registry (15a: `bars`, `bars-bold`; 15b: `wave`, `ripple`, `landscape`, then `ring`, `tatewaku`)', () => {
+  // Rewritten for build 15b step 2: `ring` and `tatewaku` have renderers now,
+  // so only `stipple` is left to fall back. (The first step's test listed
+  // `stipple`, `curtain` and `ring` as not drawn.)
+  test('every pattern but `stipple` has a renderer; `stipple` falls back to bars’s', () => {
+    for (const key of ['bars', 'bars-bold', 'wave', 'ripple', 'tatewaku', 'ring', 'landscape'] as const) {
       expect(isDrawable(key)).toBe(true);
       expect(rendererFor(key)).toBe(PATTERN_RENDERERS[key]);
     }
-    for (const key of ['stipple', 'curtain', 'ring'] as const) {
-      expect(isDrawable(key)).toBe(false);
-      expect(rendererFor(key)).toBe(PATTERN_RENDERERS.bars);
-    }
+    expect(isDrawable('stipple')).toBe(false);
+    expect(rendererFor('stipple')).toBe(PATTERN_RENDERERS.bars);
+    expect(Object.keys(PATTERN_RENDERERS).sort()).toEqual(VISUALIZER_KEYS.filter((k) => k !== 'stipple').sort());
   });
 
   test('with the real registry, what each stage draws today', () => {
@@ -106,14 +109,19 @@ describe('the registry (15a: `bars`, `bars-bold`; 15b first step: `wave`, `rippl
     expect(drawn('clock', 'landscape')).toBe('bars');
     expect(drawn('nameplate', 'bars-bold')).toBe('bars-bold');
     expect(drawn('nameplate', 'ripple')).toBe('ripple');
-    // Rewritten 2026-12-05 (§9.6): the nameplate draws a stand-in, no longer `bars`.
-    expect(drawn('nameplate', 'curtain')).toBe('wave');
+    // Rewritten for build 15b step 2: `tatewaku` and `ring` are drawn as themselves on every stage that shows the song's pattern.
+    expect(drawn('nameplate', 'tatewaku')).toBe('tatewaku');
+    expect(drawn('nameplate', 'ring')).toBe('ring');
     expect(drawn('sheet', 'ripple')).toBe('bars-bold');
+    expect(drawn('sheet', 'ring')).toBe('bars-bold');
     expect(drawn('synced', 'landscape')).toBe('landscape');
     expect(drawn('synced', 'wave')).toBe('wave');
-    expect(drawn('synced', 'ring')).toBe('bars');
+    expect(drawn('synced', 'ring')).toBe('ring');
+    expect(drawn('synced', 'tatewaku')).toBe('tatewaku');
+    expect(drawn('synced', 'stipple')).toBe('bars');
     expect(drawn('synced', null)).toBe('bars');
     expect(drawn('interlude', 'ripple')).toBe('ripple');
+    expect(drawn('interlude', 'tatewaku')).toBe('tatewaku');
   });
 });
 
@@ -129,8 +137,10 @@ describe('the nameplate’s stronger stage (design spec §9.6, 2026-12-05)', () 
     }
   });
 
-  test('the stand-ins: ring → ripple, curtain → wave, stipple → bars-bold; never for a key itself, never `bars`', () => {
-    expect(NAMEPLATE_STAND_IN).toEqual({ ring: 'ripple', curtain: 'wave', stipple: 'bars-bold' });
+  // Rewritten for build 15b step 2: `ring` and `tatewaku` (in `curtain`'s
+  // place) are drawn themselves, so their stand-ins went; `stipple`'s stays.
+  test('the stand-in left: stipple → bars-bold; never for a key itself, never `bars`', () => {
+    expect(NAMEPLATE_STAND_IN).toEqual({ stipple: 'bars-bold' });
     for (const [key, standIn] of Object.entries(NAMEPLATE_STAND_IN)) {
       expect(isVisualizerKey(key)).toBe(true);
       expect(isVisualizerKey(standIn)).toBe(true);
@@ -142,44 +152,44 @@ describe('the nameplate’s stronger stage (design spec §9.6, 2026-12-05)', () 
   });
 
   test('on the nameplate a pattern without a renderer is drawn as its stand-in; the request is kept', () => {
-    const today = only(['bars', 'bars-bold', 'wave', 'ripple', 'landscape']);
-    expect(planStageVisualizer('nameplate', 'ring', today)).toMatchObject({ requested: 'ring', key: 'ripple', place: 'back' });
-    expect(planStageVisualizer('nameplate', 'curtain', today)).toMatchObject({ requested: 'curtain', key: 'wave', place: 'foot' });
+    const today = only(['bars', 'bars-bold', 'wave', 'ripple', 'tatewaku', 'ring', 'landscape']);
     expect(planStageVisualizer('nameplate', 'stipple', today)).toMatchObject({
       requested: 'stipple',
       key: 'bars-bold',
       place: 'foot',
     });
     // A stand-in on the nameplate is not dimmed and nothing is cut away, like any pattern there.
-    expect(planStageVisualizer('nameplate', 'ring', today)).toMatchObject({ opacityScale: 1, clearsLine: false });
+    expect(planStageVisualizer('nameplate', 'stipple', today)).toMatchObject({ opacityScale: 1, clearsLine: false });
   });
 
   test('a pattern with its own renderer is drawn as itself (the stand-in steps aside when the renderer arrives)', () => {
     for (const key of VISUALIZER_KEYS) expect(planStageVisualizer('nameplate', key, all).key).toBe(key);
-    expect(planStageVisualizer('nameplate', 'ring', only(['bars', 'ripple', 'ring'])).key).toBe('ring');
+    expect(planStageVisualizer('nameplate', 'stipple', only(['bars', 'bars-bold', 'stipple'])).key).toBe('stipple');
+    // `ring` and `tatewaku` have no stand-in any more: without a renderer they would be `bars`.
+    expect(planStageVisualizer('nameplate', 'ring', only(['bars', 'ripple'])).key).toBe('bars');
+    expect(planStageVisualizer('nameplate', 'tatewaku', only(['bars', 'wave'])).key).toBe('bars');
   });
 
   test('a stand-in that has no renderer either falls back to `bars`', () => {
-    expect(planStageVisualizer('nameplate', 'ring', only(['bars'])).key).toBe('bars');
-    expect(planStageVisualizer('nameplate', 'curtain', only(['bars', 'ripple'])).key).toBe('bars');
+    expect(planStageVisualizer('nameplate', 'stipple', only(['bars'])).key).toBe('bars');
+    expect(planStageVisualizer('nameplate', 'stipple', only(['bars', 'ripple'])).key).toBe('bars');
   });
 
   test('the other stages keep the plain fallback: no stand-in off the nameplate', () => {
-    const today = only(['bars', 'bars-bold', 'wave', 'ripple', 'landscape']);
+    const today = only(['bars', 'bars-bold', 'wave', 'ripple', 'tatewaku', 'ring', 'landscape']);
     for (const stage of ['synced', 'interlude'] as const) {
-      for (const key of ['ring', 'curtain', 'stipple'] as const) {
-        expect(planStageVisualizer(stage, key, today).key).toBe('bars');
-      }
+      expect(planStageVisualizer(stage, 'stipple', today).key).toBe('bars');
     }
-    expect(interludeShowsClock('ring', today)).toBe(true);
+    expect(interludeShowsClock('stipple', today)).toBe(true);
   });
 
-  test('with today’s registry, every pattern the selection table can give shows on the nameplate as one of the five drawn; only `bars` itself as `bars`', () => {
+  // Rewritten for build 15b step 2: seven are drawn now (it was five).
+  test('with today’s registry, every pattern the selection table can give shows on the nameplate as one of the seven drawn; only `bars` itself as `bars`', () => {
     const drawn = VISUALIZER_KEYS.map((key) => planStageVisualizer('nameplate', key, isDrawable).key);
     for (const key of drawn) expect(isDrawable(key)).toBe(true);
     // Only a song whose own pattern is `bars` shows `bars`.
     expect(drawn.filter((key) => key === 'bars')).toHaveLength(1);
-    expect(new Set(drawn)).toEqual(new Set(['bars', 'bars-bold', 'wave', 'ripple', 'landscape']));
+    expect(new Set(drawn)).toEqual(new Set(['bars', 'bars-bold', 'wave', 'ripple', 'tatewaku', 'ring', 'landscape']));
   });
 });
 
@@ -205,11 +215,15 @@ describe('the synced song between its lines (§9.4 decision 5, 2026-12-03)', () 
     expect(interludeShowsClock('bars', all)).toBe(true);
     expect(interludeShowsClock('bars-bold', all)).toBe(true);
     expect(interludeShowsClock('wave', all)).toBe(true);
-    for (const key of ['ripple', 'stipple', 'curtain', 'ring', 'landscape'] as const) {
+    for (const key of ['ripple', 'stipple', 'tatewaku', 'ring', 'landscape'] as const) {
       expect(interludeShowsClock(key, all)).toBe(false);
     }
     // A back pattern not drawn yet is drawn as `bars`, a foot pattern: the clock shows.
-    expect(interludeShowsClock('curtain', (k) => k === 'bars')).toBe(true);
+    expect(interludeShowsClock('stipple', (k) => k === 'bars')).toBe(true);
+    // With the real registry `ring` and `tatewaku` keep the print area between the lines.
+    expect(interludeShowsClock('ring', isDrawable)).toBe(false);
+    expect(interludeShowsClock('tatewaku', isDrawable)).toBe(false);
+    expect(interludeShowsClock('stipple', isDrawable)).toBe(true);
   });
 });
 

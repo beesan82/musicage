@@ -28,8 +28,9 @@ import type { VisualizerKey } from './patterns';
  * (design spec §9.4 decision 4, revised 2026-11-23). Raise it whenever a
  * change here could give a song another pattern.
  * 1: build 15a. 2: levels in dBFS (energy and band balance), 2026-11-23.
+ * 3: `tatewaku` in place of `curtain` in the table (build 15b step 2), 2026-12-05.
  */
-export const PATTERN_RULES_VERSION = 2;
+export const PATTERN_RULES_VERSION = 3;
 
 /** Sound the stage hears before it chooses, ms. */
 export const OBSERVE_AUDIBLE_MS = 8000;
@@ -170,8 +171,8 @@ export const PATTERN_TABLE: readonly {
   },
   { when: (c) => c.balance === 'low' && c.stability === 'steady', candidates: ['ripple', 'bars-bold'] },
   { when: (c) => c.balance === 'high', candidates: ['stipple', 'ring'] },
-  { when: (c) => c.stability === 'loose', candidates: ['wave', 'curtain'] },
-  { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['curtain', 'wave'] },
+  { when: (c) => c.stability === 'loose', candidates: ['wave', 'tatewaku'] },
+  { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['tatewaku', 'wave'] },
   { when: () => true, candidates: ['ring', 'bars-bold', 'bars'] },
 ];
 

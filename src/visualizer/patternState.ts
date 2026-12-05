@@ -6,7 +6,8 @@
 // stretch of landscape, the same line. A new song mounts a new visualizer and
 // starts from nothing.
 //
-// Every value a frame writes is a primitive. The only arrays are the wave's
+// Every value a frame writes is a primitive (the ring's and the tatewaku's
+// state is nothing else). The only arrays are the wave's
 // history (written once per pushed sample) and the ripple's ring table
 // (written once per ring born; a ring expires by its age, without a write):
 // never once per frame.
@@ -49,10 +50,34 @@ export interface LandscapeState {
   started: SharedValue<boolean>;
 }
 
+export interface RingState {
+  /** The followers of the three bands, 0..1. */
+  low: SharedValue<number>;
+  mid: SharedValue<number>;
+  high: SharedValue<number>;
+  /** The beat's breath, 0..1. */
+  breath: SharedValue<number>;
+  onsetSeenAtMs: SharedValue<number>;
+}
+
+export interface TatewakuState {
+  /** How wide the columns swell, 0..1. */
+  sway: SharedValue<number>;
+  /** The beat's swell, 0..1. */
+  swell: SharedValue<number>;
+  /** Waves per second the steam rises at. */
+  speed: SharedValue<number>;
+  /** How far the waves have risen, in waves, 0..1. */
+  phase: SharedValue<number>;
+  onsetSeenAtMs: SharedValue<number>;
+}
+
 export interface PatternState {
   wave: WaveState;
   ripple: RippleState;
   landscape: LandscapeState;
+  ring: RingState;
+  tatewaku: TatewakuState;
 }
 
 /** An empty ring table. */
@@ -77,6 +102,16 @@ export function usePatternState(): PatternState {
   const landOnset = useSharedValue(0);
   const landKick = useSharedValue(0);
   const landStarted = useSharedValue(false);
+  const ringLow = useSharedValue(0);
+  const ringMid = useSharedValue(0);
+  const ringHigh = useSharedValue(0);
+  const ringBreath = useSharedValue(0);
+  const ringOnset = useSharedValue(0);
+  const tateSway = useSharedValue(0);
+  const tateSwell = useSharedValue(0);
+  const tateSpeed = useSharedValue(0);
+  const tatePhase = useSharedValue(0);
+  const tateOnset = useSharedValue(0);
   return useMemo(
     () => ({
       wave: {
@@ -95,8 +130,26 @@ export function usePatternState(): PatternState {
         lastKickAtMs: landKick,
         started: landStarted,
       },
+      ring: { low: ringLow, mid: ringMid, high: ringHigh, breath: ringBreath, onsetSeenAtMs: ringOnset },
+      tatewaku: {
+        sway: tateSway,
+        swell: tateSwell,
+        speed: tateSpeed,
+        phase: tatePhase,
+        onsetSeenAtMs: tateOnset,
+      },
     }),
     [
+      ringBreath,
+      ringHigh,
+      ringLow,
+      ringMid,
+      ringOnset,
+      tateOnset,
+      tatePhase,
+      tateSpeed,
+      tateSway,
+      tateSwell,
       landBoost,
       landKick,
       landOnset,

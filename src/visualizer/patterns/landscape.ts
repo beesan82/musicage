@@ -1,9 +1,13 @@
 // `landscape` 音の景色 (design spec §9.1, back pattern; build 15b). The
-// skeleton of §9.5 step 4: speed only. The ridges and the rocks come in a
-// later step; this draws the ground (the horizon, the static rays from the
-// vanishing point, and the contours that are born at the horizon and rush
-// toward the viewer, spreading by perspective), so the device can show how
-// fast and which way the land runs, and at what frame rate.
+// skeleton of §9.5 step 4 was speed only: the ground (the horizon, the static
+// rays from the vanishing point, and the contours that are born at the
+// horizon and rush toward the viewer, spreading by perspective). Step 6 adds
+// what stands on it: three layers of ridges over the horizon, drifting
+// sideways by parallax (far 1 : mid 2.5 : near 6), and rocks that are born
+// small near the middle of the horizon, grow as they come and leave by the
+// sides. Nothing is filled: a ridge behind a nearer one is hidden by
+// geometry (its segments are left out), so the texture and the lamp stay
+// visible through the land.
 //
 // The whole scene is a function of one number, `travel` (passes run so far;
 // one pass = a contour going from the horizon to the foot), and `travel` is
@@ -57,6 +61,50 @@ export const LANDSCAPE_CONTOUR_OPACITY_MAX = BACK_OPACITY_MAX;
 export const LANDSCAPE_RAY_OPACITY = 0.12;
 export const LANDSCAPE_HORIZON_OPACITY = 0.15;
 export const LANDSCAPE_STROKE = 1;
+/** Ridge layers over the horizon: 0 far, 1 mid, 2 near. */
+export const LANDSCAPE_RIDGE_LAYERS = 3;
+/** Segments a ridge is drawn in across the print area. */
+export const LANDSCAPE_RIDGE_SAMPLES = 40;
+/** A layer's greatest height over the horizon, as a share of the print area's height (far mountains, near hills). */
+export const LANDSCAPE_RIDGE_HEIGHTS = [0.11, 0.08, 0.05] as const;
+/** A layer's wavelength (one cell of its profile), in print-area widths. */
+export const LANDSCAPE_RIDGE_WAVELENGTHS = [0.9, 0.6, 0.4] as const;
+/** A ridge never sinks under this share of its layer's height, so the layers overlap rather than vanish. */
+export const LANDSCAPE_RIDGE_FLOOR = 0.25;
+/** Opacities far → near (§9.1 "奥ほど薄く": 0.15 … 0.45). */
+export const LANDSCAPE_RIDGE_OPACITIES = [0.15, 0.3, BACK_OPACITY_MAX] as const;
+/** The nameplate's (§9.6): darker in proportion, the near one at its back cap. */
+export const LANDSCAPE_PLATE_RIDGE_OPACITIES = [0.2, 0.4, PLATE_BACK_OPACITY_MAX] as const;
+/** Rocks on the ground at once at most (one slot each, evenly spaced in depth). */
+export const LANDSCAPE_ROCK_SLOTS = 3;
+/** The share of a slot's passes that bear a rock (the rest are empty ground, so the rocks do not come in step). */
+export const LANDSCAPE_ROCK_SHARE = 0.65;
+/** A rock's size at the horizon and at the foot, px. */
+export const LANDSCAPE_ROCK_SIZE_MIN = 4;
+export const LANDSCAPE_ROCK_SIZE_MAX = 40;
+/**
+ * Where a rock runs, in print-area widths from the centre: it is born within
+ * NEAR (+ SPREAD × its own lateral share) and heads for FAR (+ FAR_SPREAD ×
+ * the same share) at the foot. FAR is past the side of the area by more than
+ * half the largest rock, so every rock has left by the side before it would
+ * reach the foot: none vanishes in view.
+ */
+export const LANDSCAPE_ROCK_NEAR = 0.03;
+export const LANDSCAPE_ROCK_NEAR_SPREAD = 0.05;
+export const LANDSCAPE_ROCK_FAR = 0.58;
+export const LANDSCAPE_ROCK_FAR_SPREAD = 0.3;
+/** A rock's height over its width (the outlines are drawn in a unit box). */
+export const LANDSCAPE_ROCK_ASPECT = 0.75;
+/**
+ * The rocks' outlines: open, angular, never filled. Each is x, y pairs in a
+ * unit box (x −0.5 … 0.5, y 0 at the ground … 1 at the top): it starts and
+ * ends on the ground at the box's two corners and touches the top once.
+ */
+export const LANDSCAPE_ROCK_SHAPES: readonly (readonly number[])[] = [
+  [-0.5, 0, -0.32, 0.55, -0.05, 1, 0.28, 0.7, 0.5, 0],
+  [-0.5, 0, -0.38, 0.4, -0.1, 0.62, 0.12, 1, 0.4, 0.5, 0.5, 0],
+  [-0.5, 0, -0.2, 0.8, 0.1, 0.66, 0.3, 1, 0.5, 0],
+];
 
 /** How the land is drawn at a presence: the lines' width and their opacities. */
 export interface LandscapeLook {
@@ -65,6 +113,8 @@ export interface LandscapeLook {
   contourOpacityMax: number;
   rayOpacity: number;
   horizonOpacity: number;
+  /** The ridges', far → near. The rocks take the contours' (by their depth). */
+  ridgeOpacities: readonly number[];
 }
 
 /**
@@ -80,6 +130,7 @@ export function landscapeLook(presence: VisualizerPresence = 'standard'): Landsc
         contourOpacityMax: PLATE_BACK_OPACITY_MAX,
         rayOpacity: 0.18,
         horizonOpacity: 0.25,
+        ridgeOpacities: LANDSCAPE_PLATE_RIDGE_OPACITIES,
       }
     : {
         stroke: LANDSCAPE_STROKE,
@@ -87,12 +138,12 @@ export function landscapeLook(presence: VisualizerPresence = 'standard'): Landsc
         contourOpacityMax: LANDSCAPE_CONTOUR_OPACITY_MAX,
         rayOpacity: LANDSCAPE_RAY_OPACITY,
         horizonOpacity: LANDSCAPE_HORIZON_OPACITY,
+        ridgeOpacities: LANDSCAPE_RIDGE_OPACITIES,
       };
 }
 /**
- * The ridges' sideways drift, for the step that draws them (§9.1: far 1 : mid
- * 2.5 : near 6), in print-area widths per pass. Every layer drifts the same
- * way (to the left).
+ * The ridges' sideways drift (§9.1: far 1 : mid 2.5 : near 6), in print-area
+ * widths per pass. Every layer drifts the same way (to the left).
  */
 export const LANDSCAPE_RIDGE_RATIOS = [1, 2.5, 6] as const;
 export const LANDSCAPE_RIDGE_SCROLL = 0.035;
@@ -253,10 +304,163 @@ export function landscapeRidgeOffset(travel: number, layer: number, areaWidth: n
   return -(Number.isFinite(travel) ? travel : 0) * LANDSCAPE_RIDGE_SCROLL * ratio * areaWidth;
 }
 
+/** A deterministic 0..1 from two integers (the meter's sine hash): no randomness, no clock. */
+export function landscapeHash(a: number, b: number): number {
+  'worklet';
+  const x = Math.sin(a * 12.9898 + b * 78.233 + 1.2345) * 43758.5453;
+  return x - Math.floor(x);
+}
+
 /**
- * The worst case (discipline.ts) on a print area up to `width` × `height`:
- * the horizon, every ray at its full length, every contour at full width
- * and the cap's opacity. No flash (a kick pushes the land, it lights nothing).
+ * A ridge layer's profile at `at` (in cells of its wavelength):
+ * LANDSCAPE_RIDGE_FLOOR … 1 of the layer's height, a value noise (a hash at
+ * each cell's edge, eased between), so the same place is always the same hill.
+ */
+export function landscapeRidgeProfile(layer: number, at: number): number {
+  'worklet';
+  const x = Number.isFinite(at) ? at : 0;
+  const cell = Math.floor(x);
+  const t = x - cell;
+  const eased = t * t * (3 - 2 * t);
+  const a = landscapeHash(cell, layer * 7 + 3);
+  const b = landscapeHash(cell + 1, layer * 7 + 3);
+  return LANDSCAPE_RIDGE_FLOOR + (1 - LANDSCAPE_RIDGE_FLOOR) * (a + (b - a) * eased);
+}
+
+/** Ridge `layer`'s y at screen `x` when the land has run `travel`: over the horizon by its profile. */
+export function landscapeRidgeY(layer: number, x: number, travel: number, area: Area): number {
+  'worklet';
+  const width = area.right - area.left;
+  const yH = landscapeHorizonY(area);
+  const wavelength = (LANDSCAPE_RIDGE_WAVELENGTHS[layer] ?? 1) * width;
+  if (!(wavelength > 0)) return yH;
+  const at = (x - area.left - landscapeRidgeOffset(travel, layer, width)) / wavelength;
+  const rise = (area.bottom - area.top) * (LANDSCAPE_RIDGE_HEIGHTS[layer] ?? 0) * landscapeRidgeProfile(layer, at);
+  return yH - rise;
+}
+
+/**
+ * Ridge `layer` as `lines` points (pairs): LANDSCAPE_RIDGE_SAMPLES segments
+ * across the area, less those hidden behind a nearer ridge. A segment is
+ * drawn only when both its ends stand over every nearer layer's outline, so
+ * the far mountains go behind the near hills without anything being filled.
+ */
+export function landscapeRidgePoints(layer: number, travel: number, area: Area): { x: number; y: number }[] {
+  'worklet';
+  const points: { x: number; y: number }[] = [];
+  const width = area.right - area.left;
+  let px = 0;
+  let py = 0;
+  let pSeen = false;
+  for (let s = 0; s <= LANDSCAPE_RIDGE_SAMPLES; s += 1) {
+    const x = area.left + (width * s) / LANDSCAPE_RIDGE_SAMPLES;
+    const y = landscapeRidgeY(layer, x, travel, area);
+    let seen = true;
+    for (let near = layer + 1; near < LANDSCAPE_RIDGE_LAYERS; near += 1) {
+      if (!(y < landscapeRidgeY(near, x, travel, area))) {
+        seen = false;
+        break;
+      }
+    }
+    if (s > 0 && seen && pSeen) points.push({ x: px, y: py }, { x, y });
+    px = x;
+    py = y;
+    pSeen = seen;
+  }
+  return points;
+}
+
+export interface LandscapeRock {
+  /** This pass of the slot bears a rock and it is (at least partly) inside the area's sides. */
+  shown: boolean;
+  /** 0 at the horizon … 1 at the foot. */
+  depth: number;
+  /** The middle of its base on the ground. */
+  x: number;
+  y: number;
+  /** Its width, px. */
+  size: number;
+  /** Which outline (LANDSCAPE_ROCK_SHAPES). */
+  shape: number;
+}
+
+/**
+ * The rock of slot `slot` at `travel`. A slot's depth runs with the ground
+ * (one pass from the horizon to the foot, the slots a third of a pass apart),
+ * so the rocks come as often as the land is fast. Each pass is its own rock:
+ * whether there is one at all, which side it passes, how wide and which
+ * outline are hashed from the pass and the slot. It is born small near the
+ * middle of the horizon, grows and moves outward by the ground's perspective,
+ * and is gone once it is past the side of the area.
+ */
+export function landscapeRock(slot: number, travel: number, area: Area): LandscapeRock {
+  'worklet';
+  const run = (Number.isFinite(travel) ? travel : 0) + slot / LANDSCAPE_ROCK_SLOTS;
+  const pass = Math.floor(run);
+  const depth = run - pass;
+  const key = pass * LANDSCAPE_ROCK_SLOTS + slot;
+  const width = area.right - area.left;
+  const cx = (area.left + area.right) / 2;
+  const t = Math.pow(clamp01(depth), LANDSCAPE_PERSPECTIVE);
+  const lateral = landscapeHash(key, 23);
+  const side = landscapeHash(key, 31) < 0.5 ? -1 : 1;
+  const near = LANDSCAPE_ROCK_NEAR + LANDSCAPE_ROCK_NEAR_SPREAD * lateral;
+  const far = LANDSCAPE_ROCK_FAR + LANDSCAPE_ROCK_FAR_SPREAD * lateral;
+  const size = LANDSCAPE_ROCK_SIZE_MIN + (LANDSCAPE_ROCK_SIZE_MAX - LANDSCAPE_ROCK_SIZE_MIN) * t;
+  const x = cx + side * (near + (far - near) * t) * width;
+  const y = landscapeDepthY(depth, area);
+  const picked = Math.floor(landscapeHash(key, 41) * LANDSCAPE_ROCK_SHAPES.length);
+  const shape = picked >= LANDSCAPE_ROCK_SHAPES.length ? LANDSCAPE_ROCK_SHAPES.length - 1 : picked;
+  const inside = x + size / 2 > area.left && x - size / 2 < area.right;
+  return { shown: landscapeHash(key, 11) < LANDSCAPE_ROCK_SHARE && inside, depth, x, y, size, shape };
+}
+
+/**
+ * The rock's outline as `polygon` points (an open line), empty when the slot
+ * shows none. A rock leaving by the side has points past the area's edge; the
+ * renderer clips the land to the area.
+ */
+export function landscapeRockPoints(slot: number, travel: number, area: Area): { x: number; y: number }[] {
+  'worklet';
+  const points: { x: number; y: number }[] = [];
+  const rock = landscapeRock(slot, travel, area);
+  if (!rock.shown) return points;
+  const outline = LANDSCAPE_ROCK_SHAPES[rock.shape] ?? [];
+  for (let i = 0; i + 1 < outline.length; i += 2) {
+    points.push({
+      x: rock.x + (outline[i] ?? 0) * rock.size,
+      y: rock.y - (outline[i + 1] ?? 0) * rock.size * LANDSCAPE_ROCK_ASPECT,
+    });
+  }
+  return points;
+}
+
+/** The rock's opacity: the contours' at its depth (faint at the horizon, dark near), 0 when the slot shows none. */
+export function landscapeRockOpacity(
+  slot: number,
+  travel: number,
+  area: Area,
+  opacityMin: number = LANDSCAPE_CONTOUR_OPACITY_MIN,
+  opacityMax: number = LANDSCAPE_CONTOUR_OPACITY_MAX,
+): number {
+  'worklet';
+  const rock = landscapeRock(slot, travel, area);
+  if (!rock.shown) return 0;
+  return opacityMin + (opacityMax - opacityMin) * clamp01(rock.depth);
+}
+
+/**
+ * The worst case (discipline.ts) on a print area up to `width` × `height`.
+ * No flash (a kick pushes the land, it lights nothing). Each part is bounded
+ * by how it is built, not by "everything at the cap":
+ * - the horizon, and every ray at the longest a ray can be;
+ * - the contours: they are evenly spaced in depth, so the k-th from the
+ *   horizon is never deeper than k / LANDSCAPE_CONTOURS, and a contour's
+ *   width × opacity only grows with depth;
+ * - the ridges: a layer's outline cannot be steeper than its profile's
+ *   steepest ease (1.5 × its swing per cell), nothing hidden;
+ * - the rocks: the same spacing argument as the contours, over the slots,
+ *   each with the longest outline at its size.
  */
 export function landscapeBudget(
   width: number = 430,
@@ -264,9 +468,38 @@ export function landscapeBudget(
   presence: VisualizerPresence = 'standard',
 ): VisualizerBudget {
   const look = landscapeLook(presence);
+  const area: Area = { left: 0, right: width, top: 0, bottom: height };
   const horizon = width * look.stroke * look.horizonOpacity;
   const ray = Math.hypot((LANDSCAPE_FAN * width) / 2, height * LANDSCAPE_HORIZON);
   const rays = LANDSCAPE_RAYS * ray * look.stroke * look.rayOpacity;
-  const contours = LANDSCAPE_CONTOURS * width * look.stroke * look.contourOpacityMax;
-  return { steadyInk: horizon + rays + contours, flashArea: 0, flashInk: 0 };
+  let contours = 0;
+  for (let k = 1; k <= LANDSCAPE_CONTOURS; k += 1) {
+    const c = landscapeContour(k / LANDSCAPE_CONTOURS, area, look.stroke, look.contourOpacityMin, look.contourOpacityMax);
+    contours += c.width * look.stroke * c.opacity;
+  }
+  let ridges = 0;
+  for (let layer = 0; layer < LANDSCAPE_RIDGE_LAYERS; layer += 1) {
+    const swing = (1 - LANDSCAPE_RIDGE_FLOOR) * (LANDSCAPE_RIDGE_HEIGHTS[layer] ?? 0) * height;
+    const cell = (LANDSCAPE_RIDGE_WAVELENGTHS[layer] ?? 1) * width;
+    const steepest = cell > 0 ? (1.5 * swing) / cell : 0;
+    ridges += width * Math.hypot(1, steepest) * look.stroke * (look.ridgeOpacities[layer] ?? 0);
+  }
+  let outline = 0;
+  for (const shape of LANDSCAPE_ROCK_SHAPES) {
+    let length = 0;
+    for (let i = 2; i + 1 < shape.length; i += 2) {
+      length += Math.hypot(shape[i]! - shape[i - 2]!, (shape[i + 1]! - shape[i - 1]!) * LANDSCAPE_ROCK_ASPECT);
+    }
+    if (length > outline) outline = length;
+  }
+  let rocks = 0;
+  for (let k = 1; k <= LANDSCAPE_ROCK_SLOTS; k += 1) {
+    const depth = k / LANDSCAPE_ROCK_SLOTS;
+    const size =
+      LANDSCAPE_ROCK_SIZE_MIN +
+      (LANDSCAPE_ROCK_SIZE_MAX - LANDSCAPE_ROCK_SIZE_MIN) * Math.pow(depth, LANDSCAPE_PERSPECTIVE);
+    const opacity = look.contourOpacityMin + (look.contourOpacityMax - look.contourOpacityMin) * depth;
+    rocks += outline * size * look.stroke * opacity;
+  }
+  return { steadyInk: horizon + rays + contours + ridges + rocks, flashArea: 0, flashInk: 0 };
 }

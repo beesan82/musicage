@@ -169,15 +169,23 @@ describe('the table (design spec §9.1), first matching row', () => {
     ['fast, loud and steady', FAST_LOUD_STEADY, ['landscape']],
     ['the low end leads, steady', LOW_STEADY, ['ripple', 'bars-bold']],
     ['the top leads', BRIGHT, ['stipple', 'ring']],
-    ['a loose beat', LOOSE, ['wave', 'curtain']],
+    // Rewritten for build 15b step 2: `tatewaku` in `curtain`'s place (rules version 3).
+    ['a loose beat', LOOSE, ['wave', 'tatewaku']],
     ['everything else', PLAIN, ['ring', 'bars-bold', 'bars']],
   ] as const)('%s', (_name, s, candidates) => {
     expect(patternCandidates(quantize(s))).toEqual(candidates);
   });
 
-  test('slow and quiet: a slow, quiet song with a steady beat gets the curtain row', () => {
+  test('slow and quiet: a slow, quiet song with a steady beat gets the tatewaku row', () => {
     const steadySlow = { ...SLOW_QUIET, bpmSpread: 0.01, confidence: 0.8 };
-    expect(patternCandidates(quantize(steadySlow))).toEqual(['curtain', 'wave']);
+    expect(patternCandidates(quantize(steadySlow))).toEqual(['tatewaku', 'wave']);
+  });
+
+  test('`curtain` is in no row any more; `ring` and `tatewaku` are each in two', () => {
+    const rowsWith = (key: string) => PATTERN_TABLE.filter((row) => (row.candidates as readonly string[]).includes(key)).length;
+    expect(rowsWith('curtain')).toBe(0);
+    expect(rowsWith('tatewaku')).toBe(2);
+    expect(rowsWith('ring')).toBe(2);
   });
 
   test('every candidate is a known pattern', () => {

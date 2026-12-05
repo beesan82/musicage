@@ -6,24 +6,32 @@ import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 import type { PatternRendererProps } from '../registry';
 import {
   LANDSCAPE_CONTOURS,
+  LANDSCAPE_RIDGE_LAYERS,
+  LANDSCAPE_ROCK_SLOTS,
   landscapeContour,
   landscapeContourDepth,
   landscapeFrame,
   landscapeHorizonY,
   landscapeLook,
   landscapeRays,
+  landscapeRidgePoints,
+  landscapeRockOpacity,
+  landscapeRockPoints,
 } from './landscape';
 import type { Area, LandscapeLook } from './landscape';
 
 /**
- * `landscape`, the skeleton (landscape.ts): the horizon and the rays, still,
- * and LANDSCAPE_CONTOURS contours that run from the horizon to the foot as
- * `travel` grows. One frame callback integrates the speed into `travel`
- * (numbers only); each contour is a 1 px Rect whose y, x, width and opacity
- * are numbers derived from `travel`. Stopped in silence (nothing written once
- * it has stopped), still under reduced motion. The ridges and the rocks are a
- * later step. On the nameplate (`plate`) the lines are thicker and darker
- * (landscapeLook); the speed and the travel are the same.
+ * `landscape` (landscape.ts): the horizon and the rays, still;
+ * LANDSCAPE_CONTOURS contours that run from the horizon to the foot as
+ * `travel` grows; over the horizon three ridges that drift sideways with it;
+ * on the ground up to LANDSCAPE_ROCK_SLOTS rocks that come with it. One frame
+ * callback integrates the speed into `travel` (numbers only), and everything
+ * that moves is derived from `travel` alone: each contour is a Rect, each
+ * ridge and each rock a Points whose array is rebuilt only on a frame that
+ * moved the land. Stopped in silence (nothing written once it has stopped),
+ * still under reduced motion. The land is clipped to the print area (a rock
+ * leaves by its side). On the nameplate (`plate`) the lines are thicker and
+ * darker (landscapeLook); the speed and the travel are the same.
  */
 export function LandscapePattern({
   area,
@@ -78,10 +86,30 @@ export function LandscapePattern({
     [area],
   );
   const rays = useMemo(() => (box === null ? [] : landscapeRays(box)), [box]);
-  if (box === null) return null;
+  const clip = useMemo(
+    () =>
+      box === null
+        ? null
+        : { x: box.left, y: box.top, width: Math.max(0, box.right - box.left), height: Math.max(0, box.bottom - box.top) },
+    [box],
+  );
+  if (box === null || clip === null) return null;
   const horizonY = landscapeHorizonY(box);
   return (
-    <Group {...({ testID: `viz-${testIDPrefix}-landscape` } as object)}>
+    <Group clip={clip} {...({ testID: `viz-${testIDPrefix}-landscape` } as object)}>
+      {/* The far ridge first, the near one over it. */}
+      {Array.from({ length: LANDSCAPE_RIDGE_LAYERS }, (_, layer) => (
+        <Ridge
+          key={`ridge-${layer}`}
+          layer={layer}
+          travel={travel}
+          area={box}
+          stroke={look.stroke}
+          opacity={look.ridgeOpacities[layer] ?? 0}
+          ink={ink}
+          testID={`viz-${testIDPrefix}-landscape-ridge-${layer}`}
+        />
+      ))}
       <Rect
         x={box.left}
         y={horizonY}
@@ -111,7 +139,82 @@ export function LandscapePattern({
           testID={`viz-${testIDPrefix}-landscape-contour-${n}`}
         />
       ))}
+      {Array.from({ length: LANDSCAPE_ROCK_SLOTS }, (_, slot) => (
+        <Rock
+          key={`rock-${slot}`}
+          slot={slot}
+          travel={travel}
+          area={box}
+          look={look}
+          ink={ink}
+          testID={`viz-${testIDPrefix}-landscape-rock-${slot}`}
+        />
+      ))}
     </Group>
+  );
+}
+
+interface RidgeProps {
+  layer: number;
+  travel: SharedValue<number>;
+  area: Area;
+  stroke: number;
+  opacity: number;
+  ink: SharedValue<string>;
+  testID: string;
+}
+
+function Ridge({ layer, travel, area, stroke, opacity, ink, testID }: RidgeProps) {
+  const { left, right, top, bottom } = area;
+  const points = useDerivedValue(
+    () => landscapeRidgePoints(layer, travel.value, { left, right, top, bottom }),
+    [layer, left, right, top, bottom],
+  );
+  return (
+    <Points
+      points={points}
+      mode="lines"
+      style="stroke"
+      strokeWidth={stroke}
+      color={ink}
+      opacity={opacity}
+      {...({ testID } as object)}
+    />
+  );
+}
+
+interface RockProps {
+  slot: number;
+  travel: SharedValue<number>;
+  area: Area;
+  look: LandscapeLook;
+  ink: SharedValue<string>;
+  testID: string;
+}
+
+function Rock({ slot, travel, area, look, ink, testID }: RockProps) {
+  const { left, right, top, bottom } = area;
+  const { stroke, contourOpacityMin: lo, contourOpacityMax: hi } = look;
+  const points = useDerivedValue(
+    () => landscapeRockPoints(slot, travel.value, { left, right, top, bottom }),
+    [slot, left, right, top, bottom],
+  );
+  const opacity = useDerivedValue(
+    () => landscapeRockOpacity(slot, travel.value, { left, right, top, bottom }, lo, hi),
+    [slot, left, right, top, bottom, lo, hi],
+  );
+  return (
+    <Points
+      points={points}
+      mode="polygon"
+      style="stroke"
+      strokeWidth={stroke}
+      strokeCap="round"
+      strokeJoin="round"
+      color={ink}
+      opacity={opacity}
+      {...({ testID } as object)}
+    />
   );
 }
 
