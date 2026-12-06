@@ -2,7 +2,44 @@ import type { LineDirection } from '../../direction/types';
 import { layoutLine, printArea } from '../layout';
 import type { GlyphMeasure, LineLayout, PlacedGlyph } from '../layout';
 import {
+  BEAT_BREATH_SCALE,
+  BEAT_BREATH_SURGE_SCALE,
+  beatBreathScale,
   BREATHE_TRACKING_EM,
+  COLOPHON_CLEARANCE,
+  COLOPHON_FACE_NAME,
+  COLOPHON_OPACITY,
+  COLOPHON_ROW_GAP,
+  COLOPHON_STEP_MS,
+  colophonGlyphOpacity,
+  colophonLayout,
+  colophonRows,
+  colophonTypingMs,
+  farCorner,
+  FURIN_MAX_DEG,
+  FURIN_PERIOD_MS,
+  FURIN_THREAD_FADE_MS,
+  FURIN_THREAD_OPACITY,
+  FURIN_THREAD_ROOM,
+  furinAngleDeg,
+  furinArea,
+  furinPivot,
+  furinThread,
+  furinThreadLeavingOpacity,
+  furinThreadOpacity,
+  SEIGAIHA_ACCENT_OPACITY,
+  SEIGAIHA_CLEARANCE,
+  SEIGAIHA_INK_OPACITY,
+  SEIGAIHA_MAX_ROWS,
+  SEIGAIHA_MIN_ROWS,
+  SEIGAIHA_RADIUS_RATIO,
+  SEIGAIHA_SPREAD_MS,
+  SEIGAIHA_STROKE,
+  seigaihaHiddenRad,
+  seigaihaInkLength,
+  seigaihaLayout,
+  seigaihaRankOpacity,
+  seigaihaSegments,
   CONDENSE_FOLD_SHARE,
   CONDENSE_RULE_OPACITY,
   CONDENSE_RULE_WIDTH,
@@ -407,5 +444,387 @@ describe('condense', () => {
     expect(condenseRule(bounds, D, D)).toMatchObject({ height: 0, opacity: 0 });
     expect(condenseRule(bounds, D + 500, D)).toMatchObject({ height: 0, opacity: 0 });
     expect(condenseRule(bounds, -10, D)).toMatchObject({ height: 0, opacity: 0 });
+  });
+});
+
+// The second half of the first wave (design spec §9.2 items 4, 5, 6 and 10).
+
+/** Whether a box lies inside the print area (to a rounding error). */
+const insideArea = (box: { x: number; y: number; width: number; height: number }) =>
+  box.x >= AREA.left - 1e-6 &&
+  box.y >= AREA.top - 1e-6 &&
+  box.x + box.width <= AREA.right + 1e-6 &&
+  box.y + box.height <= AREA.bottom + 1e-6;
+/** A small block in each corner of the print area, and one in its middle. */
+const BLOCK = {
+  'top-left': { x: AREA.left, y: AREA.top, width: 120, height: 60 },
+  'top-right': { x: AREA.right - 120, y: AREA.top, width: 120, height: 60 },
+  'bottom-left': { x: AREA.left, y: AREA.bottom - 60, width: 120, height: 60 },
+  'bottom-right': { x: AREA.right - 120, y: AREA.bottom - 60, width: 120, height: 60 },
+} as const;
+const WHOLE_AREA = { x: AREA.left, y: AREA.top, width: AREA.right - AREA.left, height: AREA.bottom - AREA.top };
+/** The band a foot visualizer keeps, as the stage passes it. */
+const FOOT_ROOM = 44;
+
+describe('furin (the wind chime’s paper strip)', () => {
+  test('the block sways within ±1.2° on a 2.4 s period, from rest', () => {
+    expect(FURIN_MAX_DEG).toBe(1.2);
+    expect(FURIN_PERIOD_MS).toBe(2400);
+    expect(furinAngleDeg(0)).toBe(0);
+    expect(furinAngleDeg(600)).toBeCloseTo(1.2, 10);
+    expect(furinAngleDeg(1200)).toBeCloseTo(0, 10);
+    expect(furinAngleDeg(1800)).toBeCloseTo(-1.2, 10);
+    expect(furinAngleDeg(2400 * 7 + 600)).toBeCloseTo(1.2, 8);
+    for (let ms = 0; ms <= 9600; ms += 16) {
+      expect(Math.abs(furinAngleDeg(ms))).toBeLessThanOrEqual(FURIN_MAX_DEG + 1e-12);
+    }
+  });
+
+  test('it stands upright before the hold, and on a clock that does not run', () => {
+    for (const ms of [-1, -5000, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY, Number.NaN]) {
+      expect(furinAngleDeg(ms)).toBe(0);
+    }
+  });
+
+  test('it never bumps: a frame moves it by a sliver of a degree, with no jump at the start', () => {
+    // The steepest a sine of this size gets in one 16 ms frame.
+    const steepest = (FURIN_MAX_DEG * 2 * Math.PI * 16) / FURIN_PERIOD_MS;
+    let previous = furinAngleDeg(-16);
+    for (let ms = 0; ms <= 4800; ms += 16) {
+      const angle = furinAngleDeg(ms);
+      expect(Math.abs(angle - previous)).toBeLessThanOrEqual(steepest + 1e-9);
+      previous = angle;
+    }
+  });
+
+  test('the foot of the tallest furin line (ten glyphs of size l) stays inside the cut-out’s 16px margin', () => {
+    const height = 10 * vp.width * 0.11;
+    expect(height * Math.sin((FURIN_MAX_DEG * Math.PI) / 180)).toBeLessThan(16);
+  });
+
+  test('it hangs from the middle of its top edge by a thread up to the top of the print area', () => {
+    const bounds = { x: 100, y: 200, width: 40, height: 300 };
+    expect(furinPivot(bounds)).toEqual({ x: 120, y: 200 });
+    expect(furinThread(bounds, AREA)).toEqual({ x: 120, top: AREA.top, bottom: 200 });
+    // Set against the top there is no thread to draw.
+    expect(furinThread({ ...bounds, y: AREA.top }, AREA)).toBeNull();
+  });
+
+  test('a furin line is laid out with room for its thread, even set against the top', () => {
+    const area = furinArea(AREA);
+    expect(area).toEqual({ ...AREA, top: AREA.top + FURIN_THREAD_ROOM });
+    const direction = { ...base, orientation: 'vertical' as const, hold: 'furin' as const };
+    const layout = layoutLine('夜の底の風', direction, vp, measure, area);
+    const thread = furinThread(layout.bounds, AREA)!;
+    expect(thread.bottom - thread.top).toBeGreaterThanOrEqual(FURIN_THREAD_ROOM - 1e-9);
+    expect(thread.x).toBeCloseTo(layout.bounds.x + layout.bounds.width / 2, 8);
+    // The hold needs no per-glyph geometry: the stage moves the block as one.
+    expect(withLineParts(layout, direction, area)).toBe(layout);
+  });
+
+  test('the thread comes up to ink 0.4 with the line and goes with it, never brighter', () => {
+    expect(FURIN_THREAD_OPACITY).toBe(0.4);
+    expect(furinThreadOpacity(-50)).toBe(0);
+    expect(furinThreadOpacity(0)).toBe(0);
+    expect(furinThreadOpacity(FURIN_THREAD_FADE_MS / 2)).toBeCloseTo(0.2, 10);
+    expect(furinThreadOpacity(FURIN_THREAD_FADE_MS)).toBeCloseTo(0.4, 10);
+    expect(furinThreadOpacity(Number.POSITIVE_INFINITY)).toBeCloseTo(0.4, 10);
+    expect(furinThreadLeavingOpacity(0, 480)).toBeCloseTo(0.4, 10);
+    expect(furinThreadLeavingOpacity(240, 480)).toBeCloseTo(0.2, 10);
+    expect(furinThreadLeavingOpacity(480, 480)).toBe(0);
+    expect(furinThreadLeavingOpacity(Number.POSITIVE_INFINITY, 480)).toBe(0);
+    expect(furinThreadLeavingOpacity(10, 0)).toBe(0);
+  });
+});
+
+describe('farCorner', () => {
+  test('a line placed in a corner takes the corner diagonally opposite', () => {
+    expect(farCorner(BLOCK['top-left'], AREA, 'top-left')).toBe('bottom-right');
+    expect(farCorner(BLOCK['top-right'], AREA, 'top-right')).toBe('bottom-left');
+    expect(farCorner(BLOCK['bottom-left'], AREA, 'bottom-left')).toBe('top-right');
+    expect(farCorner(BLOCK['bottom-right'], AREA, 'bottom-right')).toBe('top-left');
+  });
+
+  test('any other line: on each axis the side away from its block’s centre, right and bottom on a tie', () => {
+    expect(farCorner(BLOCK['top-left'], AREA)).toBe('bottom-right');
+    expect(farCorner(BLOCK['bottom-right'], AREA, 'center')).toBe('top-left');
+    expect(farCorner(BLOCK['top-right'], AREA)).toBe('bottom-left');
+    expect(farCorner(WHOLE_AREA, AREA, 'center')).toBe('bottom-right');
+  });
+});
+
+describe('colophon', () => {
+  const XS = vp.width * 0.045;
+  const ROWS = colophonRows({ serial: 7, glyphCount: 12, orientation: 'vertical', font: 'mincho' });
+
+  test('three rows: the line’s number, its glyph count, how it is set', () => {
+    expect(ROWS).toEqual(['No. 07', '12字', '縦組・明朝']);
+    expect(colophonRows({ serial: 123, glyphCount: 3, orientation: 'horizontal', font: 'brush' })).toEqual([
+      'No. 123',
+      '3字',
+      '横組・筆',
+    ]);
+    // A name for every face, none of them empty.
+    expect(Object.keys(COLOPHON_FACE_NAME).sort()).toEqual(
+      ['brush', 'gothic', 'gothic-heavy', 'gothic-round', 'mincho', 'mincho-old'].sort(),
+    );
+    for (const name of Object.values(COLOPHON_FACE_NAME)) expect(name.length).toBeGreaterThan(0);
+  });
+
+  test('it says nothing about sync, time or the song', () => {
+    for (const font of Object.keys(COLOPHON_FACE_NAME) as (keyof typeof COLOPHON_FACE_NAME)[]) {
+      const text = colophonRows({ serial: 1, glyphCount: 1, orientation: 'horizontal', font }).join('\n');
+      expect(text).not.toMatch(/同期|歌詞|再生|[0-9]:[0-9]/);
+    }
+  });
+
+  test('opposite a top-left line: flush right at the foot, above the foot visualizer’s band', () => {
+    const colophon = colophonLayout(ROWS, BLOCK['top-left'], AREA, 'top-left', XS, measure, FOOT_ROOM)!;
+    expect(colophon.corner).toBe('bottom-right');
+    expect(colophon.sizePx).toBe(XS);
+    expect(insideArea(colophon.box)).toBe(true);
+    expect(colophon.box.x + colophon.box.width).toBeCloseTo(AREA.right, 8);
+    expect(colophon.box.y + colophon.box.height).toBeCloseTo(AREA.bottom - FOOT_ROOM, 8);
+    // Thirteen printed glyphs (the space of "No. 07" is not one), typed in reading order.
+    expect(colophon.glyphs.map((g) => g.char).join('')).toBe('No.0712字縦組・明朝');
+    expect(colophon.glyphs.map((g) => g.order)).toEqual(Array.from({ length: 13 }, (_, i) => i));
+    // Three rows 1.5 sizes apart, each ending on the right edge.
+    const baselines = [...new Set(colophon.glyphs.map((g) => g.y))];
+    expect(baselines).toHaveLength(3);
+    expect(baselines[1]! - baselines[0]!).toBeCloseTo(XS * COLOPHON_ROW_GAP, 8);
+    for (const y of baselines) {
+      const row = colophon.glyphs.filter((g) => g.y === y);
+      expect(row[row.length - 1]!.x + XS).toBeCloseTo(AREA.right, 8);
+    }
+    for (const g of colophon.glyphs) {
+      expect(insideArea({ x: g.x, y: g.y - XS * 0.88, width: XS, height: XS })).toBe(true);
+    }
+  });
+
+  test('opposite a bottom-right line: flush left, hanging from the top', () => {
+    const colophon = colophonLayout(ROWS, BLOCK['bottom-right'], AREA, 'bottom-right', XS, measure, FOOT_ROOM)!;
+    expect(colophon.corner).toBe('top-left');
+    expect(colophon.box.x).toBe(AREA.left);
+    expect(colophon.box.y).toBe(AREA.top);
+    const baselines = [...new Set(colophon.glyphs.map((g) => g.y))];
+    for (const y of baselines) expect(colophon.glyphs.find((g) => g.y === y)!.x).toBe(AREA.left);
+  });
+
+  test('it is not printed when the corner is not free, or there is nothing to print', () => {
+    expect(colophonLayout(ROWS, WHOLE_AREA, AREA, 'center', XS, measure, FOOT_ROOM)).toBeNull();
+    // Within the clearance of the block counts as taken.
+    const free = colophonLayout(ROWS, BLOCK['top-left'], AREA, 'top-left', XS, measure, FOOT_ROOM)!;
+    const near = {
+      x: AREA.left,
+      y: AREA.top,
+      width: free.box.x - AREA.left - COLOPHON_CLEARANCE / 2,
+      height: AREA.bottom - AREA.top,
+    };
+    expect(colophonLayout(ROWS, near, AREA, 'top-left', XS, measure, FOOT_ROOM)).toBeNull();
+    expect(colophonLayout([], BLOCK['top-left'], AREA, 'top-left', XS, measure, FOOT_ROOM)).toBeNull();
+  });
+
+  test('typed on one glyph every 40 ms, each there for good from its turn', () => {
+    expect(COLOPHON_STEP_MS).toBe(40);
+    expect(COLOPHON_OPACITY).toBe(0.5);
+    expect(colophonTypingMs(13)).toBe(520);
+    expect(colophonGlyphOpacity(-1, 0)).toBe(0);
+    expect(colophonGlyphOpacity(0, 0)).toBe(1);
+    expect(colophonGlyphOpacity(39, 1)).toBe(0);
+    expect(colophonGlyphOpacity(40, 1)).toBe(1);
+    expect(colophonGlyphOpacity(479, 12)).toBe(0);
+    expect(colophonGlyphOpacity(480, 12)).toBe(1);
+    expect(colophonGlyphOpacity(Number.POSITIVE_INFINITY, 12)).toBe(1);
+  });
+});
+
+describe('seigaiha', () => {
+  const R = (AREA.right - AREA.left) * SEIGAIHA_RADIUS_RATIO;
+  const pointsOf = (pattern: NonNullable<ReturnType<typeof seigaihaLayout>>) =>
+    Array.from({ length: pattern.rows }, (_, rank) => seigaihaSegments(pattern.scales, rank)).flat();
+
+  test('an arc goes under the scale in front of it: about 29° of the outer arc on that side', () => {
+    expect(seigaihaHiddenRad(R, R, R / 2)).toBeCloseTo(0.514, 3);
+    // The inner arcs are reached too, a little further up.
+    expect(seigaihaHiddenRad((2 * R) / 3, R, R / 2)).toBeGreaterThan(seigaihaHiddenRad(R, R, R / 2));
+    // An arc too small to reach the neighbour is not cut.
+    expect(seigaihaHiddenRad(R / 100, R, R / 2)).toBe(0);
+  });
+
+  test('five rows against the far corner: fifteen scales of three arcs, inside the print area', () => {
+    const pattern = seigaihaLayout(BLOCK['top-left'], AREA, 'top-left', FOOT_ROOM)!;
+    expect(pattern.corner).toBe('bottom-right');
+    expect(pattern.rows).toBe(SEIGAIHA_MAX_ROWS);
+    expect(pattern.radius).toBeCloseTo(R, 10);
+    expect(pattern.scales).toHaveLength(15);
+    for (const scale of pattern.scales) {
+      expect(scale.arcs.map((a) => a.r / R)).toEqual([1, 2 / 3, 1 / 3].map((v) => expect.closeTo(v, 10)));
+      for (const arc of scale.arcs) expect(arc.to).toBeGreaterThan(arc.from);
+    }
+    expect(insideArea(pattern.box)).toBe(true);
+    expect(pattern.box.x + pattern.box.width).toBeCloseTo(AREA.right, 8);
+    expect(pattern.box.y + pattern.box.height).toBeCloseTo(AREA.bottom - FOOT_ROOM, 8);
+    const points = pointsOf(pattern);
+    expect(points.length).toBeGreaterThan(0);
+    expect(points.length % 2).toBe(0);
+    for (const p of points) {
+      expect(p.x).toBeGreaterThanOrEqual(pattern.box.x - 1e-6);
+      expect(p.x).toBeLessThanOrEqual(pattern.box.x + pattern.box.width + 1e-6);
+      expect(p.y).toBeGreaterThanOrEqual(pattern.box.y - 1e-6);
+      expect(p.y).toBeLessThanOrEqual(pattern.box.y + pattern.box.height + 1e-6);
+    }
+  });
+
+  test.each(['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const)(
+    'opposite a %s line nothing is drawn through a scale in front (hidden by geometry, nothing filled)',
+    (placement) => {
+      const pattern = seigaihaLayout(BLOCK[placement], AREA, placement, FOOT_ROOM)!;
+      expect(insideArea(pattern.box)).toBe(true);
+      // The scales open upward, so the row in front is the one below.
+      const front = pattern.corner.startsWith('top') ? 1 : -1;
+      let cut = 0;
+      for (const scale of pattern.scales) {
+        const { cx, cy } = scale.arcs[0]!;
+        const fronts = pattern.scales.filter((s) => s.row === scale.row + front).map((s) => s.arcs[0]!);
+        const beside = fronts.filter((f) => Math.abs(Math.abs(f.cx - cx) - pattern.radius) < 1e-6);
+        // In front means lower on the screen, half a radius down.
+        for (const f of beside) expect(f.cy - cy).toBeCloseTo(pattern.radius / 2, 8);
+        if (beside.length === 0) {
+          for (const arc of scale.arcs) {
+            expect(arc.from).toBe(0);
+            expect(arc.to).toBeCloseTo(Math.PI, 12);
+          }
+        } else {
+          cut += 1;
+        }
+        for (const arc of scale.arcs) {
+          for (let i = 0; i <= 24; i++) {
+            const a = arc.from + ((arc.to - arc.from) * i) / 24;
+            const x = arc.cx + arc.r * Math.cos(a);
+            const y = arc.cy - arc.r * Math.sin(a);
+            // Above its own centre line (a half-circle opening upward).
+            expect(y).toBeLessThanOrEqual(cy + 1e-6);
+            for (const f of fronts) {
+              expect(Math.hypot(x - f.cx, y - f.cy)).toBeGreaterThanOrEqual(pattern.radius - 1e-6);
+            }
+          }
+        }
+      }
+      expect(cut).toBeGreaterThan(0);
+    },
+  );
+
+  test('the scales come up rank by rank from the corner, and every rank has some', () => {
+    const pattern = seigaihaLayout(BLOCK['top-left'], AREA, 'top-left', FOOT_ROOM)!;
+    const cornerX = AREA.right;
+    for (let rank = 0; rank < pattern.rows; rank++) {
+      expect(seigaihaSegments(pattern.scales, rank).length).toBeGreaterThan(0);
+    }
+    expect(seigaihaSegments(pattern.scales, pattern.rows)).toHaveLength(0);
+    expect(Math.max(...pattern.scales.map((s) => s.rank))).toBe(pattern.rows - 1);
+    // The scale on the corner itself is rank 0.
+    const first = pattern.scales.find((s) => s.rank === 0)!;
+    expect(cornerX - first.arcs[0]!.cx).toBeCloseTo(pattern.radius, 8);
+  });
+
+  test('fewer rows (down to three) when the block is near, none when the corner is taken', () => {
+    const fiveHigh = seigaihaLayout(BLOCK['top-left'], AREA, 'top-left', FOOT_ROOM)!.box;
+    // A block reaching down to just above where four rows would start.
+    const three = seigaihaAtRows(3);
+    const near = {
+      x: AREA.left,
+      y: AREA.top,
+      width: AREA.right - AREA.left,
+      height: three.box.y - SEIGAIHA_CLEARANCE - 1 - AREA.top,
+    };
+    const shrunk = seigaihaLayout(near, AREA, 'top-left', FOOT_ROOM)!;
+    expect(shrunk.rows).toBe(SEIGAIHA_MIN_ROWS);
+    expect(shrunk.scales).toHaveLength(6);
+    expect(shrunk.box.height).toBeLessThan(fiveHigh.height);
+    expect(seigaihaLayout(WHOLE_AREA, AREA, 'center', FOOT_ROOM)).toBeNull();
+
+    function seigaihaAtRows(rows: number) {
+      // Rows r high: one radius and half a radius per further row.
+      const height = R + ((rows - 1) * R) / 2;
+      return { box: { y: AREA.bottom - FOOT_ROOM - height } };
+    }
+  });
+
+  test('thin lines only: the whole pattern adds well under 1/255 to the screen average', () => {
+    expect(SEIGAIHA_STROKE).toBe(1);
+    expect(SEIGAIHA_INK_OPACITY).toBe(0.25);
+    expect(SEIGAIHA_ACCENT_OPACITY).toBe(0.3);
+    const pattern = seigaihaLayout(BLOCK['top-left'], AREA, 'top-left', FOOT_ROOM)!;
+    // White ink on black, the accent's opacity: an upper bound for any palette.
+    const ink = seigaihaInkLength(pattern) * SEIGAIHA_STROKE * SEIGAIHA_ACCENT_OPACITY;
+    expect((255 * ink) / (vp.width * vp.height)).toBeLessThan(1);
+    // The chords drawn are no longer than the arcs they stand for.
+    const points = pointsOf(pattern);
+    let drawn = 0;
+    for (let i = 0; i < points.length; i += 2) {
+      drawn += Math.hypot(points[i + 1]!.x - points[i]!.x, points[i + 1]!.y - points[i]!.y);
+    }
+    expect(drawn).toBeLessThanOrEqual(seigaihaInkLength(pattern) + 1e-6);
+    expect(drawn).toBeGreaterThan(seigaihaInkLength(pattern) * 0.99);
+  });
+
+  test('it spreads over 600 ms and then stands still', () => {
+    expect(SEIGAIHA_SPREAD_MS).toBe(600);
+    const ranks = 5;
+    for (let rank = 0; rank < ranks; rank++) {
+      expect(seigaihaRankOpacity(-10, rank, ranks)).toBe(0);
+      expect(seigaihaRankOpacity(0, rank, ranks)).toBe(0);
+      expect(seigaihaRankOpacity(600, rank, ranks)).toBe(1);
+      expect(seigaihaRankOpacity(60_000, rank, ranks)).toBe(1);
+      expect(seigaihaRankOpacity(Number.POSITIVE_INFINITY, rank, ranks)).toBe(1);
+      let previous = 0;
+      for (let ms = 0; ms <= 600; ms += 20) {
+        const o = seigaihaRankOpacity(ms, rank, ranks);
+        expect(o).toBeGreaterThanOrEqual(previous);
+        previous = o;
+      }
+    }
+    // From the corner outward: a nearer rank is never behind a farther one.
+    for (let ms = 0; ms <= 600; ms += 20) {
+      for (let rank = 1; rank < ranks; rank++) {
+        expect(seigaihaRankOpacity(ms, rank - 1, ranks)).toBeGreaterThanOrEqual(seigaihaRankOpacity(ms, rank, ranks));
+      }
+    }
+    expect(seigaihaRankOpacity(60, 0, ranks)).toBeCloseTo(0.5, 10);
+  });
+});
+
+describe('beat-breath (the camera)', () => {
+  test('1 + 0.008 × pulse on a trusted grid, up to 0.012 in a surge', () => {
+    expect(BEAT_BREATH_SCALE).toBe(0.008);
+    expect(BEAT_BREATH_SURGE_SCALE).toBe(0.012);
+    expect(beatBreathScale(1, 0, 0.9, false)).toBeCloseTo(1.008, 12);
+    expect(beatBreathScale(0.5, 0, 0.9, false)).toBeCloseTo(1.004, 12);
+    expect(beatBreathScale(0, 0, 0.9, false)).toBe(1);
+    expect(beatBreathScale(1, 1, 0.9, false)).toBeCloseTo(1.012, 12);
+    expect(beatBreathScale(1, 0.5, 0.9, false)).toBeCloseTo(1.01, 12);
+  });
+
+  test('it rests in silence and on a grid the engine does not trust', () => {
+    expect(beatBreathScale(1, 1, 0.9, true)).toBe(1);
+    expect(beatBreathScale(1, 1, 0.5, false)).toBe(1);
+    expect(beatBreathScale(1, 1, 0.2, false)).toBe(1);
+    expect(beatBreathScale(1, 0, 0.49, false)).toBe(1);
+    // It comes in over the next 0.1 of confidence, so crossing the line does not jump.
+    expect(beatBreathScale(1, 0, 0.55, false)).toBeCloseTo(1.004, 10);
+    expect(beatBreathScale(1, 0, 0.6, false)).toBeCloseTo(1.008, 10);
+  });
+
+  test('whatever comes in, the scale stays between 1 and 1.012', () => {
+    const odd = [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -3, 0, 0.3, 1, 5];
+    for (const pulse of odd) {
+      for (const surge of odd) {
+        for (const confidence of odd) {
+          const scale = beatBreathScale(pulse, surge, confidence, false);
+          expect(scale).toBeGreaterThanOrEqual(1);
+          expect(scale).toBeLessThanOrEqual(1 + BEAT_BREATH_SURGE_SCALE);
+        }
+      }
+    }
   });
 });

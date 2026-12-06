@@ -36,8 +36,30 @@ import type { GlyphMeasure, LineLayout, PlacedGlyph, PrintArea, Viewport } from 
 import { dropHeadMs, ENTRANCE_DURATION_MS, entranceDurationMs, exitDurationMs, TEMPO_FEEL_FACTOR } from './motion';
 import { composeNameplate } from './nameplate';
 import type { Nameplate } from './nameplate';
-import { CondenseRule, KakejikuReveal, ProofDeleteMarks } from './LineParts';
-import { proofSlashes, withLineParts } from './lineParts';
+import { METER_MAX_HEIGHT } from './bandMeter';
+import {
+  BeatBreathCamera,
+  ColophonMark,
+  CondenseRule,
+  FurinSwing,
+  FurinThreadMark,
+  KakejikuReveal,
+  ProofDeleteMarks,
+  SeigaihaMark,
+} from './LineParts';
+import {
+  colophonLayout,
+  colophonRows,
+  furinAngleDeg,
+  furinArea,
+  furinPivot,
+  furinThread,
+  proofSlashes,
+  SEIGAIHA_ACCENT_OPACITY,
+  SEIGAIHA_INK_OPACITY,
+  seigaihaLayout,
+  withLineParts,
+} from './lineParts';
 import { lineArea, Ornament } from './Ornaments';
 import { PlainBody } from './PlainBody';
 import type { PlainBodyProps } from './PlainBody';
@@ -172,6 +194,12 @@ const CAPTION_OPACITY = 0.6;
 const CAPTION_RULE_WIDTH = 12;
 const CAPTION_RULE_HEIGHT = 2;
 const CAPTION_RULE_GAP = 6;
+/**
+ * The colophon and the seigaiha (design spec §9.2) in a bottom corner stand
+ * this far above the foot of the print area: clear of the band a foot
+ * visualizer plays in, whatever the song's pattern turns out to be.
+ */
+const CORNER_FOOT_ROOM = METER_MAX_HEIGHT + 8;
 const FONT_KEYS = Object.keys(FONT_SOURCES) as FontKey[];
 /** testID prefix of each stage's visualizer elements (the clock's and the plates' as before build 15). */
 const VIZ_TEST_ID_PREFIX: Readonly<Record<VisualizerStage, string>> = {
@@ -553,7 +581,9 @@ export function LyricStage({
     if (text === '') return null;
     const direction = songDirection.lines[lineIndex] ?? FALLBACK_DIRECTION;
     // The line and its context lines keep clear of the room its ornament takes.
-    const inner = lineArea(area, direction, numeralFont.getMetrics());
+    // A furin line also leaves room above it for the thread it hangs by.
+    const ornamentArea = lineArea(area, direction, numeralFont.getMetrics());
+    const inner = direction.hold === 'furin' ? furinArea(ornamentArea) : ornamentArea;
     // With the per-glyph geometry of the build 15c line parts, when the
     // direction uses one (lineParts.ts; otherwise the layout as it is).
     const layout = withLineParts(
@@ -704,10 +734,18 @@ export function LyricStage({
   // beat) so a line change is a handover in one tempo, not an instant swap.
   // `durationMs` is the exit's length as it was when the exit began: what the
   // marks of a named exit (the proof slashes, the rule) are timed by.
-  const [exiting, setExiting] = useState<{ scene: LineScene; startedAtMs: number; durationMs: number } | null>(
-    null,
-  );
+  // `furinDeg` is the angle a furin line hung at when its exit began: it
+  // leaves at that angle instead of snapping upright.
+  const [exiting, setExiting] = useState<{
+    scene: LineScene;
+    startedAtMs: number;
+    durationMs: number;
+    furinDeg: number;
+  } | null>(null);
   const lastSceneRef = useRef<LineScene | null>(null);
+  // When the furin hold of the scene in `lastSceneRef` began (written by an
+  // effect further down, after this one has read it for the leaving line).
+  const lastFurinRef = useRef<{ key: string; startMs: number } | null>(null);
   useEffect(() => {
     const prev = lastSceneRef.current;
     lastSceneRef.current = scene;
@@ -728,7 +766,9 @@ export function LyricStage({
     // anchor (nowMonotonicMs) is the last line change, possibly long ago, and
     // an exit timed from it would be over before it was drawn.
     const startedAtMs = scheduled?.startedAtMs ?? performance.now();
-    setExiting({ scene: prev, startedAtMs, durationMs: duration });
+    const furin = lastFurinRef.current;
+    const furinDeg = furin !== null && furin.key === prev.key ? furinAngleDeg(startedAtMs - furin.startMs) : 0;
+    setExiting({ scene: prev, startedAtMs, durationMs: duration, furinDeg });
   }, [scene, beatValues, scheduled, reducedMotion]);
   useEffect(() => {
     if (exiting === null) return undefined;
@@ -1080,10 +1120,98 @@ export function LyricStage({
     return list;
   }, [arrivingHole, leavingHole, vizStage]);
 
+  // The second half of the build 15c parts. Each is laid out once per line.
+  const lineAnchorMs = lineLandsAtMs ?? lineStartedAtMs;
+  const isLyricLine = scene !== null && scene.key.startsWith('line:');
+  // furin: the hold begins when the entrance is over (its length read once
+  // per line, like the scroll's); the thread runs from the pivot to the top
+  // of the print area.
+  const furinKey = isLyricLine && scene.direction.hold === 'furin' ? scene.key : null;
+  const furinStartMs = useMemo(
+    () =>
+      furinKey === null || scene === null
+        ? 0
+        : lineAnchorMs +
+          entranceDurationMs(scene.direction.entrance, scene.layout.glyphs.length, beatValues.periodMs.value),
+    [beatValues, furinKey, lineAnchorMs, scene],
+  );
+  useEffect(() => {
+    lastFurinRef.current = furinKey === null ? null : { key: furinKey, startMs: furinStartMs };
+  }, [furinKey, furinStartMs]);
+  const furinLine = useMemo(
+    () =>
+      furinKey === null || scene === null || area === null
+        ? null
+        : { pivot: furinPivot(scene.layout.bounds), thread: furinThread(scene.layout.bounds, area) },
+    [area, furinKey, scene],
+  );
+  const exitFurin = useMemo(
+    () =>
+      exiting === null || area === null || exiting.scene.direction.hold !== 'furin'
+        ? null
+        : {
+            pivot: furinPivot(exiting.scene.layout.bounds),
+            thread: furinThread(exiting.scene.layout.bounds, area),
+            transform: [{ rotate: (exiting.furinDeg * Math.PI) / 180 }],
+          },
+    [area, exiting],
+  );
+  // colophon and seigaiha: in the corner of the print area away from the
+  // line; null (nothing drawn) when that corner is not free.
+  const lineSerial = useMemo(
+    () => (lines === null ? 0 : lines.slice(0, lineIndex + 1).filter((l) => l.text.trim() !== '').length),
+    [lineIndex, lines],
+  );
+  const cornerOrnament = isLyricLine ? scene.direction.ornament : 'none';
+  const colophon = useMemo(() => {
+    if (cornerOrnament !== 'colophon' || scene === null || area === null || fonts === null) return null;
+    const { direction, layout } = scene;
+    return colophonLayout(
+      colophonRows({
+        serial: lineSerial,
+        glyphCount: layout.glyphs.length,
+        orientation: direction.orientation,
+        font: direction.font,
+      }),
+      layout.bounds,
+      area,
+      direction.placement,
+      viewport.width * SIZE_RATIO.xs,
+      measureWith(fonts, 'gothic', 'regular'),
+      CORNER_FOOT_ROOM,
+    );
+  }, [area, cornerOrnament, fonts, lineSerial, scene, viewport]);
+  const seigaiha = useMemo(
+    () =>
+      cornerOrnament !== 'seigaiha' || scene === null || area === null
+        ? null
+        : seigaihaLayout(scene.layout.bounds, area, scene.direction.placement, CORNER_FOOT_ROOM),
+    [area, cornerOrnament, scene],
+  );
+  // beat-breath: the camera over the type and its marks, about the lamp's
+  // centre (where the lamp is headed: the line's own centre).
+  const cameraActive = isLyricLine && scene.direction.camera === 'beat-breath';
+  const cameraOrigin = useMemo(() => ({ x: focusX * width, y: focusY * height }), [focusX, focusY, height, width]);
+
   // kakejiku: the line on stage's own layers (its glow and its glyphs under
   // their shadow) show only where the scroll's rod has passed. Every other
-  // line's layers are drawn as they are.
-  const kakejikuStartMs = lineLandsAtMs ?? lineStartedAtMs;
+  // line's layers are drawn as they are. A furin line's layers swing as one
+  // block, inside the scroll's clip when it has both.
+  const kakejikuStartMs = lineAnchorMs;
+  const lineSwing = (layers: ReactElement): ReactElement =>
+    furinKey !== null && furinLine !== null ? (
+      <FurinSwing
+        key={furinKey}
+        pivot={furinLine.pivot}
+        time={time}
+        startMs={furinStartMs}
+        reducedMotion={reducedMotion}
+      >
+        {layers}
+      </FurinSwing>
+    ) : (
+      layers
+    );
   const lineReveal = (layers: ReactElement): ReactElement =>
     scene !== null && kakejikuKey !== null ? (
       <KakejikuReveal
@@ -1168,21 +1296,49 @@ export function LyricStage({
                 />
               ))
             : null}
-          {exiting !== null ? (
-            <GlyphLayer
-              {...shared}
-              glyphs={exiting.scene.layout.glyphs}
-              fontFor={exitFont}
-              lineStartedAtMs={exiting.startedAtMs}
-              entrance={exiting.scene.direction.entrance}
-              hold={exiting.scene.direction.hold}
-              accent={exiting.scene.direction.accent}
-              heavy={exitHeavy}
-              exiting
-              exit={exitKind}
-              seed={exiting.scene.index + 1}
-              testIDPrefix="exit-glyph"
+          {/* beat-breath (design spec §9.2 item 10): the lines and their marks
+              are under the camera; the visualizer above and the plates and
+              the clock below are not. */}
+          <BeatBreathCamera
+            active={cameraActive}
+            origin={cameraOrigin}
+            time={time}
+            beat={beatValues}
+            reducedMotion={reducedMotion}
+          >
+          {exiting !== null && exitFurin !== null && exitFurin.thread !== null ? (
+            <FurinThreadMark
+              thread={exitFurin.thread}
+              time={time}
+              startMs={exiting.startedAtMs}
+              leavingMs={exiting.durationMs}
+              ink={inkNow}
+              reducedMotion={reducedMotion}
             />
+          ) : null}
+          {exiting !== null ? (
+            // A furin line leaves at the angle it hung at (a static turn about
+            // its pivot); any other line's Group does nothing.
+            <Group
+              transform={exitFurin?.transform}
+              origin={exitFurin?.pivot}
+              {...({ testID: 'exit-line' } as object)}
+            >
+              <GlyphLayer
+                {...shared}
+                glyphs={exiting.scene.layout.glyphs}
+                fontFor={exitFont}
+                lineStartedAtMs={exiting.startedAtMs}
+                entrance={exiting.scene.direction.entrance}
+                hold={exiting.scene.direction.hold}
+                accent={exiting.scene.direction.accent}
+                heavy={exitHeavy}
+                exiting
+                exit={exitKind}
+                seed={exiting.scene.index + 1}
+                testIDPrefix="exit-glyph"
+              />
+            </Group>
           ) : null}
           {exiting !== null && exitSlashes !== null ? (
             // proof-delete: the slashes over the leaving line, above its glyphs.
@@ -1217,7 +1373,39 @@ export function LyricStage({
                 bar={beat.bar}
                 numeralFont={numeralFont}
               />
-              {lineReveal(
+              {colophon !== null ? (
+                <ColophonMark
+                  key={`colophon-${scene.key}`}
+                  colophon={colophon}
+                  font={gothic(colophon.sizePx)}
+                  time={time}
+                  startMs={lineAnchorMs}
+                  ink={inkNow}
+                  reducedMotion={reducedMotion}
+                />
+              ) : null}
+              {seigaiha !== null ? (
+                <SeigaihaMark
+                  key={`seigaiha-${scene.key}`}
+                  pattern={seigaiha}
+                  time={time}
+                  startMs={lineAnchorMs}
+                  color={scene.direction.accent ? accentNow : inkNow}
+                  opacity={scene.direction.accent ? SEIGAIHA_ACCENT_OPACITY : SEIGAIHA_INK_OPACITY}
+                  reducedMotion={reducedMotion}
+                />
+              ) : null}
+              {furinKey !== null && furinLine !== null && furinLine.thread !== null ? (
+                <FurinThreadMark
+                  key={`thread-${furinKey}`}
+                  thread={furinLine.thread}
+                  time={time}
+                  startMs={lineAnchorMs}
+                  ink={inkNow}
+                  reducedMotion={reducedMotion}
+                />
+              ) : null}
+              {lineReveal(lineSwing(
                 <>
               {!reducedMotion ? (
                 // The beat-head glow of the surge (spec §5): blurred twins of
@@ -1263,7 +1451,7 @@ export function LyricStage({
                 />
               </Group>
                 </>,
-              )}
+              ))}
               {(['prev', 'next'] as const).map((side) => {
                 const context = scene[side];
                 if (context === null) return null;
@@ -1289,6 +1477,7 @@ export function LyricStage({
               })}
             </>
           ) : null}
+          </BeatBreathCamera>
           {unsynced !== null && nameplate !== null && scene !== null ? (
             <>
               {/* The rest of the nameplate (nameplate.ts), beside the title the

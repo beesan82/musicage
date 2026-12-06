@@ -30,8 +30,44 @@ export type LineExit = 'auto' | 'proof-delete' | 'condense';
  * column, horizontal left-aligned and centred top to bottom).
  */
 export type Placement = 'center' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
-export type Hold = 'still' | 'pulse' | 'drift' | 'shake' | 'breathe';
-export type Ornament = 'none' | 'rule' | 'frame' | 'grid' | 'circle' | 'numeral';
+export type Hold =
+  | 'still'
+  | 'pulse'
+  | 'drift'
+  | 'shake'
+  | 'breathe'
+  // Design spec §9.2 (build 15c): the block hangs from a thread and sways
+  // like the paper strip of a wind chime.
+  | 'furin';
+export type Ornament =
+  | 'none'
+  | 'rule'
+  | 'frame'
+  | 'grid'
+  | 'circle'
+  | 'numeral'
+  // Design spec §9.2 (build 15c): a colophon in the corner opposite the
+  // line, the seigaiha wave pattern in the corner farthest from it.
+  | 'colophon'
+  | 'seigaiha';
+/**
+ * A reading set beside its base glyphs (design spec §9.2 item 8). `start` and
+ * `end` are code-point indices into the line's trimmed text, `start`
+ * inclusive and `end` exclusive; `reading` is kana only. The data comes from
+ * the phase 3 direction: the rules never guess a reading. Build 15c carries
+ * the type and its validation only; nothing draws it yet.
+ */
+export interface RubySpan {
+  start: number;
+  end: number;
+  reading: string;
+}
+/**
+ * The camera over the type and its marks (design spec §9.2 item 10).
+ * `beat-breath`: the whole layer breathes a little on the beat. Set alike on
+ * every line of a section (§9.3), never switched line by line.
+ */
+export type Camera = 'none' | 'beat-breath';
 export type Texture = 'paper' | 'grain' | 'void' | 'scan';
 export type TempoFeel = 'still' | 'sway' | 'march' | 'drive';
 
@@ -47,6 +83,10 @@ export interface LineDirection {
   ornament: Ornament;
   placement?: Placement;
   exit?: LineExit;
+  /** Readings for some of the line's glyphs; only on lines with real reading data. */
+  ruby?: RubySpan[];
+  /** Absent reads as `none`. */
+  camera?: Camera;
 }
 
 export interface Palette {

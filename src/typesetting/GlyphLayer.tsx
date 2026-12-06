@@ -120,7 +120,9 @@ function useSettled({
   anchorMs,
   glyphCount,
 }: SettleInput): boolean {
-  const watch = !exiting && !reducedMotion && hold === 'still';
+  // `furin` moves the line as one block (LineParts.tsx `FurinSwing`): its
+  // glyphs rest like those of a `still` line.
+  const watch = !exiting && !reducedMotion && (hold === 'still' || hold === 'furin');
   const entranceKey = `${entrance}|${anchorMs}|${glyphCount}`;
   const [settledKey, setSettledKey] = useState<string | null>(null);
   const settled = (!exiting && reducedMotion) || (watch && settledKey === entranceKey);

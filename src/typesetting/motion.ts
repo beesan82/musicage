@@ -559,7 +559,7 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
     const damp = input.confidence < 0.5 ? 0.25 : 1;
     const phase = derivePhase(input.timeMs, input.nextBeatAtMs, input.periodMs);
     const hold = input.hold;
-    if (input.silent === true && hold !== 'drift') {
+    if (input.silent === true && hold !== 'drift' && hold !== 'furin') {
       // A silent room: the beat-driven holds rest at identity.
     } else if (hold === 'pulse') {
       // The character wave: the pulse reaches each glyph a fraction of a beat
@@ -598,6 +598,9 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
       scale = 1 + BREATHE_SCALE * wave;
       dx = (input.emX ?? 0) * BREATHE_TRACKING_EM * wave;
       dy = (input.emY ?? 0) * BREATHE_TRACKING_EM * wave;
+    } else if (hold === 'furin') {
+      // The stage sways the whole block about its pivot (LineParts.tsx
+      // `FurinSwing`); the glyphs themselves rest.
     } else if (hold === 'drift') {
       const amplitude = 2 + 4 * input.low;
       dx = amplitude * Math.sin(elapsedMs / 1300 + glyphIndex * 1.7 + input.seed);

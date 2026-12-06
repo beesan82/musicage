@@ -32,6 +32,7 @@ import { composeClock, UNRECOGNIZED_IDLE_FACES } from '../idleComposition';
 import { layoutLine, printArea, SIZE_RATIO } from '../layout';
 import { anchoredTime, LyricStage } from '../LyricStage';
 import type { LyricStageProps } from '../LyricStage';
+import { furinAngleDeg, furinArea, FURIN_THREAD_ROOM } from '../lineParts';
 import * as motion from '../motion';
 import { lineArea } from '../Ornaments';
 import {
@@ -2703,5 +2704,196 @@ describe('the build 15c line parts on stage (design spec §9.2)', () => {
     expect(plain.getAllByTestId(/^exit-glyph-/)).toHaveLength(4);
     expect(plain.queryAllByTestId('proof-marks')).toHaveLength(0);
     expect(plain.queryAllByTestId('condense-rule')).toHaveLength(0);
+  });
+
+  // The second half of the first wave: furin, colophon, seigaiha, beat-breath.
+  const textOf = (node: Node) =>
+    textsIn(node)
+      .map((t) => t.props.text as string)
+      .join('');
+  const inPrintArea = (x: number, y: number) =>
+    x >= STAGE_AREA.left - 1e-6 &&
+    x <= STAGE_AREA.right + 1e-6 &&
+    y >= STAGE_AREA.top - 1e-6 &&
+    y <= STAGE_AREA.bottom + 1e-6;
+
+  test('furin: the line’s layers hang in one swinging block, by a thread from the top of the print area', async () => {
+    const song = withLine({ hold: 'furin', orientation: 'vertical' });
+    const view = await render(stageAt(song, 0, 0));
+    // The stage lays a furin line out with room for its thread.
+    const line = song.lines[0]!;
+    const bounds = layoutLine(
+      TEXTS[0]!,
+      line,
+      STAGE_VIEWPORT,
+      jestMeasure,
+      furinArea(lineArea(STAGE_AREA, line, NUMERAL_METRICS)),
+    ).bounds;
+    const swing = view.getByTestId('furin-swing') as unknown as Node;
+    expect(textsIn(swing)).toHaveLength(4);
+    expect(swing.props.origin.x).toBeCloseTo(bounds.x + bounds.width / 2, 6);
+    expect(swing.props.origin.y).toBeCloseTo(bounds.y, 6);
+    const thread = view.getByTestId('furin-thread') as unknown as Node;
+    expect(thread.props.strokeWidth).toBe(1);
+    expect(thread.props.p1.x).toBeCloseTo(bounds.x + bounds.width / 2, 6);
+    expect(thread.props.p1.y).toBeCloseTo(STAGE_AREA.top, 6);
+    expect(thread.props.p2.y).toBeCloseTo(bounds.y, 6);
+    expect(thread.props.p2.y - thread.props.p1.y).toBeGreaterThanOrEqual(FURIN_THREAD_ROOM - 1e-6);
+    // The thread is outside the swinging block: it does not move.
+    expect(swing.queryAll((n) => n.props.testID === 'furin-thread')).toHaveLength(0);
+  });
+
+  test('furin under reduced motion: the block hangs upright, the thread at ink 0.4', async () => {
+    const view = await render(stageAt(withLine({ hold: 'furin', orientation: 'vertical' }), 0, 100, true));
+    const swing = view.getByTestId('furin-swing') as unknown as Node;
+    expect(swing.props.transform.value).toEqual([{ rotate: 0 }]);
+    expect((view.getByTestId('furin-thread') as unknown as Node).props.opacity.value).toBeCloseTo(0.4, 10);
+    expect(view.getAllByTestId(/^glyph-/)).toHaveLength(4);
+  });
+
+  test('furin: the glyphs are handed no motion of their own, and the leaving line keeps the angle it hung at', async () => {
+    const song = withLine({ hold: 'furin', orientation: 'vertical' });
+    const view = await render(stageAt(song, 0, 0));
+    await flushUI();
+    expect(view.queryAllByTestId('furin-thread-leaving')).toHaveLength(0);
+
+    await view.rerender(stageAt(song, 1, 4000));
+    await flushUI();
+    expect(view.getAllByTestId(/^exit-glyph-/)).toHaveLength(4);
+    // The hold began when the 300 ms fade was over; the exit begins at 4000.
+    const exitLine = view.getByTestId('exit-line') as unknown as Node;
+    const expected = (furinAngleDeg(4000 - 300) * Math.PI) / 180;
+    expect(expected).not.toBe(0);
+    expect(exitLine.props.transform[0].rotate).toBeCloseTo(expected, 10);
+    expect(view.getAllByTestId('furin-thread-leaving')).toHaveLength(1);
+    // The next line hangs by a thread of its own.
+    expect(view.getAllByTestId('furin-thread')).toHaveLength(1);
+
+    await act(async () => {
+      jest.advanceTimersByTime(600);
+    });
+    expect(view.queryAllByTestId(/^exit-glyph-/)).toHaveLength(0);
+    expect(view.queryAllByTestId('furin-thread-leaving')).toHaveLength(0);
+  });
+
+  test('a line on another hold neither swings nor hangs, and leaves upright', async () => {
+    const song = withLine({});
+    const view = await render(stageAt(song, 0, 0));
+    expect(view.queryAllByTestId('furin-swing')).toHaveLength(0);
+    expect(view.queryAllByTestId('furin-thread')).toHaveLength(0);
+    await view.rerender(stageAt(song, 1, 4000));
+    expect((view.getByTestId('exit-line') as unknown as Node).props.transform).toBeUndefined();
+    expect(view.queryAllByTestId('furin-thread-leaving')).toHaveLength(0);
+  });
+
+  test('colophon: the line’s number, glyph count and setting, in the corner opposite the line', async () => {
+    const song = withLine({ ornament: 'colophon', placement: 'top-left', orientation: 'horizontal' });
+    const view = await render(stageAt(song, 0, 100, true));
+    const mark = view.getByTestId('ornament-colophon') as unknown as Node;
+    expect(mark.props.opacity).toBe(0.5);
+    expect(textOf(mark)).toBe('No.014字横組・明朝');
+    const xs = 390 * SIZE_RATIO.xs;
+    const texts = textsIn(mark);
+    for (const t of texts) {
+      expect(inPrintArea(t.props.x, t.props.y - xs * 0.88)).toBe(true);
+      expect(inPrintArea(t.props.x + xs, t.props.y + xs * 0.12)).toBe(true);
+      // Printed: every glyph stands (reduced motion types nothing on).
+      expect(t.props.opacity.value).toBe(1);
+      expect(t.props.color.value).toBe(song.palette.ink);
+    }
+    // Bottom right: flush with the right edge, clear of the foot visualizer's band.
+    expect(Math.max(...texts.map((t) => t.props.x + xs))).toBeCloseTo(STAGE_AREA.right, 6);
+    expect(Math.max(...texts.map((t) => t.props.y + xs * 0.12))).toBeCloseTo(
+      STAGE_AREA.bottom - METER_MAX_HEIGHT - 8,
+      6,
+    );
+    await view.unmount();
+
+    // The second displayed line is No. 02, three glyphs.
+    const second = await render(stageAt(song, 1, 100, true));
+    expect(textOf(second.getByTestId('ornament-colophon') as unknown as Node)).toBe('No.023字横組・明朝');
+  });
+
+  test('colophon: typed on from the line’s start, one glyph every 40 ms', async () => {
+    jest.spyOn(performance, 'now').mockReturnValue(10_000);
+    const song = withLine({ ornament: 'colophon', placement: 'top-left', orientation: 'horizontal' });
+    const view = await render(stageAt(song, 0, 10_000));
+    const opacities = textsIn(view.getByTestId('ornament-colophon') as unknown as Node).map(
+      (t) => t.props.opacity.value as number,
+    );
+    expect(opacities).toHaveLength(12);
+    // At the start only the first glyph is there.
+    expect(opacities[0]).toBe(1);
+    expect(opacities.slice(1).every((o) => o === 0)).toBe(true);
+  });
+
+  test('seigaiha: thin scales in the far corner, in the ink (the accent on an accent line)', async () => {
+    const song = withLine({ ornament: 'seigaiha', placement: 'top-left', accent: false });
+    const view = await render(stageAt(song, 0, 100, true));
+    const mark = view.getByTestId('ornament-seigaiha') as unknown as Node;
+    expect(mark.props.opacity).toBe(0.25);
+    const ranks = view.getAllByTestId(/^ornament-seigaiha-rank-/) as unknown as Node[];
+    expect(ranks).toHaveLength(5);
+    for (const rank of ranks) {
+      expect(rank.props.mode).toBe('lines');
+      expect(rank.props.style).toBe('stroke');
+      expect(rank.props.strokeWidth).toBe(1);
+      expect(rank.props.color.value).toBe(song.palette.ink);
+      expect(rank.props.opacity.value).toBe(1);
+      const points = rank.props.points as { x: number; y: number }[];
+      expect(points.length).toBeGreaterThan(0);
+      for (const p of points) expect(inPrintArea(p.x, p.y)).toBe(true);
+      // Bottom right, above the foot visualizer's band.
+      for (const p of points) expect(p.y).toBeLessThanOrEqual(STAGE_AREA.bottom - METER_MAX_HEIGHT - 8 + 1e-6);
+    }
+    await view.unmount();
+
+    const accented = await render(
+      stageAt(withLine({ ornament: 'seigaiha', placement: 'top-left', accent: true }), 0, 100, true),
+    );
+    expect((accented.getByTestId('ornament-seigaiha') as unknown as Node).props.opacity).toBe(0.3);
+    const rank = accented.getByTestId('ornament-seigaiha-rank-0') as unknown as Node;
+    expect(rank.props.color.value).toBe(song.palette.accent);
+  });
+
+  test('a line with another ornament has neither a colophon nor a seigaiha', async () => {
+    const view = await render(stageAt(withLine({ ornament: 'rule' }), 0, 0));
+    expect(view.queryAllByTestId('ornament-colophon')).toHaveLength(0);
+    expect(view.queryAllByTestId('ornament-seigaiha')).toHaveLength(0);
+  });
+
+  test('beat-breath: the lines and their marks are under the camera, about the line’s centre; the visualizer is not', async () => {
+    const song = withLine({ camera: 'beat-breath' });
+    const view = await render(stageAt(song, 0, 0));
+    await flushUI();
+    const camera = view.getByTestId('beat-breath-camera') as unknown as Node;
+    // Host groups only (a glyph's component carries the same testID as its Group).
+    const groupsIn = (node: Node, pattern: RegExp) =>
+      node.queryAll((n) => n.type === 'skGroup' && pattern.test(String(n.props.testID ?? '')));
+    expect(groupsIn(camera, /^glyph-\d/)).toHaveLength(4);
+    const bounds = stageLayout(TEXTS[0]!, song.lines[0]!).bounds;
+    expect(camera.props.origin.x).toBeCloseTo(bounds.x + bounds.width / 2, 6);
+    expect(camera.props.origin.y).toBeCloseTo(bounds.y + bounds.height / 2, 6);
+    expect(camera.queryAll((n) => /^line-band-rule/.test(String(n.props.testID ?? '')))).toHaveLength(0);
+    // No onset yet: there is no pulse to ride, so the layer is at its own size.
+    expect(camera.props.transform.value).toEqual([{ scale: 1 }]);
+
+    // The leaving line stays under the same camera.
+    await view.rerender(stageAt(song, 1, 4000));
+    const after = view.getByTestId('beat-breath-camera') as unknown as Node;
+    expect(groupsIn(after, /^exit-glyph-/)).toHaveLength(4);
+  });
+
+  test('beat-breath: at rest for a line without the camera and under reduced motion', async () => {
+    const plain = await render(stageAt(withLine({}), 0, 0));
+    await flushUI();
+    expect((plain.getByTestId('beat-breath-camera') as unknown as Node).props.transform.value).toEqual([
+      { scale: 1 },
+    ]);
+    await plain.unmount();
+    const reduced = await render(stageAt(withLine({ camera: 'beat-breath' }), 0, 100, true));
+    expect((reduced.getByTestId('beat-breath-camera') as unknown as Node).props.transform.value).toEqual([
+      { scale: 1 },
+    ]);
   });
 });

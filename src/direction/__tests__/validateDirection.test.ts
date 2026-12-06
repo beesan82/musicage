@@ -176,4 +176,91 @@ describe('validateSongDirection', () => {
     expect(validateSongDirection(null, TEXTS)).toBeNull();
     expect(validateSongDirection('x', TEXTS)).toBeNull();
   });
+
+  test('accepts the build 15c hold furin and the ornaments colophon and seigaiha (design spec §9.2)', () => {
+    const input = direction([
+      line({ hold: 'furin' }),
+      line({ ornament: 'colophon', placement: 'top-left' }),
+      line({ ornament: 'seigaiha' }),
+    ]);
+    expect(validateSongDirection(input, TEXTS)).toEqual(input);
+  });
+
+  test('camera is optional; when given it must be none or beat-breath', () => {
+    const input = direction([line({ camera: 'beat-breath' }), line({ camera: 'none' }), line()]);
+    const clean = validateSongDirection(input, TEXTS);
+    expect(clean).toEqual(input);
+    expect('camera' in clean!.lines[2]!).toBe(false);
+    expect(validateSongDirection(direction([line({ camera: 'shake' as never }), line(), line()]), TEXTS)).toBeNull();
+    expect(validateSongDirection(direction([line({ camera: 1 as never }), line(), line()]), TEXTS)).toBeNull();
+  });
+
+  describe('ruby (design spec §9.2 item 8; the type and its validation only)', () => {
+    // TEXTS[0] is ten glyphs: 夜(0) の(1) 底(2) で(3) 灯(4) り(5) を(6) 数(7) え(8) る(9).
+    const rubyOf = (ruby: unknown) =>
+      validateSongDirection(direction([line({ ruby: ruby as never }), line(), line()]), TEXTS)!.lines[0]!;
+
+    test('keeps a ruby whose range is inside the line and whose reading is kana', () => {
+      const ruby = [
+        { start: 0, end: 1, reading: 'よる' },
+        { start: 2, end: 3, reading: 'ソコ' },
+        { start: 4, end: 6, reading: 'あかり' },
+      ];
+      expect(rubyOf(ruby).ruby).toEqual(ruby);
+      // The long-vowel mark is kana too; the last glyph can be covered.
+      expect(rubyOf([{ start: 9, end: 10, reading: 'るー' }]).ruby).toEqual([{ start: 9, end: 10, reading: 'るー' }]);
+    });
+
+    test('drops a ruby that falls outside the line, and keeps the direction', () => {
+      const good = { start: 0, end: 1, reading: 'よる' };
+      for (const bad of [
+        { start: -1, end: 1, reading: 'よる' },
+        { start: 9, end: 11, reading: 'る' },
+        { start: 3, end: 3, reading: 'で' },
+        { start: 5, end: 4, reading: 'り' },
+        { start: 0.5, end: 2, reading: 'よる' },
+        { start: '0', end: 1, reading: 'よる' },
+        { start: 2, end: 3 },
+        null,
+        'よる',
+      ]) {
+        expect(rubyOf([bad, good]).ruby).toEqual([good]);
+      }
+    });
+
+    test('drops a reading that is not kana only', () => {
+      for (const reading of ['夜', 'yoru', 'よ る', 'よる。', '', 'よる1', 7]) {
+        expect('ruby' in rubyOf([{ start: 0, end: 1, reading }])).toBe(false);
+      }
+    });
+
+    test('drops a ruby that overlaps one before it, and returns the rest in reading order', () => {
+      const first = { start: 4, end: 6, reading: 'あかり' };
+      const overlapping = { start: 5, end: 8, reading: 'りをかぞ' };
+      const earlier = { start: 0, end: 1, reading: 'よる' };
+      const touching = { start: 6, end: 7, reading: 'を' };
+      expect(rubyOf([first, overlapping, earlier, touching]).ruby).toEqual([earlier, first, touching]);
+    });
+
+    test('a line left with no ruby carries no field; a ruby that is not a list is none', () => {
+      expect('ruby' in rubyOf([])).toBe(false);
+      expect('ruby' in rubyOf({ start: 0, end: 1, reading: 'よる' })).toBe(false);
+      expect('ruby' in rubyOf('よる')).toBe(false);
+      const plain = validateSongDirection(direction([line(), line(), line()]), TEXTS)!;
+      expect('ruby' in plain.lines[0]!).toBe(false);
+    });
+
+    test('the range is counted on the trimmed text, like the emphasis', () => {
+      const clean = validateSongDirection(
+        direction([line({ emphasis: [], ruby: [{ start: 1, end: 2, reading: 'れ' }] }), line(), line()]),
+        ['  走れ  ', TEXTS[1]!, TEXTS[2]!],
+      )!;
+      expect(clean.lines[0]!.ruby).toEqual([{ start: 1, end: 2, reading: 'れ' }]);
+      const outside = validateSongDirection(
+        direction([line({ emphasis: [], ruby: [{ start: 2, end: 3, reading: 'れ' }] }), line(), line()]),
+        ['  走れ  ', TEXTS[1]!, TEXTS[2]!],
+      )!;
+      expect('ruby' in outside.lines[0]!).toBe(false);
+    });
+  });
 });

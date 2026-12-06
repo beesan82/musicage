@@ -276,3 +276,39 @@ describe('condense', () => {
     expect(at({ entrance: 'fade', elapsedMs: 100 }).scaleX).toBeUndefined();
   });
 });
+
+describe('hold furin (design spec §9.2 item 4)', () => {
+  // The stage sways the whole block (LineParts.tsx `FurinSwing`); the glyphs
+  // themselves rest, whatever the beat, the bands or the room do.
+  test('the glyphs rest at identity once the entrance is over', () => {
+    for (const timeMs of [300, 1000, 2500, 60_000]) {
+      for (const glyphIndex of [0, 2, 4]) {
+        expect(
+          at({
+            entrance: 'fade',
+            hold: 'furin',
+            elapsedMs: timeMs,
+            timeMs,
+            glyphIndex,
+            lastOnsetAtMs: timeMs - 10,
+            nextBeatAtMs: timeMs + 490,
+            periodMs: 500,
+            low: 1,
+            bar: 3,
+          }),
+        ).toEqual(identity);
+      }
+    }
+  });
+
+  test('silence and a low confidence change nothing', () => {
+    const o = { entrance: 'cut', hold: 'furin', elapsedMs: 5000, timeMs: 5000 } as const;
+    expect(at({ ...o, silent: true })).toEqual(identity);
+    expect(at({ ...o, confidence: 0.1 })).toEqual(identity);
+  });
+
+  test('the entrance plays as usual, and a furin line leaves by its entrance’s exit', () => {
+    expect(at({ entrance: 'fade', hold: 'furin', elapsedMs: 150 }).opacity).toBeCloseTo(0.5, 10);
+    expect(at({ entrance: 'fade', hold: 'furin', exiting: true, elapsedMs: 150 }).opacity).toBeCloseTo(0.5, 10);
+  });
+});

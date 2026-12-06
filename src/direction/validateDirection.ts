@@ -1,5 +1,6 @@
 import type { FontKey, FontWeight } from '../typesetting/fonts';
 import type {
+  Camera,
   Entrance,
   Hold,
   LineDirection,
@@ -7,6 +8,7 @@ import type {
   Ornament,
   Palette,
   Placement,
+  RubySpan,
   Size,
   SongDirection,
   TempoFeel,
@@ -40,8 +42,18 @@ const ENTRANCES: readonly Entrance[] = [
 ];
 const EXITS: readonly LineExit[] = ['auto', 'proof-delete', 'condense'];
 const PLACEMENTS: readonly Placement[] = ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe'];
-const ORNAMENTS: readonly Ornament[] = ['none', 'rule', 'frame', 'grid', 'circle', 'numeral'];
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin'];
+const ORNAMENTS: readonly Ornament[] = [
+  'none',
+  'rule',
+  'frame',
+  'grid',
+  'circle',
+  'numeral',
+  'colophon',
+  'seigaiha',
+];
+const CAMERAS: readonly Camera[] = ['none', 'beat-breath'];
 const TEXTURES: readonly Texture[] = ['paper', 'grain', 'void', 'scan'];
 const TEMPO_FEELS: readonly TempoFeel[] = ['still', 'sway', 'march', 'drive'];
 
@@ -49,6 +61,8 @@ const MAX_FONTS = 2;
 const MAX_XL_LINES = 3;
 const MAX_EMPHASIS = 3;
 const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
+/** A ruby reading: hiragana, katakana and the long-vowel mark only. */
+const KANA_ONLY = /^[ぁ-ゖァ-ヺー]+$/;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -58,13 +72,39 @@ function isOneOf<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (list as readonly string[]).includes(v);
 }
 
+/**
+ * The rubies of a line that hold (design spec §9.2 item 8): each a range of
+ * code points inside the line (`start` inclusive, `end` exclusive) with a
+ * kana-only reading, none overlapping one kept before it. A ruby that fails
+ * is dropped, not the direction: a wrong reading must not be printed, and a
+ * line reads well without one. Anything that is not a list gives none.
+ */
+export function cleanRuby(raw: unknown, length: number): RubySpan[] {
+  if (!Array.isArray(raw)) return [];
+  const kept: RubySpan[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const { start, end, reading } = item;
+    if (typeof start !== 'number' || typeof end !== 'number' || typeof reading !== 'string') continue;
+    if (!Number.isInteger(start) || !Number.isInteger(end)) continue;
+    if (start < 0 || end <= start || end > length) continue;
+    if (!KANA_ONLY.test(reading)) continue;
+    if (kept.some((k) => start < k.end && k.start < end)) continue;
+    kept.push({ start, end, reading });
+  }
+  return kept.sort((a, b) => a.start - b.start);
+}
+
 function parseLine(raw: unknown, text: string): LineDirection | null {
   if (!isRecord(raw)) return null;
-  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament, placement, exit } = raw;
+  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament, placement, exit, ruby, camera } =
+    raw;
   // The placement is optional; when given it must be one of the closed set.
   if (placement !== undefined && !isOneOf(PLACEMENTS, placement)) return null;
   // So is the exit (design spec §9.2, build 15c).
   if (exit !== undefined && !isOneOf(EXITS, exit)) return null;
+  // And the camera.
+  if (camera !== undefined && !isOneOf(CAMERAS, camera)) return null;
   if (
     !isOneOf(FONTS, font) ||
     !isOneOf(WEIGHTS, weight) ||
@@ -96,6 +136,13 @@ function parseLine(raw: unknown, text: string): LineDirection | null {
   };
   if (placement !== undefined) line.placement = placement;
   if (exit !== undefined) line.exit = exit;
+  if (camera !== undefined) line.camera = camera;
+  // Rubies are cleaned one by one (the indices are into the trimmed text, as
+  // the stage lays it out); a line left with none carries no field.
+  if (ruby !== undefined) {
+    const rubies = cleanRuby(ruby, [...text.trim()].length);
+    if (rubies.length > 0) line.ruby = rubies;
+  }
   return line;
 }
 

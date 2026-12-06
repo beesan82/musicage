@@ -31,7 +31,7 @@ export const FIXTURE_LRC = `[00:02.00]夜明け前の街
 export const FIXTURE_TRACK: IdleTrack = { title: '仮題', artist: 'MUSICAGE' };
 
 type Spec = Pick<LineDirection, 'font' | 'size' | 'orientation' | 'entrance' | 'hold'> &
-  Partial<Pick<LineDirection, 'emphasis' | 'accent' | 'weight' | 'exit'>>;
+  Partial<Pick<LineDirection, 'emphasis' | 'accent' | 'weight' | 'exit' | 'ornament' | 'placement' | 'camera'>>;
 
 const line = (spec: Spec): LineDirection => ({
   weight: 'regular',
@@ -60,7 +60,12 @@ export const FIXTURE_DIRECTION: SongDirection = {
   lines: [
     // Build 15c line parts (design spec §9.2) are tried on five lines here:
     // kakejiku, condense, track-in, proof-delete and track-out, with the
-    // extended breathe on the lines that already held it.
+    // extended breathe on the lines that already held it. The second half:
+    // furin on line 8 (eight glyphs, vertical), the colophon opposite line 11
+    // (set top-left), the seigaiha with line 14, and the beat-breath camera
+    // over the whole last section (lines 13 to 20), as a section would wear
+    // it. No line carries a ruby: nothing draws one until phase 3 brings
+    // real readings.
     line({ font: 'mincho', size: 'l', orientation: 'vertical', entrance: 'kakejiku', hold: 'still' }),
     line({
       font: 'mincho',
@@ -110,7 +115,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       size: 'l',
       orientation: 'vertical',
       entrance: 'rise',
-      hold: 'drift',
+      hold: 'furin',
       emphasis: [3],
     }),
     line({
@@ -137,6 +142,8 @@ export const FIXTURE_DIRECTION: SongDirection = {
       orientation: 'horizontal',
       entrance: 'track-in',
       hold: 'still',
+      placement: 'top-left',
+      ornament: 'colophon',
     }),
     EMPTY_LINE,
     line({
@@ -147,6 +154,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       entrance: 'cut',
       hold: 'pulse',
       accent: true,
+      camera: 'beat-breath',
     }),
     line({
       font: 'mincho',
@@ -156,6 +164,8 @@ export const FIXTURE_DIRECTION: SongDirection = {
       entrance: 'scatter',
       hold: 'drift',
       emphasis: [0],
+      ornament: 'seigaiha',
+      camera: 'beat-breath',
     }),
     line({
       font: 'gothic-heavy',
@@ -165,6 +175,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       entrance: 'rise',
       hold: 'breathe',
       accent: true,
+      camera: 'beat-breath',
     }),
     line({
       font: 'mincho',
@@ -174,6 +185,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       hold: 'still',
       emphasis: [0, 3],
       exit: 'proof-delete',
+      camera: 'beat-breath',
     }),
     line({
       font: 'mincho',
@@ -182,6 +194,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       orientation: 'vertical',
       entrance: 'fade',
       hold: 'breathe',
+      camera: 'beat-breath',
     }),
     line({
       font: 'gothic-heavy',
@@ -190,8 +203,16 @@ export const FIXTURE_DIRECTION: SongDirection = {
       orientation: 'horizontal',
       entrance: 'cut',
       hold: 'pulse',
+      camera: 'beat-breath',
     }),
-    line({ font: 'mincho', size: 'l', orientation: 'vertical', entrance: 'rise', hold: 'drift' }),
+    line({
+      font: 'mincho',
+      size: 'l',
+      orientation: 'vertical',
+      entrance: 'rise',
+      hold: 'drift',
+      camera: 'beat-breath',
+    }),
     line({
       font: 'mincho',
       weight: 'bold',
@@ -200,6 +221,7 @@ export const FIXTURE_DIRECTION: SongDirection = {
       entrance: 'track-out',
       hold: 'still',
       emphasis: [0],
+      camera: 'beat-breath',
     }),
   ],
 };
