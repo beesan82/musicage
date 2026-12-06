@@ -18,6 +18,7 @@
 import { BACK_OPACITY_MAX } from '../discipline';
 import type { VisualizerBudget, VisualizerPresence } from '../discipline';
 import { bandTarget, clamp01, FLASH_DECAY_MS, follow, FOLLOW_SNAP, followTo, frameDt } from '../follow';
+import { REACH_MAX, reachOf } from '../link';
 
 /** Lines across the print area, one in the middle of each of as many equal columns. */
 export const TATEWAKU_LINES = 6;
@@ -97,10 +98,13 @@ export function tatewakuRise(energyReading: number): number {
 export function tatewakuAmplitude(sway: number, swell: number, pitch: number): number {
   'worklet';
   const p = pitch > 0 ? pitch : 0;
+  // A surge's swell may reach REACH_MAX (build 15d-3, link.ts); the whole
+  // swing is still capped at TATEWAKU_AMP_MAX below, so the budget holds.
+  const s = Number.isFinite(swell) ? (swell < 0 ? 0 : swell > REACH_MAX ? REACH_MAX : swell) : 0;
   const share =
     TATEWAKU_AMP_REST +
     (TATEWAKU_AMP_MAX - TATEWAKU_AMP_BEAT - TATEWAKU_AMP_REST) * clamp01(sway) +
-    TATEWAKU_AMP_BEAT * clamp01(swell);
+    TATEWAKU_AMP_BEAT * s;
   return p * (share > TATEWAKU_AMP_MAX ? TATEWAKU_AMP_MAX : share);
 }
 
@@ -126,10 +130,22 @@ export interface TatewakuFrame {
  * rising slows to a stop: the lines stand as the narrow printed pattern, where
  * they were. The frame's time is capped, so a late frame never jumps the
  * waves.
+ *
+ * Build 15d-3 (link.ts): a surge's `reach` (1 … REACH_MAX) widens a beat's
+ * swell, and a kime landing due this frame (`kime`) is one swell at full
+ * strength whatever the confidence (with sound only).
  */
 export function tatewakuFrame(
   state: { sway: number; swell: number; speed: number; phase: number; onsetSeenAtMs: number },
-  input: { energy: number; onsetAtMs: number; confidence: number; silence: number; gain: number },
+  input: {
+    energy: number;
+    onsetAtMs: number;
+    confidence: number;
+    silence: number;
+    gain: number;
+    reach?: number;
+    kime?: boolean;
+  },
   dtMs: number,
 ): TatewakuFrame {
   'worklet';
@@ -146,9 +162,12 @@ export function tatewakuFrame(
   }
   const onset = Number.isFinite(input.onsetAtMs) && input.onsetAtMs > 0 && input.onsetAtMs > state.onsetSeenAtMs;
   const beat = onset && !silent;
-  let swell = clamp01(state.swell);
-  if (beat) {
-    swell = clamp01(input.confidence / TATEWAKU_BEAT_CONFIDENCE);
+  const reach = reachOf(input.reach);
+  let swell = Number.isFinite(state.swell) ? (state.swell < 0 ? 0 : state.swell > REACH_MAX ? REACH_MAX : state.swell) : 0;
+  if (input.kime === true && !silent) {
+    swell = reach;
+  } else if (beat) {
+    swell = clamp01(input.confidence / TATEWAKU_BEAT_CONFIDENCE) * reach;
   } else if (dt > 0) {
     swell *= Math.exp(-dt / FLASH_DECAY_MS);
     if (swell < FOLLOW_SNAP) swell = 0;

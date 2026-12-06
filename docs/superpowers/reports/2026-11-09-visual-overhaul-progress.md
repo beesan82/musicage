@@ -1169,3 +1169,71 @@
 - fps（55 以上か）: 同期歌詞の舞台で `ring`・`tatewaku`・`landscape`（切り抜き E3 のまま）。
 
 **未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる。呼び出し側が実行する）。追加したテストの期待値は手計算で確かめたが、実行はしていない。Swift と依存の変更は無い。
+
+## ビルド 15d-2: 微細組版（2026-12-06、ブランチ `feat/15d`、f5ca986 の上）
+
+### 前提の食い違い
+
+- 依頼は「15d-1（ディレクター規則の土台）は完了している前提」だったが、`feat/15d` にも他のブランチにも 15d-1 のコミット・作業中の変更は見当たらなかった（`repeatMode`・セクション・キメ行は `src/` に無い）。微細組版は設計書 §9.3 の 6 で「部品ではなく組版エンジンの規則」とされ、セクションやキメ行に依存しないので、15d-1 を待たずに入れた。15d-1 との連動は入れていない。
+- エフェクト検討書（リポジトリ外の `musicage-review/effects-study.md`）は、この環境で読む許可が無く読めなかった。対象は設計書 §9.3 の 6 から特定した。検討書の §5・§7.3 に設計書と違う項目があれば、追って合わせる。
+
+### 実施内容
+
+- 純関数 `src/typesetting/microType.ts`（`microTypeset`）: かなの字送り詰め、助詞の縮小、行頭字の拡大、ラテン文字の拡大と境界の間隔。強調文字は強調の大きさを優先する。判断の詳細は設計書 §9.3 の 6「実装状態」。
+- `layoutLine` に `{ micro: true }` を足した。折り返しと大きさの段は、微細組版を掛けた後の実寸で判定する。省略時は従来と同じ結果。
+- `LyricStage.tsx`: 同期歌詞の主役の行に `micro: true` を渡し、前後行（`contextLine`）にも同じ規則を掛けた。銘板・歌詞カード・時計は掛けない。
+
+### 既存テストの書き換え
+
+- `src/typesetting/__tests__/LyricStage.test.tsx`: 舞台の組みを再現する `stageLayout` と風鈴のテストの `layoutLine` に `{ micro: true }` を足した。前後行の大きさのテストを「全字 xs」から「行頭 1.18・助詞 0.78・ほか xs」に。前後行の外接矩形 `boxOf` を字ごとの大きさで測るようにした。理由: 舞台が微細組版で組むようになった。
+
+### 変更ファイル
+
+- 新規: `src/typesetting/microType.ts`、`src/typesetting/__tests__/microType.test.ts`
+- 変更: `src/typesetting/layout.ts`、`src/typesetting/LyricStage.tsx`、`src/typesetting/__tests__/LyricStage.test.tsx`、設計書（§9.3 の 6 に実装状態）、この節
+
+### 実機で確認すること（15d-2）
+
+- かなが詰まり助詞が小さくなった行が自然に読めるか。誤判定で小さくなった字が目立たないか（助詞を取りこぼす側に倒している）。
+- 縦組みで、詰めたかなが前後の字と重なって見えないか（同梱書体のかなの字面の幅で決まる）。
+- 行頭の字 1.18 倍が、`xl` の行や縦組みの 2 列目と喧嘩しないか。
+- 前後行（xs、不透明度 0.5）で、助詞 0.78 倍が小さすぎて読めなくならないか。
+
+**未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる）。テストの期待値は手計算で確かめただけ。
+
+## ビルド 15d-3: 字と背面の関係づけ（2026-12-06、ブランチ `feat/15d`、15d-2 の作業中の変更の上）
+
+### 前提の食い違い
+
+- 依頼は「15d の第 1 段・第 2 段は完了している前提」で、最後に「15d 全体の完了を記録する」だった。15d-2 はあるが、15d-1（セクション・パレット・`repeatMode`・キメ行）は今も `src/` に無い。15d-3 はキメ行を使うので、設計書 §9.3 の 2 の定義どおりの判定だけを `src/direction/kime.ts` に置いた（15d-1 もこれを使う前提）。15d 全体の完了は記録せず、設計書 §9.3 に「15d-1 は未実装、15d は未完了」と書いた。
+- エフェクト検討書（リポジトリ外の `musicage-review/effects-study.md`）は今回も読む許可が無く読めなかった。§5 の 4 つの芯と accent の案は依頼文の要約から実装した。「accent の割合を上げる」は、閃光の色を墨から accent へ混ぜる割合と読んだ（閃光の回数や面積は変えない）。検討書と違えば合わせて直す。
+
+### 実施内容
+
+- 純関数 `src/visualizer/link.ts`: 関係の強さ（終わりの戻し）、盛り上がりの幅 `surgeReach`、閃光の色の割合 `flashAccentShare`、キメの着地を 1 回だけ取る `kimeSeen` / `takeKime`、曲の終わりの時刻 `songEndingFromMs`、切替を待つかの `handoverDue`。
+- `StageVisualizer.tsx`: 曲のパターンが行の途中で決まったら次の行替わりまで待つ（最長 10 秒）。盛り上がりの幅・キメの着地・舞台の時計を `link` としてパターンに渡す。閃光の色（墨と accent の間）を `accent` の props として渡す。
+- `ripple` / `ring` / `tatewaku` / `landscape`: フレーム関数に `reach` とキメの入力を足した（省略時は従来どおり）。各パターンの上限（輪の速さ、半径の呼吸、振れ幅、加速）は盛り上がりでも越えない側で決め、最悪値の式は変えていない。
+- `LyricStage.tsx`: キメ行（続く場合は最初の行だけ）の着地時刻、曲の終わりの時刻、主役の行のキーを `StageVisualizer` に渡す。
+- `ruleBasedDirector.ts`: `shapesOf` と `Shape` を export した（キメ行の判定で使う。中身は変えていない）。
+- 設計書: 改定履歴、§9.1「字と背面の関係づけ」、`ring`・`tatewaku`・`landscape` の拍の動きの盛り上がりでの上限、§9.3 に 15d の実装状態の表。
+
+### 既存テストの書き換え
+
+- `src/typesetting/__tests__/LyricStage.test.tsx`「the synced stage shows the song’s pattern…」: 同じ行のまま `null` → `bars-bold` にしてすぐ替わる前提だった。行の途中では `bars` のままで、次の行で替わる形に直した。理由: 切替を行替わりに寄せた。
+- `src/visualizer/patterns/__tests__/ring.test.ts`「the radius breathes by 2 % at most…」: 上限を 2% から 2% × 1.35 にした。全幅の呼吸でも円が版面に収まる確認も 1.35 倍で行う。理由: 盛り上がりで呼吸の幅を上げた。
+
+### 変更ファイル
+
+- 新規: `src/visualizer/link.ts`、`src/direction/kime.ts`、`src/visualizer/__tests__/link.test.ts`、`src/direction/__tests__/kime.test.ts`
+- 変更: `src/visualizer/StageVisualizer.tsx`、`src/visualizer/registry.tsx`、`src/visualizer/patternState.ts`、`src/visualizer/patterns/ripple.ts`、`src/visualizer/patterns/RipplePattern.tsx`、`src/visualizer/patterns/ring.ts`、`src/visualizer/patterns/RingPattern.tsx`、`src/visualizer/patterns/tatewaku.ts`、`src/visualizer/patterns/TatewakuPattern.tsx`、`src/visualizer/patterns/landscape.ts`、`src/visualizer/patterns/LandscapePattern.tsx`、`src/direction/ruleBasedDirector.ts`、`src/typesetting/LyricStage.tsx`、`src/typesetting/__tests__/LyricStage.test.tsx`、`src/visualizer/patterns/__tests__/ring.test.ts`、`src/visualizer/patterns/__tests__/tatewaku.test.ts`、設計書、この節
+
+### 実機で確認すること（15d-3）
+
+- 曲のパターンへの切替が、行替わりと同時に始まって見えるか。10 秒の上限で行の途中に替わる曲がどれくらいあるか。
+- 盛り上がりで背面の動きが広がったと分かるか（1.35 倍が弱すぎないか、`ring` の 2.7% が見えるか）。
+- キメ行の着地に背面が応えたと分かるか。キックと重なって見落とさないか。サビの頭でだけ応えるのが少なすぎないか。
+- 閃光の色: ふだんの墨と accent の中間が濁って見えないか。盛り上がりで accent に寄るのが分かるか。
+- 最後の行が去った後、2 秒で素に戻るのが自然か（終わりの判定が早すぎ・遅すぎないか）。
+- fps が 55 を保つか（終わりの間だけ、関係の強さを毎フレーム出し直す）。
+
+**未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる）。テストの期待値は手で追って確かめただけ。

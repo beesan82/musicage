@@ -119,8 +119,8 @@ function peakEmphasis(chars: readonly string[]): number[] {
   return [...new Set(picks.filter((i): i is number => i !== undefined))].sort((a, b) => a - b);
 }
 
-/** What the rules read off one non-empty line before choosing anything. */
-interface Shape {
+/** What the rules read off one non-empty line before choosing anything (kime.ts reads it too). */
+export interface Shape {
   text: string;
   chars: string[];
   /** Sung MIN_ACCENT_REPEATS times or more: chorus-like, accented on every appearance. */
@@ -140,7 +140,7 @@ interface Shown {
   placement: Placement;
 }
 
-function shapesOf(lines: readonly string[]): (Shape | null)[] {
+export function shapesOf(lines: readonly string[]): (Shape | null)[] {
   const counts = new Map<string, number>();
   for (const line of lines) {
     const t = line.trim();

@@ -52,7 +52,14 @@ export interface PatternRendererProps {
   state: PatternState;
   beat: BeatSharedValues;
   ink: SharedValue<string>;
+  /**
+   * The colour a beat's flash is drawn in. StageVisualizer passes the flash's
+   * colour of build 15d-3 (link.ts flashAccentShare: between the ink and the
+   * accent outside a surge, the accent at a full one), not the bare accent.
+   */
   accent: SharedValue<string>;
+  /** The ties to the type (link.ts, build 15d-3); without them a pattern answers the music only. */
+  link?: PatternLink;
   reducedMotion: boolean;
   gain: number;
   /**
@@ -62,6 +69,16 @@ export interface PatternRendererProps {
    */
   presence?: VisualizerPresence;
   testIDPrefix: string;
+}
+
+/** What ties a back pattern to the type (link.ts). */
+export interface PatternLink {
+  /** The beat-driven swing's multiplier, 1 … REACH_MAX (a surge widens it; the song's end lets it go). */
+  reach: SharedValue<number>;
+  /** When the kime line on stage lands, on the stage clock; 0 for none. */
+  kimeAtMs: SharedValue<number>;
+  /** The stage clock (performance.now() basis), to tell when the landing is reached. */
+  time: SharedValue<number>;
 }
 
 export interface PatternRenderer {

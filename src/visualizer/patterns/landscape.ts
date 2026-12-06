@@ -25,7 +25,8 @@
 
 import { BACK_OPACITY_MAX, PLATE_BACK_OPACITY_MAX } from '../discipline';
 import type { VisualizerBudget, VisualizerPresence } from '../discipline';
-import { bandTarget, clamp01, followTo, frameDt, kickAt } from '../follow';
+import { bandTarget, clamp01, followTo, frameDt, KICK_REFRACTORY_MS, kickAt } from '../follow';
+import { REACH_MAX, reachOf } from '../link';
 
 /** Passes per second with sound at the least energy: a contour reaches the foot in 3 s. */
 export const LANDSCAPE_SPEED_MIN = 1 / 3;
@@ -183,7 +184,17 @@ export interface LandscapeFrame {
  */
 export function landscapeFrame(
   state: { speed: number; boost: number; travel: number; onsetSeenAtMs: number; lastKickAtMs: number; started: boolean },
-  input: { energy: number; low: number; onsetAtMs: number; silence: number; gain: number },
+  input: {
+    energy: number;
+    low: number;
+    onsetAtMs: number;
+    silence: number;
+    gain: number;
+    /** A surge's reach (link.ts, 1 … REACH_MAX): widens a kick's push (build 15d-3). */
+    reach?: number;
+    /** A kime landing due this frame, on the stage clock (0 = none): one push, as a kick (build 15d-3). */
+    kimeAtMs?: number;
+  },
   dtMs: number,
 ): LandscapeFrame {
   'worklet';
@@ -206,10 +217,18 @@ export function landscapeFrame(
     }
   }
   const low = bandTarget(input.low, input.silence, input.gain);
-  const kick = kickAt(state.onsetSeenAtMs, input.onsetAtMs, low, input.silence, state.lastKickAtMs);
+  const beatKick = kickAt(state.onsetSeenAtMs, input.onsetAtMs, low, input.silence, state.lastKickAtMs);
+  const kimeAt = input.kimeAtMs ?? 0;
+  const kime =
+    !beatKick &&
+    kimeAt > 0 &&
+    !silent &&
+    (state.lastKickAtMs <= 0 || Math.abs(kimeAt - state.lastKickAtMs) >= KICK_REFRACTORY_MS);
+  const kick = beatKick || kime;
+  const push = LANDSCAPE_KICK_BOOST * reachOf(input.reach);
   let boost = Number.isFinite(state.boost) && state.boost > 0 ? state.boost : 0;
-  if (boost > LANDSCAPE_KICK_BOOST) boost = LANDSCAPE_KICK_BOOST;
-  if (kick) boost = LANDSCAPE_KICK_BOOST;
+  if (boost > LANDSCAPE_KICK_BOOST * REACH_MAX) boost = LANDSCAPE_KICK_BOOST * REACH_MAX;
+  if (kick) boost = push;
   else if (dt > 0) {
     boost *= Math.exp(-dt / LANDSCAPE_BOOST_TAU_MS);
     if (boost < 1e-4) boost = 0;
@@ -222,7 +241,7 @@ export function landscapeFrame(
     boost,
     travel,
     onsetSeenAtMs,
-    lastKickAtMs: kick ? input.onsetAtMs : state.lastKickAtMs,
+    lastKickAtMs: beatKick ? input.onsetAtMs : kime ? kimeAt : state.lastKickAtMs,
     started,
     settled: silent && speed === 0 && boost === 0 && travel === travel0,
   };

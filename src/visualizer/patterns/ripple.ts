@@ -14,7 +14,8 @@
 
 import { BACK_OPACITY_MAX, PLATE_BACK_OPACITY_MAX } from '../discipline';
 import type { VisualizerBudget, VisualizerPresence } from '../discipline';
-import { bandTarget, flashAt, frameDt, kickAt } from '../follow';
+import { bandTarget, flashAt, frameDt, KICK_REFRACTORY_MS, kickAt } from '../follow';
+import { reachOf } from '../link';
 
 export const RIPPLE_MAX_RINGS = 4;
 /** A ring's life, ms: it fades to nothing linearly over it. */
@@ -54,10 +55,15 @@ export function rippleLook(presence: VisualizerPresence = 'standard'): RippleLoo
 /** Fields per ring in the flat table. */
 export const RIPPLE_FIELDS = 4;
 
-/** How fast a ring born now spreads, px/s: the energy's reading over MIN..MAX. */
-export function rippleSpeed(energy: number, silence: number, gain: number): number {
+/**
+ * How fast a ring born now spreads, px/s: the energy's reading over MIN..MAX.
+ * A surge's reach (link.ts, 1 … REACH_MAX) widens the reading, never past
+ * RIPPLE_SPEED_MAX (the budget's speed).
+ */
+export function rippleSpeed(energy: number, silence: number, gain: number, reach?: number): number {
   'worklet';
-  return RIPPLE_SPEED_MIN + (RIPPLE_SPEED_MAX - RIPPLE_SPEED_MIN) * bandTarget(energy, silence, gain);
+  const reading = bandTarget(energy, silence, gain) * reachOf(reach);
+  return RIPPLE_SPEED_MIN + (RIPPLE_SPEED_MAX - RIPPLE_SPEED_MIN) * (reading > 1 ? 1 : reading);
 }
 
 /** A ring's radius `ageMs` after its birth at `speed` px/s. */
@@ -186,18 +192,30 @@ export interface RippleFrame {
  * moves by the frame's time while a ring is alive or one is born. In silence
  * no ring is born, and those alive spread out and fade to the end of their
  * life (a ring frozen mid-way would look broken); then nothing moves.
+ *
+ * A kime landing due this frame (`kimeAtMs`, link.ts kimeSeen; 0 = none)
+ * bears one ring too, as a kick would (build 15d-3), unless the room is
+ * silent or a kick bore one less than KICK_REFRACTORY_MS before: the beat
+ * already answered, and two rings at once would read as two beats.
  */
 export function rippleFrame(
   clock: number,
   rings: readonly number[],
   onsetSeenAtMs: number,
   lastKickAtMs: number,
-  input: { onsetAtMs: number; low: number; silence: number; gain: number },
+  input: { onsetAtMs: number; low: number; silence: number; gain: number; kimeAtMs?: number },
   dtMs: number,
 ): RippleFrame {
   'worklet';
   const low = bandTarget(input.low, input.silence, input.gain);
-  const kick = kickAt(onsetSeenAtMs, input.onsetAtMs, low, input.silence, lastKickAtMs);
+  const beatKick = kickAt(onsetSeenAtMs, input.onsetAtMs, low, input.silence, lastKickAtMs);
+  const kimeAt = input.kimeAtMs ?? 0;
+  const kime =
+    !beatKick &&
+    kimeAt > 0 &&
+    input.silence < 0.5 &&
+    (lastKickAtMs <= 0 || Math.abs(kimeAt - lastKickAtMs) >= KICK_REFRACTORY_MS);
+  const kick = beatKick || kime;
   const alive = rippleAnyAlive(rings, clock);
   const dt = frameDt(dtMs);
   const next = alive ? clock + dt : clock;
@@ -206,7 +224,7 @@ export function rippleFrame(
     clock: next,
     kick,
     onsetSeenAtMs: onset,
-    lastKickAtMs: kick ? input.onsetAtMs : lastKickAtMs,
+    lastKickAtMs: beatKick ? input.onsetAtMs : kime ? kimeAt : lastKickAtMs,
     settled: !alive && !kick,
   };
 }

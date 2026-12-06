@@ -8,6 +8,7 @@ import { useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-
 import { useSafeAreaFrame, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { BeatState } from '../beat/types';
+import { backAnswerLines } from '../direction/kime';
 import { lightHexFor, rgbaOf } from '../direction/palettes';
 import { surgeHighHex } from '../direction/surge';
 import { DEFAULT_PALETTE } from '../direction/types';
@@ -19,6 +20,7 @@ import { IDLE_FOCUS } from '../textures/surfaceModel';
 import type { Uv } from '../textures/surfaceModel';
 import { TextureBackground } from '../textures/TextureBackground';
 import type { CutoutHole } from '../visualizer/cutout';
+import { songEndingFromMs } from '../visualizer/link';
 import { interludeShowsClock } from '../visualizer/patterns';
 import type { VisualizerKey, VisualizerStage } from '../visualizer/patterns';
 import { isDrawable } from '../visualizer/registry';
@@ -32,6 +34,7 @@ import type { GlyphBody } from './GlyphLayer';
 import { captionText, CLOCK_TEXT_FACE, CLOCK_TIME_FACE, composeClock, idleFaces } from './idleComposition';
 import type { IdleComposition, IdleTrack } from './idleComposition';
 import { layoutLine, printArea, SIZE_RATIO } from './layout';
+import { microTypeset } from './microType';
 import type { GlyphMeasure, LineLayout, PlacedGlyph, PrintArea, Viewport } from './layout';
 import { dropHeadMs, ENTRANCE_DURATION_MS, entranceDurationMs, exitDurationMs, TEMPO_FEEL_FACTOR } from './motion';
 import { composeNameplate } from './nameplate';
@@ -252,7 +255,7 @@ function measureWith(fonts: StageFonts, key: FontKey, weight: FontWeight): Glyph
 }
 
 interface ContextRow {
-  glyphs: { char: string; index: number; offset: number }[];
+  glyphs: { char: string; index: number; offset: number; sizePx: number }[];
   /** Advance so far, spaces included. */
   cursor: number;
   /** Up to the end of the row's last glyph. */
@@ -294,7 +297,12 @@ function contextLine(
   const chars = [...text];
   const sizePx = viewport.width * SIZE_RATIO.xs;
   const measure = measureWith(fonts, 'gothic', 'regular');
-  const { ascent, descent } = measure(chars[0]!, sizePx);
+  // Micro typesetting (design spec §9.3 rule 6) as on the line itself; a
+  // context line has no emphasis. The row's height is taken at the largest
+  // size it sets a glyph at, so an enlarged glyph stays inside the block.
+  const micro = microTypeset(chars, () => false);
+  const largest = Math.max(...micro.map((m) => m.scale));
+  const { ascent, descent } = measure(chars[0]!, sizePx * largest);
   const b = main.bounds;
   const ruleSpan = CONTEXT_RULE_WIDTH + CONTEXT_RULE_GAP;
 
@@ -308,9 +316,12 @@ function contextLine(
   // a space before a wrap does not push a right-aligned row off its edge.
   const rows: ContextRow[] = [{ glyphs: [], cursor: 0, width: 0 }];
   chars.forEach((char, index) => {
-    const { advance } = measure(char, sizePx);
+    const { scale, track, leadEm } = micro[index]!;
+    const glyphPx = sizePx * scale;
+    const { advance } = measure(char, glyphPx);
+    const lead = leadEm * sizePx;
     let row = rows[rows.length - 1]!;
-    if (row.cursor > 0 && row.cursor + advance > maxWidth) {
+    if (row.cursor > 0 && row.cursor + lead + advance > maxWidth) {
       row = { glyphs: [], cursor: 0, width: 0 };
       rows.push(row);
     }
@@ -318,9 +329,11 @@ function contextLine(
       if (row.cursor > 0) row.cursor += advance;
       return;
     }
-    row.glyphs.push({ char, index, offset: row.cursor });
-    row.cursor += advance;
-    row.width = row.cursor;
+    const offset = row.cursor > 0 ? row.cursor + lead : 0;
+    row.glyphs.push({ char, index, offset, sizePx: glyphPx });
+    row.cursor = offset + advance * track;
+    // The row ends at its last glyph's full advance, not its tightened one.
+    row.width = offset + advance;
   });
   const pitch = sizePx * CONTEXT_ROW_GAP;
   const blockWidth = Math.max(...rows.map((row) => row.width)) + ruleSpan;
@@ -344,8 +357,8 @@ function contextLine(
   rows.forEach((row, line) => {
     const rowLeft = side === 'prev' ? left + blockWidth - ruleSpan - row.width : left + ruleSpan;
     const baseline = top - ascent + line * pitch;
-    for (const { char, index, offset } of row.glyphs) {
-      glyphs.push({ char, index, x: rowLeft + offset, y: baseline, rotateDeg: 0, sizePx, emphasized: false });
+    for (const { char, index, offset, sizePx: glyphPx } of row.glyphs) {
+      glyphs.push({ char, index, x: rowLeft + offset, y: baseline, rotateDeg: 0, sizePx: glyphPx, emphasized: false });
     }
   });
   const ruleLine = side === 'prev' ? rows.length - 1 : 0;
@@ -587,7 +600,10 @@ export function LyricStage({
     // With the per-glyph geometry of the build 15c line parts, when the
     // direction uses one (lineParts.ts; otherwise the layout as it is).
     const layout = withLineParts(
-      layoutLine(text, direction, viewport, measureWith(fonts, direction.font, direction.weight), inner),
+      // Micro typesetting (design spec §9.3 rule 6) on the synced line only.
+      layoutLine(text, direction, viewport, measureWith(fonts, direction.font, direction.weight), inner, {
+        micro: true,
+      }),
       direction,
       inner,
     );
@@ -1119,6 +1135,33 @@ export function LyricStage({
     if (arrivingHole !== null) list.push(arrivingHole);
     return list;
   }, [arrivingHole, leavingHole, vizStage]);
+  // The type and the back, tied (build 15d-3, visualizer link.ts). The kime
+  // lines the back answers come from the lyrics' text and order only
+  // (direction kime.ts); the answer is due when the line lands (its entrance
+  // is over), read once per line like the cut-out's hole. The song's end is
+  // when the line after the last sung one begins.
+  const backAnswers = useMemo(() => (lines === null ? null : backAnswerLines(lines.map((l) => l.text))), [lines]);
+  const kimeKey =
+    vizStage === 'synced' && scene !== null && scene.key.startsWith('line:') && backAnswers?.[lineIndex] === true
+      ? scene.key
+      : null;
+  const vizKimeAtMs = useMemo(
+    () =>
+      kimeKey === null || scene === null || reducedMotion
+        ? null
+        : (lineLandsAtMs ?? lineStartedAtMs) +
+          entranceDurationMs(scene.direction.entrance, scene.layout.glyphs.length, beatValues.periodMs.value),
+    [beatValues, kimeKey, lineLandsAtMs, lineStartedAtMs, reducedMotion, scene],
+  );
+  const scheduledStartMs = scheduled?.startedAtMs ?? null;
+  const vizEndingFromMs = useMemo(
+    () =>
+      (vizStage === 'synced' || vizStage === 'interlude') && lines !== null && scheduledStartMs !== null
+        ? songEndingFromMs(lines, lineIndex, scheduledStartMs)
+        : null,
+    [lineIndex, lines, scheduledStartMs, vizStage],
+  );
+  const vizLineKey = vizStage === 'synced' && scene !== null ? scene.key : null;
 
   // The second half of the build 15c parts. Each is laid out once per line.
   const lineAnchorMs = lineLandsAtMs ?? lineStartedAtMs;
@@ -1266,6 +1309,9 @@ export function LyricStage({
               area={area}
               lineBounds={vizStage === 'synced' ? (scene?.layout.bounds ?? null) : null}
               holes={holes}
+              lineKey={vizLineKey}
+              kimeAtMs={vizKimeAtMs}
+              endingFromMs={vizEndingFromMs}
               focus={focusTarget}
               viewport={viewport}
               beat={beatValues}

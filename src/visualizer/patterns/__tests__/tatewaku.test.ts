@@ -6,6 +6,7 @@ import {
   STEADY_LIGHT_MAX_255,
   VIZ_GAIN,
 } from '../../discipline';
+import { REACH_MAX } from '../../link';
 import {
   TATEWAKU_AMP_BEAT,
   TATEWAKU_AMP_MAX,
@@ -175,6 +176,20 @@ describe('`tatewaku` 立涌 (design spec §9.1; build 15b step 2, in `curtain`�
     const silent = tatewakuFrame(START, input({ onsetAtMs: 1000, silence: 1 }), 16);
     expect(silent.swell).toBe(0);
     expect(silent.onsetSeenAtMs).toBe(1000);
+  });
+
+  test('15d-3: a surge widens a beat’s swell inside the 0.26 cap; a kime landing is one full swell, with sound only', () => {
+    const surging = tatewakuFrame(START, input({ onsetAtMs: 1000, reach: REACH_MAX }), 16);
+    expect(surging.swell).toBeCloseTo(REACH_MAX, 12);
+    // The wider swell shows at a middling sway, and the whole swing never passes the cap.
+    expect(tatewakuAmplitude(0.3, REACH_MAX, PITCH)).toBeGreaterThan(tatewakuAmplitude(0.3, 1, PITCH));
+    expect(tatewakuAmplitude(1, REACH_MAX, PITCH)).toBeCloseTo(TATEWAKU_AMP_MAX * PITCH, 9);
+    const kime = tatewakuFrame(START, input({ confidence: 0, kime: true }), 16);
+    expect(kime.swell).toBe(1);
+    expect(run(2000, {}, kime).swell).toBe(0);
+    expect(tatewakuFrame(START, input({ kime: true, silence: 1 }), 16).swell).toBe(0);
+    // The light budget is the widest swing's, which the surge does not pass.
+    expect(lightBudgetOf(tatewakuBudget(375, 667), 375, 667).ok).toBe(true);
   });
 
   test('in silence the rising slows to a stop within 1.5 s and the lines settle to the narrow pattern, where they were', () => {

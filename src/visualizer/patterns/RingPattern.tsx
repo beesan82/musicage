@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo } from 'react-native-reanimated';
 
+import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
 import { ringFrame, ringLook, ringPoints } from './ring';
 
@@ -24,15 +25,21 @@ export function RingPattern({
   gain,
   testIDPrefix,
   state,
+  link,
   presence = 'standard',
 }: PatternRendererProps) {
   const look = useMemo(() => ringLook(presence), [presence]);
-  const { low, mid, high, breath, onsetSeenAtMs } = state.ring;
+  const { low, mid, high, breath, onsetSeenAtMs, kimeSeenAtMs } = state.ring;
   const { low: lowBand, mid: midBand, high: highBand, confidence, silence, lastOnsetAtMs } = beat;
+  // The ties to the type (link.ts, build 15d-3): a surge's reach, the kime landing.
+  const reach = link?.reach;
+  const kimeAt = link?.kimeAtMs;
+  const stageTime = link?.time;
 
   const onFrame = useCallback(
     (info: FrameInfo) => {
       'worklet';
+      const kime = takeKime(kimeAt?.value, kimeSeenAtMs, stageTime?.value) > 0;
       const f = ringFrame(
         {
           low: low.value,
@@ -49,6 +56,8 @@ export function RingPattern({
           confidence: confidence.value,
           silence: silence.value,
           gain,
+          reach: reach !== undefined ? reach.value : 1,
+          kime,
         },
         info.timeSincePreviousFrame ?? 0,
       );
@@ -59,7 +68,24 @@ export function RingPattern({
       high.value = f.high;
       breath.value = f.breath;
     },
-    [breath, confidence, gain, high, highBand, lastOnsetAtMs, low, lowBand, mid, midBand, onsetSeenAtMs, silence],
+    [
+      breath,
+      confidence,
+      gain,
+      high,
+      highBand,
+      kimeAt,
+      kimeSeenAtMs,
+      lastOnsetAtMs,
+      low,
+      lowBand,
+      mid,
+      midBand,
+      onsetSeenAtMs,
+      reach,
+      silence,
+      stageTime,
+    ],
   );
   const frame = useFrameCallback(onFrame, !reducedMotion);
   useEffect(() => {

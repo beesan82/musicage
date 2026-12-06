@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
+import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
 import {
   RIPPLE_FIELDS,
@@ -41,11 +42,16 @@ export function RipplePattern({
   gain,
   testIDPrefix,
   state,
+  link,
   presence = 'standard',
 }: PatternRendererProps) {
   const look = useMemo(() => rippleLook(presence), [presence]);
-  const { clock, rings, onsetSeenAtMs, lastKickAtMs } = state.ripple;
+  const { clock, rings, onsetSeenAtMs, lastKickAtMs, kimeSeenAtMs } = state.ripple;
   const { low, energy, silence, lastOnsetAtMs } = beat;
+  // The ties to the type (link.ts, build 15d-3): a surge's reach, the kime landing.
+  const reach = link?.reach;
+  const kimeAt = link?.kimeAtMs;
+  const stageTime = link?.time;
   const vw = viewport.width;
   const vh = viewport.height;
   const left = area?.left ?? 0;
@@ -57,12 +63,13 @@ export function RipplePattern({
     (info: FrameInfo) => {
       'worklet';
       const quiet = silence.value;
+      const kimeAtMs = takeKime(kimeAt?.value, kimeSeenAtMs, stageTime?.value);
       const f = rippleFrame(
         clock.value,
         rings.value,
         onsetSeenAtMs.value,
         lastKickAtMs.value,
-        { onsetAtMs: lastOnsetAtMs.value, low: low.value, silence: quiet, gain },
+        { onsetAtMs: lastOnsetAtMs.value, low: low.value, silence: quiet, gain, kimeAtMs },
         info.timeSincePreviousFrame ?? 0,
       );
       onsetSeenAtMs.value = f.onsetSeenAtMs;
@@ -71,10 +78,37 @@ export function RipplePattern({
       clock.value = f.clock;
       if (f.kick) {
         const c = rippleCentre(focus.value, { width: vw, height: vh }, { left, right, top, bottom });
-        rings.value = rippleBirth(rings.value, f.clock, c.x, c.y, rippleSpeed(energy.value, quiet, gain));
+        rings.value = rippleBirth(
+          rings.value,
+          f.clock,
+          c.x,
+          c.y,
+          rippleSpeed(energy.value, quiet, gain, reach !== undefined ? reach.value : 1),
+        );
       }
     },
-    [bottom, clock, energy, focus, gain, lastKickAtMs, lastOnsetAtMs, left, low, onsetSeenAtMs, right, rings, silence, top, vh, vw],
+    [
+      bottom,
+      clock,
+      energy,
+      focus,
+      gain,
+      kimeAt,
+      kimeSeenAtMs,
+      lastKickAtMs,
+      lastOnsetAtMs,
+      left,
+      low,
+      onsetSeenAtMs,
+      reach,
+      right,
+      rings,
+      silence,
+      stageTime,
+      top,
+      vh,
+      vw,
+    ],
   );
   const frame = useFrameCallback(onFrame, !reducedMotion);
   useEffect(() => {

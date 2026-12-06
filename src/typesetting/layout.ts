@@ -1,4 +1,6 @@
 import type { LineDirection, Placement, Size } from '../direction/types';
+import { microTypeset, PLAIN_GLYPH } from './microType';
+import type { MicroGlyph } from './microType';
 
 // Coordinate convention (canvas pixels, y grows downward):
 // - `x`, `y` on a PlacedGlyph are the glyph's baseline origin, i.e. where Skia's
@@ -20,6 +22,10 @@ import type { LineDirection, Placement, Size } from '../direction/types';
 //   rows are `sizePx · 1.3` apart and the block is centred vertically in the usable area.
 // - A line that needs more than two columns (rows) is retried one size smaller, down
 //   to `xs`, which wraps into as many columns (rows) as it needs.
+// - With `micro` (microType.ts), each glyph is set at its own size (particle
+//   smaller, head and Latin larger), kana advance by less than their cell, and
+//   Latin/Japanese meetings get a small space; vertical cells still centre on
+//   the column. The size step above is judged on the result.
 // - `bounds` is the union of the glyph cells (vertical) or glyph boxes (horizontal).
 // - A direction's `placement` then moves the whole block (glyphs and bounds)
 //   to the centre or a corner of the usable area (`placeBlock`).
@@ -167,6 +173,10 @@ interface Cell {
   space: boolean;
   emphasized: boolean;
   sizePx: number;
+  /** Micro typesetting's advance multiplier (1 without it). */
+  track: number;
+  /** Micro typesetting's space before the glyph, px (0 without it). */
+  lead: number;
   advance: number;
   ascent: number;
   descent: number;
@@ -187,17 +197,30 @@ interface Box {
 
 const ZERO_BOUNDS: Box = { x: 0, y: 0, width: 0, height: 0 };
 
+export interface LayoutOptions {
+  /**
+   * Micro typesetting (design spec §9.3 rule 6, microType.ts). Only the
+   * synced lyric stage's line asks for it; the nameplate, the lyric sheet and
+   * the clock have their own fitting rules and leave it off. Wrapping and the
+   * size step are judged on the glyphs as micro typesetting sets them.
+   */
+  micro?: boolean;
+}
+
 export function layoutLine(
   text: string,
   direction: LineDirection,
   viewport: Viewport,
   measure: GlyphMeasure,
   area: PrintArea,
+  options: LayoutOptions = {},
 ): LineLayout {
   const chars = [...text.trim()];
+  const emphasis = new Set(direction.emphasis);
+  const micro = options.micro === true ? microTypeset(chars, (i) => emphasis.has(i)) : null;
   let step = SIZE_ORDER.indexOf(direction.size);
   for (;;) {
-    const layout = layoutAtSize(chars, direction, viewport, measure, area, step);
+    const layout = layoutAtSize(chars, direction, viewport, measure, area, step, micro);
     if (layout.columns <= MAX_WRAPPED_LINES || step === 0) return placeBlock(layout, direction.placement, area);
     step -= 1;
   }
@@ -234,14 +257,25 @@ function layoutAtSize(
   measure: GlyphMeasure,
   area: PrintArea,
   step: number,
+  micro: MicroGlyph[] | null,
 ): LineLayout {
   const sizePx = viewport.width * SIZE_RATIO[SIZE_ORDER[step]!];
   const emphasisPx = viewport.width * SIZE_RATIO[SIZE_ORDER[Math.min(step + 1, SIZE_ORDER.length - 1)]!];
   const emphasis = new Set(direction.emphasis);
   const cells = chars.map((char, index): Cell => {
     const emphasized = emphasis.has(index);
-    const cellPx = emphasized ? emphasisPx : sizePx;
-    return { char, index, space: /\s/.test(char), emphasized, sizePx: cellPx, ...measure(char, cellPx) };
+    const { scale, track, leadEm } = micro?.[index] ?? PLAIN_GLYPH;
+    const cellPx = emphasized ? emphasisPx : sizePx * scale;
+    return {
+      char,
+      index,
+      space: /\s/.test(char),
+      emphasized,
+      sizePx: cellPx,
+      track,
+      lead: leadEm * sizePx,
+      ...measure(char, cellPx),
+    };
   });
   if (!cells.some((c) => !c.space)) return { glyphs: [], sizePx, bounds: ZERO_BOUNDS, columns: 0 };
 
@@ -301,13 +335,16 @@ export function verticalOrigin(
 // Greedy wrap: a cell that would overflow `limit` starts the next line. Spaces keep
 // their extent but are not returned, and a space that lands at the start of a
 // wrapped line is dropped so lines never begin with blank space.
+// With micro typesetting a cell moves the cursor on by its tightened extent
+// (`extent · track`) after its `lead`, but must fit whole (`lead + extent`)
+// to stay on the line; a lead that would open a wrapped line is dropped.
 function wrap(cells: Cell[], extentOf: (cell: Cell) => number, limit: number): Slot[] {
   const slots: Slot[] = [];
   let line = 0;
   let cursor = 0;
   for (const cell of cells) {
     const extent = extentOf(cell);
-    if (cursor > 0 && cursor + extent > limit + EPSILON) {
+    if (cursor > 0 && cursor + cell.lead + extent > limit + EPSILON) {
       line += 1;
       cursor = 0;
     }
@@ -315,8 +352,9 @@ function wrap(cells: Cell[], extentOf: (cell: Cell) => number, limit: number): S
       if (cursor > 0) cursor += extent;
       continue;
     }
-    slots.push({ cell, line, offset: cursor });
-    cursor += extent;
+    const offset = cursor > 0 ? cursor + cell.lead : 0;
+    slots.push({ cell, line, offset });
+    cursor = offset + extent * cell.track;
   }
   return slots;
 }

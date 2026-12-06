@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
+import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
 import { TATEWAKU_LINES, tatewakuFrame, tatewakuLinePoints, tatewakuLook } from './tatewaku';
 import type { Area } from './tatewaku';
@@ -24,15 +25,21 @@ export function TatewakuPattern({
   gain,
   testIDPrefix,
   state,
+  link,
   presence = 'standard',
 }: PatternRendererProps) {
   const look = useMemo(() => tatewakuLook(presence), [presence]);
-  const { sway, swell, speed, phase, onsetSeenAtMs } = state.tatewaku;
+  const { sway, swell, speed, phase, onsetSeenAtMs, kimeSeenAtMs } = state.tatewaku;
   const { energy, confidence, silence, lastOnsetAtMs } = beat;
+  // The ties to the type (link.ts, build 15d-3): a surge's reach, the kime landing.
+  const reach = link?.reach;
+  const kimeAt = link?.kimeAtMs;
+  const stageTime = link?.time;
 
   const onFrame = useCallback(
     (info: FrameInfo) => {
       'worklet';
+      const kime = takeKime(kimeAt?.value, kimeSeenAtMs, stageTime?.value) > 0;
       const f = tatewakuFrame(
         {
           sway: sway.value,
@@ -47,6 +54,8 @@ export function TatewakuPattern({
           confidence: confidence.value,
           silence: silence.value,
           gain,
+          reach: reach !== undefined ? reach.value : 1,
+          kime,
         },
         info.timeSincePreviousFrame ?? 0,
       );
@@ -57,7 +66,22 @@ export function TatewakuPattern({
       speed.value = f.speed;
       phase.value = f.phase;
     },
-    [confidence, energy, gain, lastOnsetAtMs, onsetSeenAtMs, phase, silence, speed, sway, swell],
+    [
+      confidence,
+      energy,
+      gain,
+      kimeAt,
+      kimeSeenAtMs,
+      lastOnsetAtMs,
+      onsetSeenAtMs,
+      phase,
+      reach,
+      silence,
+      speed,
+      stageTime,
+      sway,
+      swell,
+    ],
   );
   const frame = useFrameCallback(onFrame, !reducedMotion);
   useEffect(() => {

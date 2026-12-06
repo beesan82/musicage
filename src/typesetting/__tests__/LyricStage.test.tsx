@@ -16,6 +16,7 @@ import { IDLE_FOCUS } from '../../textures/surfaceModel';
 import * as textureBackground from '../../textures/TextureBackground';
 import { dropDip, hexToRgb01 } from '../../textures/textureShader';
 import { VIZ_GAIN } from '../../visualizer/discipline';
+import { HANDOVER_WAIT_MAX_MS, REACH_MAX } from '../../visualizer/link';
 import { PATTERN_RENDERERS } from '../../visualizer/registry';
 import type { PatternRendererProps } from '../../visualizer/registry';
 import {
@@ -30,6 +31,7 @@ import * as fonts from '../fonts';
 import * as idleComposition from '../idleComposition';
 import { composeClock, UNRECOGNIZED_IDLE_FACES } from '../idleComposition';
 import { layoutLine, printArea, SIZE_RATIO } from '../layout';
+import { HEAD_SCALE, PARTICLE_SCALE } from '../microType';
 import { anchoredTime, LyricStage } from '../LyricStage';
 import type { LyricStageProps } from '../LyricStage';
 import { furinAngleDeg, furinArea, FURIN_THREAD_ROOM } from '../lineParts';
@@ -41,6 +43,7 @@ import {
   PLAIN_BODY_FADE_MS,
   PLAIN_EXIT_MS,
 } from '../plainSheet';
+import { surgeAccent } from '../surgeColors';
 import type { BeatSharedValues } from '../useBeatSharedValues';
 
 const METRICS = {
@@ -113,8 +116,9 @@ const STAGE_VIEWPORT = { width: 390, height: 844, insetTop: 47, insetBottom: 34 
 const jestMeasure = (_char: string, sizePx: number) => ({ advance: sizePx, ascent: -sizePx * 0.88, descent: sizePx * 0.12 });
 const STAGE_AREA = printArea(STAGE_VIEWPORT, -390 * 0.045 * 0.88);
 const NUMERAL_METRICS = { ascent: -390 * 0.06 * 0.88, descent: 390 * 0.06 * 0.12 };
+// The synced line is set with micro typesetting (design spec §9.3 rule 6).
 const stageLayout = (text: string, line: SongDirection['lines'][number]) =>
-  layoutLine(text, line, STAGE_VIEWPORT, jestMeasure, lineArea(STAGE_AREA, line, NUMERAL_METRICS));
+  layoutLine(text, line, STAGE_VIEWPORT, jestMeasure, lineArea(STAGE_AREA, line, NUMERAL_METRICS), { micro: true });
 // The idle clock's wall time in the tests that read it: a Sunday, half a
 // second into 09:05:07 (local time), so the next tick is 500 ms (+ slack) away.
 const CLOCK_NOW = new Date(2026, 10, 8, 9, 5, 7, 500);
@@ -446,9 +450,12 @@ test('renders the previous and next lines small and faint, and hides them for an
   expect(next.props.opacity).toBe(0.5);
   expect(textsIn(prev).map((n) => n.props.text)).toEqual([...'夜の底で']);
   expect(textsIn(next).map((n) => n.props.text)).toEqual([...'走れ！']);
-  // Context lines are gothic xs: 0.045 of the 390px-wide viewport, never enlarged for emphasis.
-  const sizes = [...textsIn(prev), ...textsIn(next)].map((n) => n.props.font.getSize());
-  expect(new Set(sizes)).toEqual(new Set([390 * 0.045]));
+  // Context lines are gothic xs: 0.045 of the 390px-wide viewport, never enlarged for emphasis,
+  // with micro typesetting (design spec §9.3 rule 6): head glyph 1.18, particles 0.78.
+  const sizeOf = (n: Node) => n.props.font.getSize() as number;
+  const XS = 390 * 0.045;
+  expect(textsIn(prev).map(sizeOf)).toEqual([XS * HEAD_SCALE, XS * PARTICLE_SCALE, XS, XS * PARTICLE_SCALE]);
+  expect(textsIn(next).map(sizeOf)).toEqual([XS * HEAD_SCALE, XS, XS]);
   await middle.unmount();
 
   const first = await renderStage({ source: synced(texts, 0, threeDirection), beat, nowMonotonicMs: 100 });
@@ -467,7 +474,6 @@ test('hides a context line whose neighbour text is empty', async () => {
 });
 
 describe('context lines beside the line on stage (visual overhaul spec §3c.3)', () => {
-  const XS = 390 * 0.045;
   const AREA = STAGE_AREA;
   // Fictional lines; the middle one is on stage.
   const texts = ['遠い灯の下で', '窓のむこうに朝を数えている', '名前のない歌'];
@@ -480,13 +486,18 @@ describe('context lines beside the line on stage (visual overhaul spec §3c.3)',
       lines: base.lines.map((line) => ({ ...line, size: 'm' as const, emphasis: [], placement: undefined, ...overrides })),
     };
   };
+  // Each glyph at its own size (micro typesetting sets some above or below xs).
   const boxOf = (node: Node) => {
-    const glyphs = textsIn(node).map((n) => ({ x: n.props.x as number, y: n.props.y as number }));
+    const glyphs = textsIn(node).map((n) => ({
+      x: n.props.x as number,
+      y: n.props.y as number,
+      size: n.props.font.getSize() as number,
+    }));
     return {
       left: Math.min(...glyphs.map((g) => g.x)),
-      right: Math.max(...glyphs.map((g) => g.x + XS)),
-      top: Math.min(...glyphs.map((g) => g.y - XS * 0.88)),
-      bottom: Math.max(...glyphs.map((g) => g.y + XS * 0.12)),
+      right: Math.max(...glyphs.map((g) => g.x + g.size)),
+      top: Math.min(...glyphs.map((g) => g.y - g.size * 0.88)),
+      bottom: Math.max(...glyphs.map((g) => g.y + g.size * 0.12)),
     };
   };
   const ruleOf = (view: Awaited<ReturnType<typeof renderStage>>, side: 'prev' | 'next') =>
@@ -2389,9 +2400,88 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
       expect(rect.y + rect.height).toBeCloseTo(STAGE_AREA.bottom, 6);
     }
 
+    // Build 15d-3: chosen mid-line, the song's pattern waits for the next line.
     await view.rerender(at(withPattern(synced(TEXTS, 0), 'bars-bold')));
+    expect(view.getByTestId('pattern-line-band-rule-bars')).toBeTruthy();
+    await view.rerender(at(withPattern(synced(TEXTS, 1), 'bars-bold')));
     expect(view.getByTestId('pattern-line-band-rule-bars-bold')).toBeTruthy();
     expect(view.getAllByTestId(/^line-band-rule-/)).toHaveLength(METER_BOLD_RULE_COUNT);
+  });
+
+  // Build 15d-3 (visualizer link.ts): the type and the back, tied.
+  test('15d-3: chosen mid-line, the song’s pattern hands over on the next line, or when the wait is over', async () => {
+    const texts = ['夜の底で', '灯をさがす', '窓をあける'];
+    const view = await render(at(withPattern(synced(texts, 0), null)));
+    await view.rerender(at(withPattern(synced(texts, 0), 'bars-bold')));
+    expect(view.getByTestId('pattern-line-band-rule-bars')).toBeTruthy();
+    expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
+    // The next line: the crossfade starts there.
+    await view.rerender(at(withPattern(synced(texts, 1), 'bars-bold')));
+    expect(view.getByTestId('pattern-line-band-rule-bars-bold')).toBeTruthy();
+    expect(view.getAllByTestId(/^leaving-line-band-rule-/)).toHaveLength(METER_RULE_COUNT);
+
+    // A line that does not change: the pattern takes the stage after HANDOVER_WAIT_MAX_MS.
+    const long = await render(at(withPattern(synced(texts, 0), null)));
+    await long.rerender(at(withPattern(synced(texts, 0), 'bars-bold')));
+    expect(long.getByTestId('pattern-line-band-rule-bars')).toBeTruthy();
+    nowSpy.mockReturnValue(10_000 + HANDOVER_WAIT_MAX_MS);
+    await act(async () => {
+      jest.advanceTimersByTime(HANDOVER_WAIT_MAX_MS + 100);
+    });
+    expect(long.getByTestId('pattern-line-band-rule-bars-bold')).toBeTruthy();
+  });
+
+  test('15d-3: off the synced stage the song’s pattern does not wait (the nameplate has no line)', async () => {
+    const view = await render(at(nameplate(null)));
+    await view.rerender(at(nameplate('bars-bold')));
+    expect(view.getByTestId('pattern-band-rule-bars-bold')).toBeTruthy();
+  });
+
+  test('15d-3: a back pattern is tied to the type; the kime line that opens a run is answered, the next is not', async () => {
+    const Back = jest.fn((_props: PatternRendererProps) => null);
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    // 「走れ！」 is a kime line (it ends in an exclamation mark); so is 「もう一度！」 after it, which keeps still.
+    const texts = ['夜の底で', '走れ！', 'もう一度！', '窓をあける'];
+    // Each line begins at 5 s on the stage clock, so a landing is never 0 (0 means none).
+    const from = (index: number) => {
+      const source = synced(texts, index) as Extract<LyricStageProps['source'], { kind: 'synced' }>;
+      return withPattern({ ...source, scheduled: { ...source.scheduled, startedAtMs: 5000 } }, 'ripple');
+    };
+    const view = await render(at(from(0)));
+    const first = Back.mock.calls.at(-1)![0];
+    expect(first.link).toBeDefined();
+    expect(first.link!.kimeAtMs.value).toBe(0);
+    expect(first.link!.reach.value).toBe(1);
+    // Outside a surge the flash is between the ink and the accent: neither of them.
+    const palette = directSongByRules(texts, 's').palette;
+    expect(first.accent.value).not.toBe(palette.accent);
+    expect(first.accent.value).not.toBe(first.ink.value);
+    await view.rerender(at(from(1)));
+    // The landing: the line's start plus its entrance.
+    expect(Back.mock.calls.at(-1)![0].link!.kimeAtMs.value).toBeGreaterThanOrEqual(5000);
+    await view.rerender(at(from(2)));
+    expect(Back.mock.calls.at(-1)![0].link!.kimeAtMs.value).toBe(0);
+    await view.rerender(at(from(3)));
+    expect(Back.mock.calls.at(-1)![0].link!.kimeAtMs.value).toBe(0);
+  });
+
+  test('15d-3: a surge widens the back’s reach and turns the flash to the accent; at the song’s end both let go', async () => {
+    const Back = jest.fn((_props: PatternRendererProps) => null);
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const texts = ['夜の底で', '走れ！', ''];
+    beatValues.surge.value = 1;
+    try {
+      await render(at(withPattern(synced(texts, 0), 'ripple')));
+      const props = Back.mock.calls.at(-1)![0];
+      expect(props.link!.reach.value).toBeCloseTo(REACH_MAX, 9);
+      // At a full surge the flash is the stage's accent itself.
+      expect(props.accent.value).toBe(surgeAccent(directSongByRules(texts, 's').palette, 1));
+      // The trailing blank line began at 0 and the stage clock is at 10 s, past LINK_RETURN_MS.
+      await render(at({ ...withPattern(synced(texts, 2), 'ripple'), interlude: true } as LyricStageProps['source']));
+      expect(Back.mock.calls.at(-1)![0].link!.reach.value).toBeCloseTo(1, 9);
+    } finally {
+      beatValues.surge.value = 0;
+    }
   });
 
   test('a back pattern on the synced stage (registered as build 15b will) is dimmed to 0.6 and kept 16 px clear of the line', async () => {
@@ -2728,6 +2818,7 @@ describe('the build 15c line parts on stage (design spec §9.2)', () => {
       STAGE_VIEWPORT,
       jestMeasure,
       furinArea(lineArea(STAGE_AREA, line, NUMERAL_METRICS)),
+      { micro: true },
     ).bounds;
     const swing = view.getByTestId('furin-swing') as unknown as Node;
     expect(textsIn(swing)).toHaveLength(4);

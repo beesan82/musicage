@@ -35,6 +35,8 @@ export interface RippleState {
   /** The engine's onset seen by the last frame (a kick is a new one). */
   onsetSeenAtMs: SharedValue<number>;
   lastKickAtMs: SharedValue<number>;
+  /** The kime landing this pattern has dealt with (link.ts kimeSeen), stage clock. */
+  kimeSeenAtMs: SharedValue<number>;
 }
 
 export interface LandscapeState {
@@ -48,6 +50,7 @@ export interface LandscapeState {
   lastKickAtMs: SharedValue<number>;
   /** Whether the first frame with sound has set the speed (it starts at its base, not from 0). */
   started: SharedValue<boolean>;
+  kimeSeenAtMs: SharedValue<number>;
 }
 
 export interface RingState {
@@ -58,6 +61,7 @@ export interface RingState {
   /** The beat's breath, 0..1. */
   breath: SharedValue<number>;
   onsetSeenAtMs: SharedValue<number>;
+  kimeSeenAtMs: SharedValue<number>;
 }
 
 export interface TatewakuState {
@@ -70,6 +74,7 @@ export interface TatewakuState {
   /** How far the waves have risen, in waves, 0..1. */
   phase: SharedValue<number>;
   onsetSeenAtMs: SharedValue<number>;
+  kimeSeenAtMs: SharedValue<number>;
 }
 
 export interface PatternState {
@@ -112,6 +117,10 @@ export function usePatternState(): PatternState {
   const tateSpeed = useSharedValue(0);
   const tatePhase = useSharedValue(0);
   const tateOnset = useSharedValue(0);
+  const rippleKime = useSharedValue(0);
+  const landKime = useSharedValue(0);
+  const ringKime = useSharedValue(0);
+  const tateKime = useSharedValue(0);
   return useMemo(
     () => ({
       wave: {
@@ -121,7 +130,13 @@ export function usePatternState(): PatternState {
         history: waveHistory,
         settled: waveSettled,
       },
-      ripple: { clock: rippleClock, rings: rippleRings, onsetSeenAtMs: rippleOnset, lastKickAtMs: rippleKick },
+      ripple: {
+        clock: rippleClock,
+        rings: rippleRings,
+        onsetSeenAtMs: rippleOnset,
+        lastKickAtMs: rippleKick,
+        kimeSeenAtMs: rippleKime,
+      },
       landscape: {
         speed: landSpeed,
         boost: landBoost,
@@ -129,17 +144,30 @@ export function usePatternState(): PatternState {
         onsetSeenAtMs: landOnset,
         lastKickAtMs: landKick,
         started: landStarted,
+        kimeSeenAtMs: landKime,
       },
-      ring: { low: ringLow, mid: ringMid, high: ringHigh, breath: ringBreath, onsetSeenAtMs: ringOnset },
+      ring: {
+        low: ringLow,
+        mid: ringMid,
+        high: ringHigh,
+        breath: ringBreath,
+        onsetSeenAtMs: ringOnset,
+        kimeSeenAtMs: ringKime,
+      },
       tatewaku: {
         sway: tateSway,
         swell: tateSwell,
         speed: tateSpeed,
         phase: tatePhase,
         onsetSeenAtMs: tateOnset,
+        kimeSeenAtMs: tateKime,
       },
     }),
     [
+      landKime,
+      rippleKime,
+      ringKime,
+      tateKime,
       ringBreath,
       ringHigh,
       ringLow,

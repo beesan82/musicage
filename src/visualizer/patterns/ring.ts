@@ -14,6 +14,7 @@ import { meterBandAt, meterShape } from '../../typesetting/bandMeter';
 import { BACK_OPACITY_MAX, PLATE_BACK_OPACITY_MAX } from '../discipline';
 import type { VisualizerBudget, VisualizerPresence } from '../discipline';
 import { bandTarget, clamp01, FLASH_DECAY_MS, follow, FOLLOW_SNAP, frameDt } from '../follow';
+import { REACH_MAX, reachOf } from '../link';
 
 /** Rules on the circle: half on each side. */
 export const RING_RULES = 64;
@@ -64,10 +65,16 @@ export function ringSize(area: Area): number {
   return size > 0 ? size : 0;
 }
 
-/** The circle's radius for a breath 0..1: RING_RADIUS × size, at most RING_BREATH wider. */
+/**
+ * The circle's radius for a breath 0..REACH_MAX: RING_RADIUS × size, at most
+ * RING_BREATH wider on an ordinary beat, and up to REACH_MAX times that in a
+ * surge (build 15d-3, link.ts). The rules' lengths do not depend on it, so
+ * the light budget does not either.
+ */
 export function ringRadius(size: number, breath: number): number {
   'worklet';
-  return RING_RADIUS * (size > 0 ? size : 0) * (1 + RING_BREATH * clamp01(breath));
+  const b = Number.isFinite(breath) ? (breath < 0 ? 0 : breath > REACH_MAX ? REACH_MAX : breath) : 0;
+  return RING_RADIUS * (size > 0 ? size : 0) * (1 + RING_BREATH * b);
 }
 
 /** A rule's length for its band reading 0..1 and its shape factor: RING_BASE … RING_REACH × size. */
@@ -109,6 +116,10 @@ export interface RingFrame {
  * barely breathes); the breath then decays with the beat flash's time
  * constant. In silence everything comes to rest: the rules at their base, no
  * breath.
+ *
+ * Build 15d-3 (link.ts): a surge's `reach` (1 … REACH_MAX) widens a beat's
+ * breath, and a kime landing due this frame (`kime`) is one breath at full
+ * strength whatever the confidence (with sound only).
  */
 export function ringFrame(
   state: { low: number; mid: number; high: number; breath: number; onsetSeenAtMs: number },
@@ -120,6 +131,8 @@ export function ringFrame(
     confidence: number;
     silence: number;
     gain: number;
+    reach?: number;
+    kime?: boolean;
   },
   dtMs: number,
 ): RingFrame {
@@ -129,10 +142,14 @@ export function ringFrame(
   const mid = follow(state.mid, bandTarget(input.mid, input.silence, input.gain), dt, RING_TAU_MS);
   const high = follow(state.high, bandTarget(input.high, input.silence, input.gain), dt, RING_TAU_MS);
   const onset = Number.isFinite(input.onsetAtMs) && input.onsetAtMs > 0 && input.onsetAtMs > state.onsetSeenAtMs;
-  const beat = onset && input.silence < 0.5;
-  let breath = clamp01(state.breath);
-  if (beat) {
-    breath = clamp01(input.confidence / RING_BREATH_CONFIDENCE);
+  const sound = input.silence < 0.5;
+  const beat = onset && sound;
+  const reach = reachOf(input.reach);
+  let breath = Number.isFinite(state.breath) ? (state.breath < 0 ? 0 : state.breath > REACH_MAX ? REACH_MAX : state.breath) : 0;
+  if (input.kime === true && sound) {
+    breath = reach;
+  } else if (beat) {
+    breath = clamp01(input.confidence / RING_BREATH_CONFIDENCE) * reach;
   } else if (dt > 0) {
     breath *= Math.exp(-dt / FLASH_DECAY_MS);
     if (breath < FOLLOW_SNAP) breath = 0;

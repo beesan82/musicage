@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
+import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
 import {
   LANDSCAPE_CONTOURS,
@@ -41,15 +42,21 @@ export function LandscapePattern({
   gain,
   testIDPrefix,
   state,
+  link,
   presence = 'standard',
 }: PatternRendererProps) {
   const look = useMemo(() => landscapeLook(presence), [presence]);
-  const { speed, boost, travel, onsetSeenAtMs, lastKickAtMs, started } = state.landscape;
+  const { speed, boost, travel, onsetSeenAtMs, lastKickAtMs, started, kimeSeenAtMs } = state.landscape;
   const { energy, low, silence, lastOnsetAtMs } = beat;
+  // The ties to the type (link.ts, build 15d-3): a surge's reach, the kime landing.
+  const reach = link?.reach;
+  const kimeAt = link?.kimeAtMs;
+  const stageTime = link?.time;
 
   const onFrame = useCallback(
     (info: FrameInfo) => {
       'worklet';
+      const kimeAtMs = takeKime(kimeAt?.value, kimeSeenAtMs, stageTime?.value);
       const f = landscapeFrame(
         {
           speed: speed.value,
@@ -59,7 +66,15 @@ export function LandscapePattern({
           lastKickAtMs: lastKickAtMs.value,
           started: started.value,
         },
-        { energy: energy.value, low: low.value, onsetAtMs: lastOnsetAtMs.value, silence: silence.value, gain },
+        {
+          energy: energy.value,
+          low: low.value,
+          onsetAtMs: lastOnsetAtMs.value,
+          silence: silence.value,
+          gain,
+          reach: reach !== undefined ? reach.value : 1,
+          kimeAtMs,
+        },
         info.timeSincePreviousFrame ?? 0,
       );
       onsetSeenAtMs.value = f.onsetSeenAtMs;
@@ -70,7 +85,23 @@ export function LandscapePattern({
       lastKickAtMs.value = f.lastKickAtMs;
       started.value = f.started;
     },
-    [boost, energy, gain, lastKickAtMs, lastOnsetAtMs, low, onsetSeenAtMs, silence, speed, started, travel],
+    [
+      boost,
+      energy,
+      gain,
+      kimeAt,
+      kimeSeenAtMs,
+      lastKickAtMs,
+      lastOnsetAtMs,
+      low,
+      onsetSeenAtMs,
+      reach,
+      silence,
+      speed,
+      stageTime,
+      started,
+      travel,
+    ],
   );
   const frame = useFrameCallback(onFrame, !reducedMotion);
   useEffect(() => {

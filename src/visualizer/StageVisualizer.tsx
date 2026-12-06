@@ -1,6 +1,6 @@
 import { Group } from '@shopify/react-native-skia';
-import { useEffect, useReducer, useRef } from 'react';
-import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { interpolateColor, useDerivedValue, useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
 import type { Uv } from '../textures/surfaceModel';
@@ -10,11 +10,13 @@ import { LINE_CUTOUT_EDGE } from './cutout';
 import type { CutoutEdge, CutoutHole } from './cutout';
 import { VIZ_GAIN } from './discipline';
 import { LineCutout } from './LineCutout';
+import { flashAccentShare, HANDOVER_WAIT_MAX_MS, handoverDue, linkStrength, surgeReach } from './link';
+import type { PendingHandover } from './link';
 import { usePatternState } from './patternState';
 import { crossfadeIn, lineClearance, PATTERN_CROSSFADE_MS, planStageVisualizer } from './patterns';
 import type { Box, VisualizerKey, VisualizerStage } from './patterns';
 import { isDrawable, rendererFor } from './registry';
-import type { PatternRendererProps } from './registry';
+import type { PatternLink, PatternRendererProps } from './registry';
 
 /** Slack on the timer that drops the outgoing pattern after its crossfade, ms. */
 const CROSSFADE_SLACK_MS = 80;
@@ -46,6 +48,16 @@ export interface StageVisualizerProps {
   testIDPrefix: string;
   /** The cut-out's edge (cutout.ts LINE_CUTOUT_EDGE unless a test says otherwise). */
   cutoutEdge?: CutoutEdge;
+  /**
+   * The line on the synced stage (its scene key); null elsewhere and between
+   * lines. The song's pattern arriving mid-line waits for it to change
+   * (link.ts handoverDue, build 15d-3).
+   */
+  lineKey?: string | null;
+  /** When the kime line on stage lands (the end of its entrance), stage clock; null for none. */
+  kimeAtMs?: number | null;
+  /** When the song's end lets the ties go (link.ts songEndingFromMs), stage clock; null before it. */
+  endingFromMs?: number | null;
 }
 
 interface Shown {
@@ -74,6 +86,12 @@ interface Shown {
  * A back pattern behind the synced line is drawn inside LineCutout, which
  * keeps it clear of the line (E3 + M3, or E2 + M1, decision 6). The cut-out
  * wraps every pattern in the same tree, so it never remounts one.
+ *
+ * Build 15d-3 ties the back to the type (link.ts): the song's pattern that
+ * arrives mid-line on the synced stage waits for the next line; a surge
+ * widens the back's beat-driven swing (`link.reach`); the kime line's landing
+ * is answered once (`link.kimeAtMs`); the flash is drawn between the ink and
+ * the accent by the surge; at the song's end the ties let go.
  */
 export function StageVisualizer({
   stage,
@@ -91,8 +109,31 @@ export function StageVisualizer({
   reducedMotion,
   testIDPrefix,
   cutoutEdge = LINE_CUTOUT_EDGE,
+  lineKey = null,
+  kimeAtMs = null,
+  endingFromMs = null,
 }: StageVisualizerProps) {
-  const plan = planStageVisualizer(stage, songPattern, isDrawable);
+  // The song's pattern takes the stage on a line change (link.ts, 15d-3): one
+  // that arrives while a line is on the synced stage is held back until the
+  // next line (or HANDOVER_WAIT_MAX_MS), then hands over as before.
+  const appliedRef = useRef<VisualizerKey | null>(songPattern);
+  const pendingRef = useRef<(PendingHandover & { key: VisualizerKey | null }) | null>(null);
+  if (songPattern !== appliedRef.current) {
+    const now = performance.now();
+    let pending = pendingRef.current;
+    if (pending === null || pending.key !== songPattern) {
+      pending = { key: songPattern, lineKey, sinceMs: now };
+      pendingRef.current = pending;
+    }
+    if (songPattern === null || handoverDue(stage, lineKey, pending, now)) {
+      appliedRef.current = songPattern;
+      pendingRef.current = null;
+    }
+  } else {
+    pendingRef.current = null;
+  }
+  const pendingSinceMs = pendingRef.current?.sinceMs ?? null;
+  const plan = planStageVisualizer(stage, appliedRef.current, isDrawable);
   const state = usePatternState();
   const shownRef = useRef<Shown>({ key: plan.key, sinceMs: null });
   const stageRef = useRef<VisualizerStage>(stage);
@@ -122,6 +163,39 @@ export function StageVisualizer({
     );
     return () => clearTimeout(id);
   }, [leavingAtMs]);
+  useEffect(() => {
+    // A song's pattern held back for a line change that does not come (a
+    // long line) takes the stage when the wait is over.
+    if (pendingSinceMs === null) return undefined;
+    const id = setTimeout(
+      bump,
+      Math.max(0, pendingSinceMs + HANDOVER_WAIT_MAX_MS - performance.now()) + CROSSFADE_SLACK_MS,
+    );
+    return () => clearTimeout(id);
+  }, [pendingSinceMs]);
+
+  // The ties to the type (link.ts, 15d-3). How strongly they hold follows the
+  // stage clock only once the song's end is known (as the crossfade does,
+  // so the rest of the song costs no per-frame derivation for it).
+  const still = useSharedValue(0);
+  const linkClock = endingFromMs === null ? still : time;
+  const linkHold = useDerivedValue(
+    () => (endingFromMs === null ? 1 : linkStrength(linkClock.value, endingFromMs)),
+    [endingFromMs],
+  );
+  const reach = useDerivedValue(() => surgeReach(beat.surge.value, linkHold.value), [beat]);
+  // The flash's colour: between the ink and the accent by the surge (the
+  // accent itself at a full one); only the colour, never the opacity.
+  const flashColor = useDerivedValue(() => {
+    const share = flashAccentShare(beat.surge.value, linkHold.value);
+    return share >= 1 ? accent.value : interpolateColor(share, [0, 1], [ink.value, accent.value]);
+  }, [beat]);
+  const kimeAt = useSharedValue(0);
+  useEffect(() => {
+    // Written once per kime line; 0 clears it (the next line is not one).
+    kimeAt.value = kimeAtMs !== null && Number.isFinite(kimeAtMs) && !reducedMotion ? kimeAtMs : 0;
+  }, [kimeAt, kimeAtMs, reducedMotion]);
+  const link = useMemo<PatternLink>(() => ({ reach, kimeAtMs: kimeAt, time }), [kimeAt, reach, time]);
 
   const sinceMs = shownRef.current.sinceMs;
   const scale = plan.opacityScale;
@@ -129,8 +203,8 @@ export function StageVisualizer({
   // derived value re-runs whenever a shared value its worklet captures
   // changes, whether or not the branch taken reads it, so outside a crossfade
   // (most of the stage's life, and always under reduced motion) they capture
-  // a clock that never moves instead of `time`, which moves every frame.
-  const still = useSharedValue(0);
+  // a clock that never moves instead of `time`, which moves every frame
+  // (`still`, above).
   const fadeClock = sinceMs === null ? still : time;
   const incoming = useDerivedValue(
     () => (sinceMs === null ? 1 : crossfadeIn(fadeClock.value - sinceMs)) * scale,
@@ -151,7 +225,9 @@ export function StageVisualizer({
     state,
     beat,
     ink,
-    accent,
+    // The flash is drawn in the flash's colour (15d-3), not the bare accent.
+    accent: flashColor,
+    link,
     reducedMotion,
     gain: VIZ_GAIN,
     // The nameplate's stronger look (§9.6). The outgoing pattern of a

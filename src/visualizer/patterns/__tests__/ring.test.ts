@@ -1,5 +1,6 @@
 import { earLevelFromDb } from '../../../audio/earLevel';
 import { BACK_OPACITY_MAX, lightBudgetOf, PLATE_BACK_OPACITY_MAX, VIZ_GAIN } from '../../discipline';
+import { REACH_MAX } from '../../link';
 import {
   RING_BASE,
   RING_BREATH,
@@ -124,15 +125,16 @@ describe('`ring` 円環スペクトラム (design spec §9.1; build 15b step 2)'
     expect(ringRuleLength(1, 1, 10)).toBe(RING_BASE);
   });
 
-  test('the radius breathes by 2 % at most, over the whole range of the breath', () => {
+  test('the radius breathes by 2 % on a beat, by 2 % × REACH_MAX at most in a surge (15d-3)', () => {
     const size = 342;
     expect(RING_BREATH).toBe(0.02);
     expect(ringRadius(size, 0)).toBeCloseTo(RING_RADIUS * size, 9);
     expect(ringRadius(size, 1)).toBeCloseTo(RING_RADIUS * size * 1.02, 9);
+    expect(ringRadius(size, REACH_MAX)).toBeCloseTo(RING_RADIUS * size * (1 + RING_BREATH * REACH_MAX), 9);
     for (const breath of [-1, 0, 0.3, 1, 5, Number.NaN, Infinity]) {
       const ratio = ringRadius(size, breath) / (RING_RADIUS * size);
       expect(ratio).toBeGreaterThanOrEqual(1);
-      expect(ratio).toBeLessThanOrEqual(1 + RING_BREATH + 1e-12);
+      expect(ratio).toBeLessThanOrEqual(1 + RING_BREATH * REACH_MAX + 1e-12);
     }
   });
 
@@ -167,6 +169,21 @@ describe('`ring` 円環スペクトラム (design spec §9.1; build 15b step 2)'
     const silent = ringFrame(START, input({ onsetAtMs: 1000, silence: 1 }), 16);
     expect(silent.breath).toBe(0);
     expect(silent.onsetSeenAtMs).toBe(1000);
+  });
+
+  test('15d-3: a surge widens a beat’s breath; a kime landing is one full breath, with sound only', () => {
+    const plain = ringFrame(START, input({ onsetAtMs: 1000, confidence: 0.9 }), 16);
+    const surging = ringFrame(START, input({ onsetAtMs: 1000, confidence: 0.9, reach: REACH_MAX }), 16);
+    expect(plain.breath).toBe(1);
+    expect(surging.breath).toBeCloseTo(REACH_MAX, 12);
+    // A broken or out-of-range reach is no reach.
+    expect(ringFrame(START, input({ onsetAtMs: 1000, reach: Number.NaN }), 16).breath).toBe(1);
+    expect(ringFrame(START, input({ onsetAtMs: 1000, reach: 9 }), 16).breath).toBeCloseTo(REACH_MAX, 12);
+    // The kime breath ignores the beat's confidence; it decays like a beat's.
+    const kime = ringFrame(START, input({ confidence: 0, kime: true }), 16);
+    expect(kime.breath).toBe(1);
+    expect(run(2000, {}, kime).breath).toBe(0);
+    expect(ringFrame(START, input({ confidence: 0, kime: true, silence: 1 }), 16).breath).toBe(0);
   });
 
   test('a still room settles: the frame changes nothing, so nothing is written', () => {
@@ -214,8 +231,8 @@ describe('`ring` 円環スペクトラム (design spec §9.1; build 15b step 2)'
           }
         }
       }
-      // At full reach and full breath the ring is inside without the clamp: its outer end is under half the side.
-      expect(ringRadius(ringSize(area), 1) + RING_REACH * ringSize(area)).toBeLessThan(ringSize(area) / 2);
+      // At full reach and a surge's full breath the ring is inside without the clamp: its outer end is under half the side.
+      expect(ringRadius(ringSize(area), REACH_MAX) + RING_REACH * ringSize(area)).toBeLessThan(ringSize(area) / 2);
     }
   });
 
