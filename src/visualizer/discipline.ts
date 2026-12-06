@@ -77,10 +77,14 @@ export function vizGainScale(gain: number): number {
  * scale, clamped to 0..1, so a loud band saturates instead of overshooting.
  * The same mapping for every pattern and every stage. A reading that is not
  * a number answers nothing; +∞ is full.
+ *
+ * The gain falls back to VIZ_GAIN in the body, not in a parameter default: on
+ * the UI runtime a worklet's parameter defaults cannot see the constants it
+ * uses (bandMeter.ts explains; src/__tests__/workletSafety.test.ts checks).
  */
-export function vizReading(band: number, gain: number = VIZ_GAIN): number {
+export function vizReading(band: number, gain?: number): number {
   'worklet';
-  const scale = vizGainScale(gain);
+  const scale = vizGainScale(gain ?? VIZ_GAIN);
   if (scale <= 0) return 0;
   if (band === Infinity) return 1;
   if (!(band > 0)) return 0;

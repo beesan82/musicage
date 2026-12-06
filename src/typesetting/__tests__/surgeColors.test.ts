@@ -59,6 +59,41 @@ test('the glow radius never exceeds the spec ceiling of 10 px, and the limit is 
   expect(GLOW_MAX_GLYPHS).toBe(3);
 });
 
+describe('a broken surge (NaN / ±Infinity) never builds a NaN colour', () => {
+  test('a NaN surge is no surge: the palette strings, untouched', () => {
+    expect(surgeInk(palette, Number.NaN)).toBe('#EEEEEE');
+    expect(surgeAccent(palette, Number.NaN)).toBe('#FF0000');
+    expect(surgeInk(palette, -Infinity)).toBe('#EEEEEE');
+    expect(surgeAccent(palette, -Infinity)).toBe('#FF0000');
+  });
+
+  test('+Infinity is a full surge', () => {
+    expect(surgeInk(palette, Infinity)).toBe(surgeInk(palette, 1));
+    expect(surgeAccent(palette, Infinity)).toBe(surgeAccent(palette, 1));
+  });
+
+  test('the colours made from a broken surge go on through the body and the context line', () => {
+    for (const s of [Number.NaN, Infinity, -Infinity]) {
+      const ink = surgeInk(palette, s);
+      const accent = surgeAccent(palette, s);
+      const all = [
+        ...inkBody(ink, '#FFCC88', '#101010'),
+        ...accentBody(accent, '#FFFF00'),
+        contextInk(ink, '#FFCC88'),
+      ];
+      for (const c of all) expect(c).not.toMatch(/NaN/);
+    }
+  });
+
+  test('the glow is dark for a NaN surge or pulse, and quartered for a NaN confidence', () => {
+    expect(glowAmount(1, Number.NaN, 0.9)).toBe(0);
+    expect(glowAmount(Number.NaN, 1, 0.9)).toBe(0);
+    expect(glowAmount(1, 1, Number.NaN)).toBe(0.25);
+    expect(glowRadiusPx(Number.NaN)).toBe(0);
+    expect(glowOpacity(Number.NaN)).toBe(0);
+  });
+});
+
 describe("the ink's body (visual overhaul spec §3c.1)", () => {
   test('an ink glyph is lit 12% toward the lamp on top and shaded 10% toward the ground at its foot', () => {
     expect(inkBody('#EEEEEE', '#FFCC88', '#101010')).toEqual([

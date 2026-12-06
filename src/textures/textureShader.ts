@@ -235,10 +235,14 @@ const HEX_COLOR = /^#([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})([0-9A-Fa-f]{2})$/;
 
 export type Rgb01 = [number, number, number];
 
-/** Linear mix of two float3 colours, `t` clamped to 0..1 (the surge's palette change, on the UI thread). */
+/**
+ * Linear mix of two float3 colours, `t` clamped to 0..1 (the surge's palette
+ * change, on the UI thread). A NaN `t` (a broken surge) is 0, `a` as it is,
+ * as in surgeColors.ts; ±Infinity is the end it points to.
+ */
 export function mixRgb(a: Rgb01, b: Rgb01, t: number): Rgb01 {
   'worklet';
-  const k = t < 0 ? 0 : t > 1 ? 1 : t;
+  const k = !Number.isFinite(t) ? (t === Infinity ? 1 : 0) : t < 0 ? 0 : t > 1 ? 1 : t;
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 

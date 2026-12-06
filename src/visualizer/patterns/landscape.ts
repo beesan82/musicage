@@ -271,16 +271,21 @@ export function landscapeDepthY(depth: number, area: Area): number {
 /**
  * A contour at `depth` as a rule `stroke` px thick: where it lies, how wide
  * (between the outer rays, kept in the area), how dark (opacityMin at the
- * horizon … opacityMax at the foot). The defaults are the standard look's.
+ * horizon … opacityMax at the foot). The defaults are the standard look's,
+ * filled in the body: a worklet's parameter defaults cannot see its constants
+ * on the UI runtime (bandMeter.ts explains).
  */
 export function landscapeContour(
   depth: number,
   area: Area,
-  stroke: number = LANDSCAPE_STROKE,
-  opacityMin: number = LANDSCAPE_CONTOUR_OPACITY_MIN,
-  opacityMax: number = LANDSCAPE_CONTOUR_OPACITY_MAX,
+  strokeArg?: number,
+  opacityMinArg?: number,
+  opacityMaxArg?: number,
 ): { x: number; y: number; width: number; opacity: number } {
   'worklet';
+  const stroke = strokeArg ?? LANDSCAPE_STROKE;
+  const opacityMin = opacityMinArg ?? LANDSCAPE_CONTOUR_OPACITY_MIN;
+  const opacityMax = opacityMaxArg ?? LANDSCAPE_CONTOUR_OPACITY_MAX;
   const d = clamp01(depth);
   const yH = landscapeHorizonY(area);
   const y = landscapeDepthY(d, area);
@@ -459,10 +464,12 @@ export function landscapeRockOpacity(
   slot: number,
   travel: number,
   area: Area,
-  opacityMin: number = LANDSCAPE_CONTOUR_OPACITY_MIN,
-  opacityMax: number = LANDSCAPE_CONTOUR_OPACITY_MAX,
+  opacityMinArg?: number,
+  opacityMaxArg?: number,
 ): number {
   'worklet';
+  const opacityMin = opacityMinArg ?? LANDSCAPE_CONTOUR_OPACITY_MIN;
+  const opacityMax = opacityMaxArg ?? LANDSCAPE_CONTOUR_OPACITY_MAX;
   const rock = landscapeRock(slot, travel, area);
   if (!rock.shown) return 0;
   return opacityMin + (opacityMax - opacityMin) * clamp01(rock.depth);

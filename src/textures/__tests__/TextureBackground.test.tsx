@@ -282,6 +282,10 @@ describe('the surge palette change (iInk / iAccent)', () => {
     expect(mixRgb([0, 0, 0], [1, 0.5, 0], 0.5)).toEqual([0.5, 0.25, 0]);
     expect(mixRgb([0, 0, 0], [1, 1, 1], 2)).toEqual([1, 1, 1]);
     expect(mixRgb([0.2, 0.2, 0.2], [1, 1, 1], -1)).toEqual([0.2, 0.2, 0.2]);
+    // A broken surge: NaN is no mix, ±Infinity the end it points to.
+    expect(mixRgb([0.2, 0.2, 0.2], [1, 1, 1], Number.NaN)).toEqual([0.2, 0.2, 0.2]);
+    expect(mixRgb([0, 0, 0], [1, 1, 1], Infinity)).toEqual([1, 1, 1]);
+    expect(mixRgb([0.2, 0.2, 0.2], [1, 1, 1], -Infinity)).toEqual([0.2, 0.2, 0.2]);
   });
 
   test('without a surge (or undriven) the uniforms are the palette colours', async () => {

@@ -245,6 +245,11 @@ interface AnimatedGlyphProps extends Pick<
 
 function clamp01(v: number): number {
   'worklet';
+  // Its result is the share of `interpolateColor` below: a NaN there builds
+  // "rgba(NaN, …)", which throws on the UI thread (surgeColors.ts clamp01).
+  // NaN (a broken clock or line time) is 0, the ink not yet migrated;
+  // ±Infinity is the end of the range it points to.
+  if (!Number.isFinite(v)) return v === Infinity ? 1 : 0;
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 

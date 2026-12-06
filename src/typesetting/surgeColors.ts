@@ -14,27 +14,40 @@ export const GLOW_OPACITY_MAX = 0.9;
 /** Spec §5: the glow is for the emphasized glyphs only, at most three. */
 export const GLOW_MAX_GLYPHS = 3;
 
+/**
+ * 0..1, with the broken readings made finite first. NaN (a surge, pulse or
+ * confidence the engine failed to compute) is taken as 0: no reading is no
+ * surge, the calm look, never a guess. +Infinity is the top of the range and
+ * -Infinity the bottom, as in link.ts and follow.ts, so the type and the
+ * back read one broken surge the same way. Without this a NaN slipped past
+ * both comparisons, and `interpolateColor` built "rgba(NaN, NaN, NaN, NaN)";
+ * the next `interpolateColor` that took that string (inkBody, contextInk, the
+ * flash, the emphasis migration) threw on the UI thread, which aborts the app.
+ */
 function clamp01(v: number): number {
   'worklet';
+  if (!Number.isFinite(v)) return v === Infinity ? 1 : 0;
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 /**
  * The ink at surge strength `surge`: the palette's ink, with at most
  * INK_TINT_MAX of the high accent mixed in. Outside a surge it is the
- * palette's own string, untouched.
+ * palette's own string, untouched; so is it for a NaN surge (see clamp01).
  */
 export function surgeInk(palette: Palette, surge: number): string {
   'worklet';
-  if (surge <= 0) return palette.ink;
-  return interpolateColor(clamp01(surge) * INK_TINT_MAX, [0, 1], [palette.ink, surgeHighHex(palette)]);
+  const s = clamp01(surge);
+  if (s <= 0) return palette.ink;
+  return interpolateColor(s * INK_TINT_MAX, [0, 1], [palette.ink, surgeHighHex(palette)]);
 }
 
-/** The accent at surge strength `surge`: from the accent to the high accent. */
+/** The accent at surge strength `surge`: from the accent to the high accent. A NaN surge is no surge. */
 export function surgeAccent(palette: Palette, surge: number): string {
   'worklet';
-  if (surge <= 0) return palette.accent;
-  return interpolateColor(clamp01(surge), [0, 1], [palette.accent, surgeHighHex(palette)]);
+  const s = clamp01(surge);
+  if (s <= 0) return palette.accent;
+  return interpolateColor(s, [0, 1], [palette.accent, surgeHighHex(palette)]);
 }
 
 // The ink's body (visual overhaul spec §3c.1): each glyph is filled with a
@@ -84,7 +97,8 @@ export function contextInk(ink: string, light: string): string {
  */
 export function glowAmount(pulse: number, surge: number, confidence: number): number {
   'worklet';
-  const damp = confidence < 0.5 ? 0.25 : 1;
+  // A NaN confidence is no confidence (0), so the glow is quartered, as for an untrusted beat.
+  const damp = clamp01(confidence) < 0.5 ? 0.25 : 1;
   return clamp01(pulse) * clamp01(surge) * damp;
 }
 

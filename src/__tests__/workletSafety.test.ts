@@ -1,0 +1,144 @@
+import {
+  meterPeakFallDt,
+  meterPeaksFrame,
+  meterPeakTop,
+  meterPeakWidth,
+  meterPeakX,
+  meterRuleHeight,
+  meterRuleX,
+  meterTarget,
+} from '../typesetting/bandMeter';
+import { vizReading } from '../visualizer/discipline';
+import { landscapeContour, landscapeRockOpacity } from '../visualizer/patterns/landscape';
+import { rippleFlashOpacity, rippleOpacity } from '../visualizer/patterns/ripple';
+import { waveEmptyHistory, wavePoints } from '../visualizer/patterns/wave';
+
+// The build 21 crash (2026-12-06): SIGABRT from a JS exception thrown inside a
+// worklet on the UI runtime (AnimationFrameBatchinator::flush → runSync →
+// throwPendingError). Under Jest a worklet is an ordinary function, so the
+// stage's own tests could not see it. This file looks at the worklets the way
+// the device runs them.
+//
+// The cause: `meterPeaksFrame(…, holdMs = METER_PEAK_HOLD_MS)`. The worklets
+// Babel plugin keeps a worklet's source as a string (`__initData.code`) and
+// the UI runtime evaluates that string at global scope, with the values the
+// worklet captured handed in as `this.__closure` and unpacked at the top of
+// its body. A parameter default runs before the body, so there
+// METER_PEAK_HOLD_MS is not defined: BandMeter calls meterPeaksFrame without
+// holdMs, so the first frame of every `bars-bold` row (the lyric sheet, a song
+// whose pattern is `bars-bold`, the nameplate's stand-in for `stipple`) threw
+// a ReferenceError.
+
+/** A constant only a parameter default reads (the shape of the bug). */
+const HIDDEN_STEP = 7;
+function withConstantDefault(x?: number, step: number = HIDDEN_STEP): number {
+  'worklet';
+  return (x ?? 0) + step;
+}
+
+type InitData = { code: string };
+type Workletized = { __initData?: InitData; __closure?: Record<string, unknown> };
+
+/**
+ * The worklet as the UI runtime makes it: its code string evaluated at global
+ * scope (indirect eval), bound to `{ __closure }`. Only the outer worklet is
+ * rebuilt; the worklets it calls are the plain functions in its closure, which
+ * is enough to see what its own parameters and body can reach.
+ */
+function onUiRuntime<F extends (...args: never[]) => unknown>(worklet: F): F {
+  const w = worklet as unknown as Workletized;
+  if (w.__initData === undefined) {
+    throw new Error(`${worklet.name} carries no __initData: the worklets Babel plugin did not process it under Jest`);
+  }
+  // eslint-disable-next-line no-eval
+  const made = (0, eval)(`(${w.__initData.code}\n)`) as F;
+  return made.bind({ __closure: w.__closure ?? {} }) as F;
+}
+
+describe('the emulated UI runtime', () => {
+  test('reproduces the build 21 failure: a parameter default naming a module constant throws there, not under plain Jest', () => {
+    // What every other test sees: a plain function.
+    expect(withConstantDefault()).toBe(7);
+    // The plugin kept the default in the parameter list, as it does on the device.
+    expect((withConstantDefault as unknown as Workletized).__initData?.code).toMatch(/=\s*HIDDEN_STEP/);
+    // As the UI runtime evaluates it: the default cannot see the captured constant.
+    const ui = onUiRuntime(withConstantDefault);
+    expect(() => ui()).toThrow(ReferenceError);
+    // Passing the argument skips the default, which is why only some callers broke.
+    expect(ui(1, 2)).toBe(3);
+  });
+});
+
+describe('worklets whose optional arguments have constant fallbacks run on the UI runtime with them left out', () => {
+  const area = { left: 24, right: 366, top: 120, bottom: 760 };
+  const row = { x: 24, width: 342, baseline: 760 };
+  // Each case calls the worklet as a caller may: the optional arguments left
+  // out. The UI-runtime build must not throw and must agree with Jest's.
+  const cases: [string, () => unknown, () => unknown][] = [
+    [
+      // The exact call that aborted build 21 (BandMeter.tsx, every `bars-bold` frame).
+      'meterPeaksFrame (BandMeter’s call, no holdMs)',
+      () => onUiRuntime(meterPeaksFrame)([0, 0, 0, 0], 2, 0.6, 0.4, 0.2, [1, 0.8], 16),
+      () => meterPeaksFrame([0, 0, 0, 0], 2, 0.6, 0.4, 0.2, [1, 0.8], 16),
+    ],
+    [
+      'meterPeaksFrame with a peak held past its hold',
+      () => onUiRuntime(meterPeaksFrame)([0.9, 0.9, 400, 400], 2, 0.1, 0.1, 0.1, [1, 1], 16),
+      () => meterPeaksFrame([0.9, 0.9, 400, 400], 2, 0.1, 0.1, 0.1, [1, 1], 16),
+    ],
+    ['meterPeakFallDt', () => onUiRuntime(meterPeakFallDt)(400, 16), () => meterPeakFallDt(400, 16)],
+    ['meterTarget', () => onUiRuntime(meterTarget)(0.3, 0), () => meterTarget(0.3, 0)],
+    ['meterRuleHeight', () => onUiRuntime(meterRuleHeight)(0.5, 0.9), () => meterRuleHeight(0.5, 0.9)],
+    ['meterRuleX', () => onUiRuntime(meterRuleX)(3, 24, 10, 300), () => meterRuleX(3, 24, 10, 300)],
+    ['meterPeakWidth', () => onUiRuntime(meterPeakWidth)(), () => meterPeakWidth()],
+    ['meterPeakX', () => onUiRuntime(meterPeakX)(50, 10, 300), () => meterPeakX(50, 10, 300)],
+    ['meterPeakTop', () => onUiRuntime(meterPeakTop)(0.5, 800), () => meterPeakTop(0.5, 800)],
+    ['vizReading', () => onUiRuntime(vizReading)(0.3), () => vizReading(0.3)],
+    [
+      'wavePoints',
+      () => onUiRuntime(wavePoints)(waveEmptyHistory(), row, 0, 1),
+      () => wavePoints(waveEmptyHistory(), row, 0, 1),
+    ],
+    ['landscapeContour', () => onUiRuntime(landscapeContour)(0.5, area), () => landscapeContour(0.5, area)],
+    [
+      'landscapeRockOpacity',
+      () => onUiRuntime(landscapeRockOpacity)(0, 100, area),
+      () => landscapeRockOpacity(0, 100, area),
+    ],
+    ['rippleOpacity', () => onUiRuntime(rippleOpacity)(100), () => rippleOpacity(100)],
+    ['rippleFlashOpacity', () => onUiRuntime(rippleFlashOpacity)(100), () => rippleFlashOpacity(100)],
+  ];
+  test.each(cases)('%s', (_name, onUi, inJest) => {
+    expect(onUi).not.toThrow();
+    expect(onUi()).toEqual(inJest());
+  });
+});
+
+describe('static scan of every worklet under src/ (scripts/scanWorklets.js)', () => {
+  // Typed require: tsconfig has no Node types (as in fonts.test.ts).
+  const { scan } = require('../../scripts/scanWorklets') as { scan: (root?: string) => string[] };
+  const findings = scan();
+  const of = (kind: string) => findings.filter((f) => f.startsWith(kind));
+
+  test('finds the worklets at all (the scan is not silently empty)', () => {
+    // The stage's frame callbacks and mappers call into these modules; a scan
+    // that resolved nothing would report nothing.
+    expect(findings.some((f) => f.startsWith('EXTERNAL'))).toBe(true);
+  });
+
+  test('no worklet has a parameter default that names a captured value (the build 21 crash)', () => {
+    expect(of('DEFAULT-CAPTURE')).toEqual([]);
+  });
+
+  test('no worklet calls a function of this repo that is not a worklet (throws on the UI runtime)', () => {
+    expect(of('NON-WORKLET')).toEqual([]);
+  });
+
+  test('no module-level worklet calls a same-module worklet declared after it (captured as undefined)', () => {
+    expect(of('ORDER')).toEqual([]);
+  });
+
+  test('no worklet calls through a module-level value that is not a function declaration', () => {
+    expect(of('VALUE-CALL')).toEqual([]);
+  });
+});

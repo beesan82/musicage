@@ -138,15 +138,20 @@ export function waveBaseY(baseline: number): number {
  * edge, sliding in as the head goes 0 → 1), y over the base by the sample ×
  * `span` (WAVE_SPAN; the nameplate's is longer) × the line's scale. An
  * after-line reads `lag` samples back.
+ *
+ * `span` falls back to WAVE_SPAN in the body, not in a parameter default (a
+ * worklet's parameter defaults cannot see its constants on the UI runtime;
+ * bandMeter.ts explains).
  */
 export function wavePoints(
   history: readonly number[],
   row: { x: number; width: number; baseline: number },
   lag: number,
   scale: number,
-  span: number = WAVE_SPAN,
+  span?: number,
 ): { x: number; y: number }[] {
   'worklet';
+  const reach = span ?? WAVE_SPAN;
   const step = waveStepPx(row.width);
   const right = row.x + Math.max(0, row.width);
   const base = waveBaseY(row.baseline);
@@ -154,7 +159,7 @@ export function wavePoints(
   for (let i = 0; i < history.length; i += 1) {
     const from = i - lag;
     const v = from >= 0 ? clamp01(history[from] ?? 0) : 0;
-    points.push({ x: right + step * (i - WAVE_SAMPLES + 1), y: base - v * span * clamp01(scale) });
+    points.push({ x: right + step * (i - WAVE_SAMPLES + 1), y: base - v * reach * clamp01(scale) });
   }
   return points;
 }

@@ -1,0 +1,437 @@
+import { act, render } from '@testing-library/react-native';
+import type { ReactElement } from 'react';
+import { isSharedValue, makeMutable } from 'react-native-reanimated';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import type { BeatState } from '../../beat/types';
+import { DEFAULT_PALETTE } from '../../direction/types';
+import type { LineDirection, SongDirection } from '../../direction/types';
+import type { LyricLine } from '../../recognition/types';
+import { VISUALIZER_KEYS } from '../../visualizer/patterns';
+import type { VisualizerKey } from '../../visualizer/patterns';
+import { LyricStage } from '../LyricStage';
+import type { LyricStageProps } from '../LyricStage';
+import type { BeatSharedValues } from '../useBeatSharedValues';
+
+// Build 21 crash (2026-12-06): an exception inside a worklet on the UI
+// runtime aborted the app 16 minutes into a listening session. This file
+// plays whole songs through the stage with every build 15c line part, every
+// pattern and the plates, over awkward lines (empty, spaces only, one glyph,
+// very long, emphasis indices past the end, fewer directions than lines), and
+// after every step checks what Skia's native side would do with each value
+// the worklets hand it.
+//
+// Under Jest the worklets run as plain functions on the test thread, so this
+// catches a worklet that throws in JS (a property of undefined, an index out
+// of range) and a value Skia's converter rejects on the device (it throws on
+// undefined, a non-object point, a transform key it does not know; NaN it
+// takes). It cannot see what only the UI runtime does to a worklet (a
+// parameter default naming a captured constant, a call to a non-worklet):
+// src/__tests__/workletSafety.test.ts looks at those. The crash itself was
+// one of them (bandMeter.ts meterPeaksFrame).
+
+const METRICS = {
+  frame: { x: 0, y: 0, width: 390, height: 844 },
+  insets: { top: 47, left: 0, right: 0, bottom: 34 },
+};
+
+const inProvider = (element: ReactElement) => (
+  <SafeAreaProvider initialMetrics={METRICS}>{element}</SafeAreaProvider>
+);
+
+const beat: BeatState = {
+  bpm: 120,
+  confidence: 0.9,
+  phase: 0,
+  pulse: 0,
+  bar: 2,
+  barConfidence: 0,
+  nextBeatAtMs: null,
+  energy: 0.5,
+  silence: false,
+};
+
+// ---------------------------------------------------------------------------
+// The lines and their directions (fictional text only)
+// ---------------------------------------------------------------------------
+
+const LONG = '遠くの坂道で揺れていた小さな灯りを数えながら夜明けの色を待ち続けた頃の歌を思う';
+
+const base: LineDirection = {
+  font: 'mincho',
+  weight: 'regular',
+  size: 'm',
+  orientation: 'vertical',
+  entrance: 'fade',
+  hold: 'still',
+  emphasis: [],
+  accent: false,
+  ornament: 'none',
+};
+
+/** Every build 15c part at least once, on the lines most likely to break it. */
+const LINES: { text: string; direction: LineDirection }[] = [
+  // An empty line first: the intro, an interlude on the synced stage.
+  { text: '', direction: base },
+  // One glyph: the scroll, the wind chime, the colophon, the camera, an emphasis past the end.
+  {
+    text: '灯',
+    direction: {
+      ...base,
+      entrance: 'kakejiku',
+      hold: 'furin',
+      ornament: 'colophon',
+      camera: 'beat-breath',
+      accent: true,
+      emphasis: [0, 3],
+      exit: 'proof-delete',
+    },
+  },
+  // Very long, horizontal: the tracking entrance past its fit gate, the breath, the seigaiha, the fold.
+  {
+    text: LONG,
+    direction: {
+      ...base,
+      orientation: 'horizontal',
+      size: 's',
+      entrance: 'track-in',
+      hold: 'breathe',
+      ornament: 'seigaiha',
+      camera: 'beat-breath',
+      exit: 'condense',
+    },
+  },
+  // Spaces only: an empty line too.
+  { text: '   ', direction: { ...base, entrance: 'kakejiku', exit: 'condense' } },
+  // xl in a corner: no context lines, a corner ornament with little room.
+  {
+    text: '風よ',
+    direction: {
+      ...base,
+      size: 'xl',
+      placement: 'top-left',
+      entrance: 'track-out',
+      hold: 'furin',
+      ornament: 'seigaiha',
+      accent: true,
+      emphasis: [1],
+      exit: 'condense',
+    },
+  },
+  // Punctuation and a bold face; the colophon in the other corner.
+  {
+    text: 'あいうえお、かきくけこ！',
+    direction: {
+      ...base,
+      weight: 'bold',
+      font: 'gothic-heavy',
+      placement: 'bottom-right',
+      entrance: 'kakejiku',
+      hold: 'breathe',
+      ornament: 'colophon',
+      camera: 'beat-breath',
+      accent: true,
+      emphasis: [0, 1, 2, 3, 40],
+      exit: 'proof-delete',
+    },
+  },
+  // One glyph horizontal, folded; then a line with no direction at all (below).
+  { text: 'ラ', direction: { ...base, orientation: 'horizontal', entrance: 'track-in', exit: 'condense' } },
+  { text: 'また明日', direction: base },
+  // A last empty line.
+  { text: '', direction: base },
+];
+
+const TEXTS = LINES.map((l) => l.text);
+const toLines = (texts: string[]): LyricLine[] => texts.map((text, i) => ({ startMs: i * 1500, text }));
+
+/** The song's direction, one entry short: the stage falls back for the last lines. */
+const songDirection = (palette = DEFAULT_PALETTE): SongDirection => ({
+  palette,
+  texture: 'grain',
+  tempoFeel: 'drive',
+  idleGlyphs: '0123456789',
+  lines: LINES.slice(0, LINES.length - 2).map((l) => l.direction),
+});
+
+// ---------------------------------------------------------------------------
+// What Skia's native converter accepts (cpp/api/recorder/Convertor.h)
+// ---------------------------------------------------------------------------
+
+const TRANSFORM_KEYS = new Set([
+  'translateX',
+  'translateY',
+  'translateZ',
+  'scale',
+  'scaleX',
+  'scaleY',
+  'skewX',
+  'skewY',
+  'rotate',
+  'rotateZ',
+  'rotateX',
+  'rotateY',
+  'perspective',
+]);
+const isNum = (v: unknown) => typeof v === 'number';
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const isPoint = (v: unknown) => isObj(v) && isNum(v.x) && isNum(v.y);
+const isColor = (v: unknown) => typeof v === 'string' || isNum(v);
+
+/** Why Skia's native side would throw on this animated value, or null. */
+function rejected(prop: string, value: unknown): string | null {
+  switch (prop) {
+    case 'transform': {
+      if (!Array.isArray(value)) return 'not an array';
+      for (const step of value) {
+        if (!isObj(step)) return 'a step that is not an object';
+        const keys = Object.keys(step);
+        if (keys.length === 0) return 'an empty step';
+        const key = keys[0]!;
+        if (!TRANSFORM_KEYS.has(key)) return `unknown key ${key}`;
+        if (!isNum(step[key])) return `${key} is ${String(step[key])}`;
+      }
+      return null;
+    }
+    case 'color':
+      return isColor(value) ? null : `colour ${String(value)}`;
+    case 'colors':
+      return Array.isArray(value) && value.every(isColor) ? null : 'colours not all colours';
+    case 'p1':
+    case 'p2':
+    case 'c':
+    case 'origin':
+    case 'start':
+    case 'end':
+      return isPoint(value) ? null : 'not a point';
+    case 'points':
+      return Array.isArray(value) && value.every(isPoint) ? null : 'a point that is not a point';
+    case 'rect':
+      return isObj(value) && isNum(value.x) && isNum(value.y) && isNum(value.width) && isNum(value.height)
+        ? null
+        : 'not a rect';
+    case 'uniforms': {
+      if (!isObj(value)) return 'not an object';
+      for (const [k, v] of Object.entries(value)) {
+        if (!(isNum(v) || (Array.isArray(v) && v.every(isNum)))) return `uniform ${k} is ${String(v)}`;
+      }
+      return null;
+    }
+    case 'text':
+      return typeof value === 'string' ? null : 'not a string';
+    default:
+      return isNum(value) ? null : `${String(value)} where a number goes`;
+  }
+}
+
+type HostNode = { type: unknown; props: Record<string, unknown> };
+type View = Awaited<ReturnType<typeof render>>;
+
+/** Every animated value on a drawn element that Skia's native side would reject. */
+function skiaRejections(view: View): string[] {
+  const out: string[] = [];
+  const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+  for (const node of container.queryAll((n) => typeof n.type === 'string')) {
+    for (const [prop, value] of Object.entries(node.props)) {
+      if (!isSharedValue(value)) continue;
+      const why = rejected(prop, (value as { value: unknown }).value);
+      if (why !== null) out.push(`${String(node.type)}[${String(node.props.testID ?? '?')}].${prop}: ${why}`);
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The harness (as LyricStage.test.tsx's lyric sheet tests: Reanimated's jest
+// frame loop on fake timers, performance.now() following the fake clock)
+// ---------------------------------------------------------------------------
+
+const START = 10_000;
+type FrameRegistry = { activeFrameCallbacks: Set<number>; nextCallId: number; previousFrameTimestamp: number | null };
+let nowSpy: jest.SpyInstance;
+
+beforeAll(async () => {
+  // Reanimated's jest frame registry is prepared on a real setTimeout(0).
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});
+beforeEach(() => {
+  jest.useFakeTimers();
+  const registry = (globalThis as unknown as { _frameCallbackRegistry?: FrameRegistry })._frameCallbackRegistry;
+  if (registry === undefined) throw new Error("Reanimated's jest frame registry was not prepared");
+  registry.activeFrameCallbacks.clear();
+  registry.nextCallId += 1;
+  registry.previousFrameTimestamp = null;
+  const t0 = Date.now();
+  nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => START + (Date.now() - t0));
+});
+afterEach(() => {
+  nowSpy.mockRestore();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+const sv = (value: number) => makeMutable(value);
+const gridValues = (): BeatSharedValues => ({
+  pulse: sv(0),
+  phase: sv(0),
+  bar: sv(2),
+  confidence: sv(0.9),
+  energy: sv(0.6),
+  lastOnsetAtMs: sv(0),
+  nextBeatAtMs: sv(START + 300),
+  periodMs: sv(500),
+  low: sv(0.5),
+  mid: sv(0.4),
+  high: sv(0.3),
+  surge: sv(0.8),
+  silence: sv(0),
+  write: () => {},
+});
+
+const flushUI = () =>
+  act(async () => {
+    jest.advanceTimersByTime(0);
+  });
+
+/** Lets `ms` pass, a second per act; a beat lands at the start of each act. */
+async function pass(ms: number, values: BeatSharedValues) {
+  let left = ms;
+  while (left > 0) {
+    const step = Math.min(left, 1000);
+    values.lastOnsetAtMs.value = performance.now();
+    values.pulse.value = values.pulse.value > 0 ? 0 : 1;
+    await act(async () => {
+      jest.advanceTimersByTime(step);
+    });
+    left -= step;
+  }
+  await flushUI();
+}
+
+/** The stage at `source`, re-rendered as MusicageApp does (nowMonotonicMs is now). */
+const stage = (values: BeatSharedValues, source: LyricStageProps['source']) =>
+  inProvider(<LyricStage beatValues={values} source={source} beat={beat} nowMonotonicMs={performance.now()} />);
+
+const LINE_MS = 700;
+
+/** Plays the song under `pattern` from its intro through every line to idle, checking after each step. */
+async function playSong(pattern: VisualizerKey, values: BeatSharedValues) {
+  const track = { title: `架空の曲 ${pattern}`, artist: '架空の楽団' };
+  const lines = toLines(TEXTS);
+  const direction = songDirection();
+  const problems: string[] = [];
+  const check = (view: View, at: string) => {
+    for (const p of skiaRejections(view)) problems.push(`${at}: ${p}`);
+  };
+
+  const intro: LyricStageProps['source'] = {
+    kind: 'synced',
+    lines,
+    direction,
+    scheduled: { index: -1, startedAtMs: performance.now(), isEmpty: true },
+    track,
+    dropAtMs: performance.now(),
+    pattern,
+    interlude: true,
+  };
+  const view = await render(stage(values, intro));
+  await flushUI();
+  check(view, 'intro');
+  await pass(LINE_MS, values);
+  check(view, 'intro +700ms');
+
+  for (let index = 0; index < LINES.length; index += 1) {
+    const now = performance.now();
+    const isEmpty = TEXTS[index]!.trim() === '';
+    await view.rerender(
+      stage(values, {
+        kind: 'synced',
+        lines,
+        direction,
+        // Every other line confirmed ahead of a beat head.
+        scheduled: { index, startedAtMs: now, isEmpty, ...(index % 2 === 1 ? { landsAtMs: now + 120 } : {}) },
+        track,
+        dropAtMs: intro.dropAtMs,
+        pattern,
+        interlude: isEmpty,
+      }),
+    );
+    await flushUI();
+    check(view, `line ${index}`);
+    // Mid-entrance, then past the exit of the line before.
+    await pass(LINE_MS, values);
+    check(view, `line ${index} +${LINE_MS}ms`);
+  }
+
+  // The song is lost: the last line leaves, the clock rises.
+  await view.rerender(stage(values, { kind: 'idle', direction, track }));
+  await flushUI();
+  check(view, 'idle');
+  await pass(1500, values);
+  check(view, 'idle +1500ms');
+  await view.unmount();
+  return problems;
+}
+
+describe('a whole song through the stage, every line part, under each pattern', () => {
+  test.each(VISUALIZER_KEYS.map((k) => [k]))(
+    'under %s nothing throws and Skia gets only values it takes',
+    async (pattern) => {
+      const values = gridValues();
+      expect(await playSong(pattern, values)).toEqual([]);
+    },
+    120_000,
+  );
+
+  test(
+    'with a beat engine that has lost its grid, a broken surge and a silent spell midway',
+    async () => {
+      const values = gridValues();
+      values.periodMs.value = 0;
+      values.nextBeatAtMs.value = 0;
+      values.confidence.value = 0.2;
+      values.surge.value = Number.NaN;
+      const problems = await playSong('ripple', values);
+      values.silence.value = 1;
+      values.periodMs.value = Number.POSITIVE_INFINITY; // 60 000 / bpm with bpm 0
+      expect([...problems, ...(await playSong('landscape', values))]).toEqual([]);
+    },
+    120_000,
+  );
+});
+
+describe('the plates under every pattern', () => {
+  test.each(VISUALIZER_KEYS.map((k) => [k]))(
+    'the lyric sheet and the nameplate under %s',
+    async (pattern) => {
+      const values = gridValues();
+      const direction = songDirection();
+      const track = { title: `架空の題 ${pattern}`, artist: '架空の楽団' };
+      const problems: string[] = [];
+      // The lyric sheet: blank lines, a very long line, spaces. Its meter is
+      // always `bars-bold` (the row whose peaks crashed build 21 on the device).
+      const view = await render(
+        stage(values, {
+          kind: 'plain',
+          track,
+          direction,
+          text: ['', LONG, '   ', '灯', '', LONG + LONG].join('\n'),
+          dropAtMs: performance.now(),
+          pattern,
+        }),
+      );
+      await flushUI();
+      await pass(1000, values);
+      for (const p of skiaRejections(view)) problems.push(`sheet: ${p}`);
+      // The nameplate of the same song (a re-resolution), then of an instrumental.
+      for (const reason of ['plain', 'instrumental', 'lyrics_unavailable'] as const) {
+        await view.rerender(stage(values, { kind: 'unsynced', track, direction, reason, pattern }));
+        await flushUI();
+        await pass(800, values);
+        for (const p of skiaRejections(view)) problems.push(`nameplate (${reason}): ${p}`);
+      }
+      expect(problems).toEqual([]);
+    },
+    120_000,
+  );
+});

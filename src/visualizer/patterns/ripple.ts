@@ -74,18 +74,23 @@ export function rippleRadius(ageMs: number, speed: number): number {
   return RIPPLE_R0 + (s * a) / 1000;
 }
 
-/** A ring's opacity `ageMs` after its birth: `max` (RIPPLE_OPACITY) fading linearly to 0 over its life. */
-export function rippleOpacity(ageMs: number, max: number = RIPPLE_OPACITY): number {
+/**
+ * A ring's opacity `ageMs` after its birth: `max` (RIPPLE_OPACITY) fading
+ * linearly to 0 over its life. (`max` falls back in the body: a worklet's
+ * parameter defaults cannot see its constants on the UI runtime; bandMeter.ts
+ * explains.)
+ */
+export function rippleOpacity(ageMs: number, max?: number): number {
   'worklet';
   if (!(ageMs >= 0) || ageMs >= RIPPLE_LIFE_MS) return 0;
-  return max * (1 - ageMs / RIPPLE_LIFE_MS);
+  return (max ?? RIPPLE_OPACITY) * (1 - ageMs / RIPPLE_LIFE_MS);
 }
 
-/** The newborn ring's accent flash `ageMs` after its birth, from `max` (0 after RIPPLE_FLASH_MS). */
-export function rippleFlashOpacity(ageMs: number, max: number = RIPPLE_OPACITY): number {
+/** The newborn ring's accent flash `ageMs` after its birth, from `max` (RIPPLE_OPACITY; 0 after RIPPLE_FLASH_MS). */
+export function rippleFlashOpacity(ageMs: number, max?: number): number {
   'worklet';
   if (!(ageMs >= 0) || ageMs >= RIPPLE_FLASH_MS) return 0;
-  return max * flashAt(ageMs);
+  return (max ?? RIPPLE_OPACITY) * flashAt(ageMs);
 }
 
 /** Whether slot `i` holds a ring alive at `now`. */

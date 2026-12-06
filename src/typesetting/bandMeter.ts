@@ -34,6 +34,16 @@
 // The nameplate (design spec §9.6, 2026-12-05) draws the same rows at the
 // `plate` presence (meterLook): a taller band, thicker rules, a darker ink.
 // What moves is still the height alone, by the same follower.
+//
+// A worklet's optional arguments fall back to their constants in its body
+// (`holdMs ?? METER_PEAK_HOLD_MS`), never in a parameter default. On the UI
+// runtime the worklets plugin unpacks the constants a worklet uses at the top
+// of its body, and a parameter default is evaluated before the body, where
+// none of them is defined: `holdMs = METER_PEAK_HOLD_MS` threw a
+// ReferenceError on the first `bars-bold` frame (BandMeter calls
+// meterPeaksFrame without holdMs) and aborted the app (build 21, 2026-12-06).
+// Jest runs worklets as plain functions, so only
+// src/__tests__/workletSafety.test.ts sees this.
 
 import { FOOT_OPACITY_MAX, PLATE_FOOT_OPACITY_MAX, vizReading, VIZ_GAIN } from '../visualizer/discipline';
 import type { VisualizerBudget, VisualizerPresence } from '../visualizer/discipline';
@@ -98,10 +108,10 @@ function clamp01(v: number): number {
  * is the stage's 0 / 1 flag), so in a quiet room the row falls back to its
  * printed base whatever noise floor the bands read.
  */
-export function meterTarget(band: number, silence: number, gain: number = VIZ_GAIN): number {
+export function meterTarget(band: number, silence: number, gain?: number): number {
   'worklet';
   if (silence >= 0.5) return 0;
-  return vizReading(band, gain);
+  return vizReading(band, gain ?? VIZ_GAIN);
 }
 
 /**
@@ -146,9 +156,10 @@ export function meterShape(index: number, count: number): number {
 }
 
 /** A rule's height for a band reading 0..1 and its shape factor, in a band `maxHeight` tall. */
-export function meterRuleHeight(value: number, shape: number, maxHeight: number = METER_MAX_HEIGHT): number {
+export function meterRuleHeight(value: number, shape: number, maxHeight?: number): number {
   'worklet';
-  return METER_BASE_HEIGHT + (maxHeight - METER_BASE_HEIGHT) * clamp01(value) * shape;
+  const most = maxHeight ?? METER_MAX_HEIGHT;
+  return METER_BASE_HEIGHT + (most - METER_BASE_HEIGHT) * clamp01(value) * shape;
 }
 
 /** Left edge of rule `index` in a row starting at `x` and `width` wide, rules (`ruleWidth` wide) evenly spaced edge to edge. */
@@ -157,11 +168,11 @@ export function meterRuleX(
   count: number,
   x: number,
   width: number,
-  ruleWidth: number = METER_RULE_WIDTH,
+  ruleWidth?: number,
 ): number {
   'worklet';
   if (count <= 1) return x;
-  return x + ((width - ruleWidth) * index) / (count - 1);
+  return x + ((width - (ruleWidth ?? METER_RULE_WIDTH)) * index) / (count - 1);
 }
 
 /**
@@ -199,10 +210,11 @@ export function meterPeakHeld(heldMs: number, peak: number, value: number, dtMs:
  * (`heldMs` after the frame, meterPeakHeld, within `holdMs`), then the time
  * past the hold, at most the frame (capped).
  */
-export function meterPeakFallDt(heldMs: number, dtMs: number, holdMs: number = METER_PEAK_HOLD_MS): number {
+export function meterPeakFallDt(heldMs: number, dtMs: number, holdMs?: number): number {
   'worklet';
+  const hold = holdMs ?? METER_PEAK_HOLD_MS;
   const dt = dtMs > METER_MAX_DT_MS ? METER_MAX_DT_MS : dtMs > 0 ? dtMs : 0;
-  const over = heldMs - (holdMs > 0 ? holdMs : 0);
+  const over = heldMs - (hold > 0 ? hold : 0);
   if (!(over > 0)) return 0;
   return over < dt ? over : dt;
 }
@@ -222,9 +234,10 @@ export function meterPeaksFrame(
   high: number,
   shapes: number[],
   dtMs: number,
-  holdMs: number = METER_PEAK_HOLD_MS,
+  holdMs?: number,
 ): number[] | null {
   'worklet';
+  const hold = holdMs ?? METER_PEAK_HOLD_MS;
   const next: number[] = [];
   let changed = previous.length !== count * 2;
   for (let i = 0; i < count; i += 1) {
@@ -232,7 +245,7 @@ export function meterPeaksFrame(
     const reach = meterBandAt(p, low, mid, high) * (shapes[i] ?? 1);
     const peak0 = previous[i] ?? 0;
     const held = meterPeakHeld(previous[count + i] ?? 0, peak0, reach, dtMs);
-    const peak = meterPeakFollow(peak0, reach, meterPeakFallDt(held, dtMs, holdMs));
+    const peak = meterPeakFollow(peak0, reach, meterPeakFallDt(held, dtMs, hold));
     next[i] = peak;
     next[count + i] = held;
     if (peak !== previous[i] || held !== previous[count + i]) changed = true;
@@ -241,16 +254,16 @@ export function meterPeaksFrame(
 }
 
 /** A peak tick's width over a rule `ruleWidth` wide, px. */
-export function meterPeakWidth(ruleWidth: number = METER_RULE_WIDTH): number {
+export function meterPeakWidth(ruleWidth?: number): number {
   'worklet';
-  return ruleWidth + METER_PEAK_OVERHANG * 2;
+  return (ruleWidth ?? METER_RULE_WIDTH) + METER_PEAK_OVERHANG * 2;
 }
 
 /**
  * A peak tick's left edge over the rule at `ruleX`: centred on the rule, and
  * kept inside the row (`x` … `x + width`) at its two ends.
  */
-export function meterPeakX(ruleX: number, x: number, width: number, ruleWidth: number = METER_RULE_WIDTH): number {
+export function meterPeakX(ruleX: number, x: number, width: number, ruleWidth?: number): number {
   'worklet';
   const left = ruleX - METER_PEAK_OVERHANG;
   const most = x + width - meterPeakWidth(ruleWidth);
@@ -296,13 +309,14 @@ export function meterPeakClearance(
 export function meterPeakTop(
   peak: number,
   baseline: number,
-  maxHeight: number = METER_MAX_HEIGHT,
-  peakHeight: number = METER_PEAK_HEIGHT,
+  maxHeight?: number,
+  peakHeight?: number,
 ): number {
   'worklet';
-  const reach = METER_BASE_HEIGHT + (maxHeight - METER_BASE_HEIGHT) * clamp01(peak);
-  const top = baseline - reach - METER_PEAK_GAP - peakHeight;
-  const highest = baseline - maxHeight;
+  const most = maxHeight ?? METER_MAX_HEIGHT;
+  const reach = METER_BASE_HEIGHT + (most - METER_BASE_HEIGHT) * clamp01(peak);
+  const top = baseline - reach - METER_PEAK_GAP - (peakHeight ?? METER_PEAK_HEIGHT);
+  const highest = baseline - most;
   return top < highest ? highest : top;
 }
 

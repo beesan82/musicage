@@ -157,6 +157,10 @@ describe("the lamp's followers (UI thread)", () => {
     expect(lampTarget(0, 1)).toBeCloseTo(1, 10);
     expect(lampTarget(0, 5)).toBeCloseTo(1, 10);
     expect(lampTarget(0, -1)).toBeCloseTo(0.3, 10);
+    // A broken energy never reaches the lamp's follower (it would stay there).
+    expect(lampTarget(0, Number.NaN)).toBeCloseTo(0.3, 10);
+    expect(lampTarget(0, Infinity)).toBeCloseTo(1, 10);
+    expect(lampTarget(0, -Infinity)).toBeCloseTo(0.3, 10);
   });
 
   test('followToward is a first-order step: 63% of the way after one time constant, still without time', () => {

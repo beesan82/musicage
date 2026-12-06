@@ -1237,3 +1237,123 @@
 - fps が 55 を保つか（終わりの間だけ、関係の強さを毎フレーム出し直す）。
 
 **未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる）。テストの期待値は手で追って確かめただけ。
+
+## ビルド 21 の実機クラッシュの修正（2026-12-06、ブランチ `feat/15d`）
+
+### 原因（コードとライブラリの実装から特定。実機の再現は未確認）
+
+ビルド 21 は聴取中に SIGABRT で落ちた（スタックは `AnimationFrameBatchinator::flush` → `WorkletRuntime::runSync` → `throwPendingError`）。UI ランタイムのワークレットで JS の例外が投げられ、捕まえられずに abort した形。
+
+例外は `bandMeter.ts` の `meterPeaksFrame` の引数の既定値 `holdMs = METER_PEAK_HOLD_MS` から出ているはず。`BandMeter.tsx` はフレームコールバックで `holdMs` を省いて呼ぶので、`bars-bold` の行（歌詞カード、パターンが `bars-bold` の曲、銘板の `stipple` の代役）が出た最初のフレームで、UI スレッドが `ReferenceError` を投げる。
+
+仕組みは次のとおり。
+
+- worklets の Babel プラグイン（0.10.1）は、ワークレットが使うモジュールの値を、関数の**本体の先頭**で `const { … } = this.__closure` として取り出す（`plugin/index.js` の `prependClosure`）。
+- 引数の既定値は本体より前に、別のスコープで評価されるので、取り出した値が見えない。UI ランタイムはワークレットのコード文字列をグローバルで評価するため、`METER_PEAK_HOLD_MS` は未定義になる。
+- iOS（Hermes）向けの babel-preset-expo は `hermes-v1` 設定で、`@babel/plugin-transform-parameters` を含まない。既定値は端末のコードにもそのまま残る。
+- Jest ではワークレットがただの関数として動くので、既存のテストは通っていた。
+
+`meterPeaksFrame` の 300ms 保持は 15b 第 2 段（12/05）で入ったので、実機に載ったのはビルド 21 が最初のはず。開始から 16 分後に落ちたのは、その時点で `bars-bold` の行が初めて出たためと考えている（どの曲で出たかは分からない）。
+
+### 修正
+
+ワークレットの引数の既定値から、モジュールの定数を外した。省略可能な引数にして、本体で `?? 定数` で補う。呼び出し側の形と結果は変えていない。
+
+- `src/typesetting/bandMeter.ts`: `meterTarget`、`meterRuleHeight`、`meterRuleX`、`meterPeakFallDt`、`meterPeaksFrame`、`meterPeakWidth`、`meterPeakX`、`meterPeakTop`。原因の説明をファイル冒頭に書いた。
+- `src/visualizer/discipline.ts`: `vizReading`
+- `src/visualizer/patterns/wave.ts`: `wavePoints`
+- `src/visualizer/patterns/landscape.ts`: `landscapeContour`、`landscapeRockOpacity`
+- `src/visualizer/patterns/ripple.ts`: `rippleOpacity`、`rippleFlashOpacity`
+
+実行時に引数を省いていたのは `meterPeaksFrame` だけで、ほかは今の呼び出し側が引数を渡しているので落ちない。同じ形の罠を残さないために全部直した。try/catch で握りつぶす修正はしていない。
+
+### 監査で確かめたこと（例外の箇所は見つからなかった）
+
+15c の部品（`LineParts.tsx`、`lineParts.ts`、`motion.ts`）、15d の連動処理（`link.ts`、`StageVisualizer.tsx`、パターンのフレーム関数）、`GlyphLayer.tsx`、`GlowLayer.tsx`、`LyricStage.tsx` のフレームコールバック、テクスチャとメーター、各パターンを読んだ。見た観点は次の 4 つ。
+
+- ワークレットでない関数の呼び出し
+- ワークレットを呼ぶ側より後に宣言しているか
+- undefined へのアクセス
+- Skia のネイティブ変換（`cpp/api/recorder/Convertor.h`）が拒む値。undefined、点でない値、知らない transform のキーで例外になる。NaN は通る。
+
+15c・15d には、上の原因のほかに例外になる箇所は見つからなかった。NaN と ±Infinity はどの部品もクランプで受けていて、配列の読みも `?? 0` で守られている。
+
+### 追加したテスト
+
+- `src/__tests__/workletSafety.test.ts`
+  - ワークレットの `__initData.code` を `this.__closure` 付きでグローバルに評価して、UI ランタイムでの作られ方を Jest の中で再現する。
+  - 定数を既定値に持つワークレットで `ReferenceError` が出ることを、テスト内のワークレットで確かめる（クラッシュの仕組みの再現）。
+  - 直した 15 通りの呼び出しを、省略可能な引数を省いた形で呼び、例外が出ないことと Jest の結果と一致することを確かめる。
+  - 新しい `scripts/scanWorklets.js` で `src/` の全ワークレットを静的に走査する。引数の既定値がモジュールの値を参照していないか、ワークレットでない関数を呼んでいないか、宣言順、を確かめる。
+- `src/typesetting/__tests__/stageEndurance.test.tsx`
+  - 15c の全部品を載せた架空の曲を、8 つのパターンそれぞれで、イントロから idle まで流す。行は空行、空白だけ、1 字、長い行、範囲外の強調、方向の足りない行を含む。
+  - 拍の格子が無い場合、盛り上がりが NaN の場合、周期が Infinity の場合も流す。
+  - 歌詞カードと銘板（3 種）も、全パターンで流す。
+  - 各段階で、Skia の要素に渡る共有値が Skia のネイティブ変換で受け付けられる型かを確かめる。
+  - Jest ではワークレットがただの関数なので、このテストでは今回の原因は再現しない。JS の例外と、Skia が拒む値を見張るためのもの。
+
+### 実機で確認すること（ビルド 21 の修正）
+
+- 歌詞カード、パターンが `bars-bold` の曲、銘板の `bars-bold` が出ても落ちない。刻みが 300ms 留まってから落ちる。
+- 16 分以上の聴取で落ちない（いろいろな曲を続けて聞かせる）。
+
+**未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（この環境ではシェルの実行が承認待ちで止まる）。Jest での再現の結果（`ReferenceError` が出ること）も、まだ実行して確かめていない。
+
+## クラッシュ修正 第2弾: サージが NaN の経路（2026-12-06、ブランチ `feat/15d`）
+
+### 見つかった問題
+
+第1弾で足した `stageEndurance.test.tsx` の「拍の格子が無い、サージが壊れている、途中で無音」の1件が、`[Reanimated] Invalid color value: "rgba(NaN, NaN, NaN, NaN)"` で落ちていた（監督側で再現）。第1弾の報告に「NaN と ±Infinity はどの部品もクランプで受けている」と書いたのは誤りだった。
+
+経路は次のとおり。
+
+- `surgeColors.ts` の `clamp01` は `v < 0` と `v > 1` の比較だけだったので、NaN が素通りした。`surgeInk` / `surgeAccent` の `surge <= 0` も NaN では偽になる。
+- そのため `interpolateColor(NaN, …)` が `"rgba(NaN, NaN, NaN, NaN)"` という文字列を返し、`inkNow` / `accentNow` に入る。
+- その文字列を次に `interpolateColor` に渡す所（`inkBody`、`accentBody`、`contextInk`、背面のフラッシュ色、強調の色移り）で例外になる。UI スレッドのワークレット内の未捕捉例外なので、ビルド 21 と同じく実機では abort になる。
+
+### 方針
+
+ワークレットの入口で数値を有限にする。NaN は 0 として扱う。読めなかった値は「サージ無し」、つまり普段の見た目に倒し、推測で色を付けないため。+Infinity は範囲の上端、-Infinity は下端にした。`link.ts` と `follow.ts` の `clamp01` が同じ扱いなので、字と背面が壊れたサージを同じに読む。有限値の時の結果は変えていない（輝度規律と §9 の決定事項はそのまま）。
+
+### 直した箇所
+
+- `src/typesetting/surgeColors.ts`
+  - `clamp01` を NaN / ±Infinity に強くした。理由はコメントに書いた。
+  - `surgeInk` / `surgeAccent`: 先に `clamp01` を通してから「サージ無しなら元の文字列」の判定をする。NaN のサージでは、パレットの文字列がそのまま返る。
+  - `glowAmount`: `confidence` も `clamp01` を通す。NaN は信頼 0 として、グローを 1/4 にする。`pulse` と `surge` はもともと `clamp01` を通っていたので、直した `clamp01` で NaN が 0 になる。`glowRadiusPx` / `glowOpacity` も同じ。
+  - `inkBody` / `accentBody` / `contextInk` は数値の入力が無く、色の文字列だけを受ける。上流の `surgeInk` / `surgeAccent` が NaN の色を作らなくなったので、そのままにした。
+- `src/typesetting/GlyphLayer.tsx`: `clamp01`（`emphasisMigration` の中）を NaN / ±Infinity に強くした。結果を `interpolateColor` の割合に使うので、時計や行の時刻が壊れた時に同じ例外になり得た。
+- `src/textures/textureShader.ts`: `mixRgb`。サージで背面のインクとアクセントを混ぜる関数で、NaN のサージでは NaN の float3 を作っていた。例外にはならず、今のシェーダーは `iInk` / `iAccent` を使っていないが、同じ型の色なので同じ方針で直した。
+- `src/textures/surfaceModel.ts`: `lampTarget`。`energy` が NaN だとランプの目標が NaN になり、追従（`followToward`）の値に NaN が入って以後ずっと戻らない。ランプは背面の明るさなので、NaN は 0（静かな開き 0.3）として扱う。
+
+### 監査して問題なかった箇所
+
+例外を投げるのは `interpolateColor` だけだった。`useAnimatedStyle` などの Reanimated のスタイルは使っておらず、Skia は NaN の数値を受ける（第1弾で確認済み）。
+
+- `interpolateColor` の全 7 か所
+  - `surgeColors.ts` の 6 か所: 上のとおり。
+  - `GlyphLayer.tsx:298-299`（`MigratingBody`）と `GlyphLayer.tsx:466`: 割合は直した `clamp01` を通り、色は `inkNow` / `accentNow`（直した後は常に有効）とパレットの文字列から来る。
+  - `StageVisualizer.tsx:191`（フラッシュ色）: 割合の `flashAccentShare` は `link.ts` の `clamp01` で、もともと NaN / ±Infinity に強い。色は `inkNow` / `accentNow`。
+- サージを読むその他の箇所
+  - `link.ts` の `surgeReach` と `flashAccentShare`: もともと有限化済み。パターン側も `reachOf` で壊れた値を 1 にしている。
+  - `lineParts.ts` の `beatBreathScale`: 最後の `!(scale >= 1)` で、NaN なら 1 に戻している。
+  - `GlowLayer.tsx`: `glowAmount` 経由なので、上の修正で済んだ。
+  - `BandMeter.tsx`: サージは色（`inkNow`）としてだけ受ける。
+- 拍の値
+  - シェーダーへの `iPulse` / `iConfidence` / `iEnergy` / `iLamp` / `iDrop` は、シェーダーの中で `clamp` を通る。
+  - `iLow` / `iMid` / `iHigh` は素通しで、NaN ならその画素の値は不定になるが、例外にはならない。帯域の包絡は `useBeatSharedValues` が耳のフレームから作るので、今回は直していない。
+- 共有値の配列を変数で引く所（`RipplePattern`、`landscape`、`wave`、`bandMeter`）は、`?? 0` か生存判定で守られていて、`undefined` が Skia に渡ることはない。
+
+### テスト
+
+- 製品コードだけを直した。`stageEndurance.test.tsx` は変えていない。
+- 有限化した振る舞いを確かめるテストを足した。
+  - `src/typesetting/__tests__/surgeColors.test.ts`: NaN / ±Infinity のサージ、パルス、信頼度。作った色を `inkBody` / `accentBody` / `contextInk` に通しても `NaN` を含まないこと。
+  - `src/textures/__tests__/TextureBackground.test.tsx`: `mixRgb` の NaN / ±Infinity。
+  - `src/textures/__tests__/surfaceModel.test.ts`: `lampTarget` の NaN / ±Infinity。
+
+### 実機で確認すること（第2弾）
+
+- 長時間の聴取と曲の切り替えで落ちない。サージの出入りで、字と背面の色が今までどおり動く。
+
+**未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（シェルでのテスト実行が承認待ちで止まる）。`stageEndurance.test.tsx` の該当の1件が通ることも、まだ確かめていない。

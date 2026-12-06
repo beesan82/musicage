@@ -127,7 +127,10 @@ export function litColor(
 export function lampTarget(silence: number, energy: number): number {
   'worklet';
   if (silence >= 0.5) return 0;
-  const e = energy < 0 ? 0 : energy > 1 ? 1 : energy;
+  // A NaN energy is taken as 0 (the lamp at its quiet opening). The lamp
+  // follows this target, so one NaN would otherwise stay in it for good.
+  let e = energy < 0 ? 0 : energy > 1 ? 1 : energy;
+  if (!Number.isFinite(energy)) e = energy === Infinity ? 1 : 0;
   return 0.3 + 0.7 * e;
 }
 
