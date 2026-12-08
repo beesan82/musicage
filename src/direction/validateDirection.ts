@@ -8,6 +8,7 @@ import type {
   Ornament,
   Palette,
   Placement,
+  RepeatMode,
   RubySpan,
   Size,
   SongDirection,
@@ -54,6 +55,7 @@ const ORNAMENTS: readonly Ornament[] = [
   'seigaiha',
 ];
 const CAMERAS: readonly Camera[] = ['none', 'beat-breath'];
+const REPEAT_MODES: readonly RepeatMode[] = ['promote', 'replay'];
 const TEXTURES: readonly Texture[] = ['paper', 'grain', 'void', 'scan'];
 const TEMPO_FEELS: readonly TempoFeel[] = ['still', 'sway', 'march', 'drive'];
 
@@ -155,8 +157,10 @@ export function validateSongDirection(
   lineTexts: readonly string[],
 ): SongDirection | null {
   if (!isRecord(input)) return null;
-  const { palette, texture, tempoFeel, idleGlyphs, lines } = input;
+  const { palette, texture, tempoFeel, idleGlyphs, lines, repeatMode } = input;
   if (!isRecord(palette)) return null;
+  // Optional (design spec §9.3 rule 3); when given, one of the two.
+  if (repeatMode !== undefined && !isOneOf(REPEAT_MODES, repeatMode)) return null;
   const { background, ink, accent, accentHigh, light } = palette;
   if (
     typeof background !== 'string' ||
@@ -200,11 +204,13 @@ export function validateSongDirection(
     if (cur.hold === 'shake' && prev.hold === 'shake') return null;
   }
 
-  return {
+  const clean: SongDirection = {
     palette: cleanPalette,
     texture,
     tempoFeel,
     idleGlyphs,
     lines: parsed,
   };
+  if (repeatMode !== undefined) clean.repeatMode = repeatMode;
+  return clean;
 }

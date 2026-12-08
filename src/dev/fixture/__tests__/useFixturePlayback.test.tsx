@@ -2,8 +2,12 @@ import { act, renderHook } from '@testing-library/react-native';
 
 import { PALETTE_FAMILIES, paletteFamilyKeyFor } from '../../../direction/palettes';
 import * as validateDirection from '../../../direction/validateDirection';
-import { FIXTURE_DIRECTION } from '../fixtureSong';
+import { parseLrc } from '../../../recognition/lrc';
+import { FIXTURE_DIRECTION, FIXTURE_LRC } from '../fixtureSong';
+import { FORCEABLE_PARTS } from '../forcePart';
 import { fixturePositionMs, useFixturePlayback } from '../useFixturePlayback';
+
+const FIXTURE_TEXTS = parseLrc(FIXTURE_LRC).map((l) => l.text);
 
 let nowMs = 1_000;
 
@@ -120,8 +124,36 @@ test('cyclePalette does not touch the transport, and RELOAD restores kohaku', as
   expect(result.current.direction).toEqual(FIXTURE_DIRECTION);
 });
 
+test('cycleForcedPart puts one part on the fixture lines, keeps the palette, and steps back to none', async () => {
+  const { result } = await renderHook(() => useFixturePlayback(true));
+  expect(result.current.forcedPart).toBeNull();
+  expect(result.current.direction).toBe(FIXTURE_DIRECTION);
+
+  await act(async () => result.current.cycleForcedPart());
+  expect(result.current.forcedPart).toEqual(FORCEABLE_PARTS[0]);
+  const first = FORCEABLE_PARTS[0]!;
+  expect(first.slot).toBe('entrance');
+  const shown = FIXTURE_TEXTS.flatMap((t, i) => (t.trim() === '' ? [] : [i]));
+  for (const i of shown) expect(result.current.direction.lines[i]!.entrance).toBe(first.part);
+
+  // The palette still cycles under a forced part, and the part stays.
+  await act(async () => result.current.cyclePalette());
+  expect(paletteFamilyKeyFor(result.current.direction.palette)).toBe('hana');
+  for (const i of shown) expect(result.current.direction.lines[i]!.entrance).toBe(first.part);
+
+  for (let step = 1; step < FORCEABLE_PARTS.length; step++) {
+    await act(async () => result.current.cycleForcedPart());
+  }
+  expect(result.current.forcedPart).toEqual(FORCEABLE_PARTS[FORCEABLE_PARTS.length - 1]);
+  await act(async () => result.current.cycleForcedPart());
+  expect(result.current.forcedPart).toBeNull();
+  expect(result.current.direction.lines).toBe(FIXTURE_DIRECTION.lines);
+});
+
 test('is inert when disabled', async () => {
   const { result } = await renderHook(() => useFixturePlayback(false));
+  await act(async () => result.current.cycleForcedPart());
+  expect(result.current.forcedPart).toBeNull();
   await act(async () => result.current.cyclePalette());
   expect(result.current.direction).toBe(FIXTURE_DIRECTION);
   await act(async () => result.current.toggle());

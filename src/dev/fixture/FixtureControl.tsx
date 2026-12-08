@@ -5,6 +5,7 @@ import { paletteFamilyKeyFor } from '../../direction/palettes';
 import { DEFAULT_CHROME_THEME } from '../../theme/chrome';
 import type { ChromeTheme } from '../../theme/chrome';
 import { useFrameRate } from '../useFrameRate';
+import { forcedPartLabel } from './forcePart';
 import { fixturePositionMs } from './useFixturePlayback';
 import type { FixturePlayback } from './useFixturePlayback';
 
@@ -25,7 +26,8 @@ function formatPosition(positionMs: number): string {
 /**
  * Development pill (top-right, below the scene lock) that drives the fictional
  * fixture song: tap = play/pause, long press = on/off, side buttons seek ±5 s,
- * RELOAD re-validates the fixture direction, and PAL cycles its colour family.
+ * RELOAD re-validates the fixture direction, PAL cycles its colour family,
+ * and PART forces one line part onto the fixture's lines (forcePart.ts).
  * Renders nothing outside development builds.
  */
 export function FixtureControl({ playback, theme = DEFAULT_CHROME_THEME }: FixtureControlProps) {
@@ -53,71 +55,90 @@ export function FixtureControl({ playback, theme = DEFAULT_CHROME_THEME }: Fixtu
   const text = [styles.label, { color: theme.inkMuted }];
 
   return (
-    <View style={styles.row}>
+    <View style={styles.rows}>
+      <View style={styles.row}>
+        <Pressable
+          accessibilityLabel="フィクスチャを5秒戻す"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => playback.seek(-SEEK_MS)}
+          style={pill}
+          testID="fixture-seek-back"
+        >
+          <Text style={text}>−5s</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="フィクスチャ曲を再生"
+          accessibilityRole="button"
+          hitSlop={8}
+          onLongPress={playback.toggle}
+          onPress={playback.active ? playback.playPause : playback.toggle}
+          style={({ pressed }) => [
+            pill,
+            playback.active ? pillActive : null,
+            pressed ? styles.pillPressed : null,
+          ]}
+          testID="fixture-control"
+        >
+          <Text style={[text, playback.active ? { color: theme.ink } : null]}>{label}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="フィクスチャを5秒進める"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => playback.seek(SEEK_MS)}
+          style={pill}
+          testID="fixture-seek-forward"
+        >
+          <Text style={text}>+5s</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="フィクスチャの演出を再読み込み"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => playback.reloadDirection()}
+          style={pill}
+          testID="fixture-reload"
+        >
+          <Text style={text}>RELOAD</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="フィクスチャの色の家族を切り替える"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => playback.cyclePalette()}
+          style={pill}
+          testID="fixture-palette"
+        >
+          <Text style={text}>{`PAL ${paletteFamilyKeyFor(playback.direction.palette) ?? '?'}`}</Text>
+        </Pressable>
+      </View>
+      {/* Its own row: the label runs long (`PART E track-out`). */}
       <Pressable
-        accessibilityLabel="フィクスチャを5秒戻す"
+        accessibilityLabel="フィクスチャに出す歌詞の部品を切り替える"
         accessibilityRole="button"
         hitSlop={8}
-        onPress={() => playback.seek(-SEEK_MS)}
-        style={pill}
-        testID="fixture-seek-back"
+        onPress={() => playback.cycleForcedPart()}
+        style={[pill, playback.forcedPart !== null ? pillActive : null]}
+        testID="fixture-part"
       >
-        <Text style={text}>−5s</Text>
-      </Pressable>
-      <Pressable
-        accessibilityLabel="フィクスチャ曲を再生"
-        accessibilityRole="button"
-        hitSlop={8}
-        onLongPress={playback.toggle}
-        onPress={playback.active ? playback.playPause : playback.toggle}
-        style={({ pressed }) => [
-          pill,
-          playback.active ? pillActive : null,
-          pressed ? styles.pillPressed : null,
-        ]}
-        testID="fixture-control"
-      >
-        <Text style={[text, playback.active ? { color: theme.ink } : null]}>{label}</Text>
-      </Pressable>
-      <Pressable
-        accessibilityLabel="フィクスチャを5秒進める"
-        accessibilityRole="button"
-        hitSlop={8}
-        onPress={() => playback.seek(SEEK_MS)}
-        style={pill}
-        testID="fixture-seek-forward"
-      >
-        <Text style={text}>+5s</Text>
-      </Pressable>
-      <Pressable
-        accessibilityLabel="フィクスチャの演出を再読み込み"
-        accessibilityRole="button"
-        hitSlop={8}
-        onPress={() => playback.reloadDirection()}
-        style={pill}
-        testID="fixture-reload"
-      >
-        <Text style={text}>RELOAD</Text>
-      </Pressable>
-      <Pressable
-        accessibilityLabel="フィクスチャの色の家族を切り替える"
-        accessibilityRole="button"
-        hitSlop={8}
-        onPress={() => playback.cyclePalette()}
-        style={pill}
-        testID="fixture-palette"
-      >
-        <Text style={text}>{`PAL ${paletteFamilyKeyFor(playback.direction.palette) ?? '?'}`}</Text>
+        <Text style={[text, playback.forcedPart !== null ? { color: theme.ink } : null]}>
+          {forcedPartLabel(playback.forcedPart)}
+        </Text>
       </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
+  rows: {
     position: 'absolute',
     right: 20,
     top: 72,
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  row: {
     flexDirection: 'row',
     gap: 6,
   },

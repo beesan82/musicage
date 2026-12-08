@@ -1,0 +1,191 @@
+import { countBundle, kindsTable } from '../../dev/fixture/partCounts';
+import { SONG_BUNDLE, bundleSeed } from '../../dev/fixture/songBundle';
+import { kimeLines } from '../kime';
+import { lineTraitsOf } from '../lineTraits';
+import { directSongByRules, ENTRANCE_POOL, isStrongEntrance } from '../ruleBasedDirector';
+import type { Hold, LineExit, Ornament } from '../types';
+import { validateSongDirection } from '../validateDirection';
+
+// The part counts over the song bundle (assets design §4.1 "轍を踏まない仕組み",
+// §4.5, 段1): every song of the bundle through the rules, with the seed the
+// app gives a recognized song, and the counts checked against three tripwires:
+// a part the rules never choose, a part that fills too much of one song, and
+// a strong motion off a kime line.
+//
+// Set PART_COUNTS=1 to print the kinds per song (the table in the progress
+// report): `PART_COUNTS=1 npx jest partCounts --watchman=false`.
+
+/** A part may wear at most this share of one song's shown lines. */
+const MAX_SHARE = 0.4;
+
+/**
+ * Parts the rules are meant never to choose: `scatter` is strong but no kime
+ * line's entrance (design spec §9.3 rule 2, ruleBasedDirector KIME_ENTRANCES).
+ */
+const NEVER_CHOSEN = new Set(['entrance:scatter']);
+
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin'];
+const EXITS: readonly Exclude<LineExit, 'auto'>[] = ['proof-delete', 'condense'];
+const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = ['rule', 'frame', 'grid', 'circle', 'numeral', 'colophon', 'seigaiha'];
+
+/** Every part of every slot, `slot:part`, the quiet defaults (`auto`, `none`) aside. */
+const ALL_PARTS = [
+  ...ENTRANCE_POOL.map((p) => `entrance:${p}`),
+  ...HOLDS.map((p) => `hold:${p}`),
+  ...EXITS.map((p) => `exit:${p}`),
+  ...ORNAMENTS.map((p) => `ornament:${p}`),
+  'camera:beat-breath',
+];
+
+const directed = SONG_BUNDLE.map((song) => {
+  const d = directSongByRules(song.lines, bundleSeed(song));
+  const mode = d.repeatMode ?? 'promote';
+  const traits = lineTraitsOf(song.lines, mode);
+  const kime = kimeLines(song.lines, mode);
+  const shown = d.lines.flatMap((line, i) => {
+    const t = traits[i];
+    if (!t) return [];
+    // A line coming back under `replay` is its first appearance exactly
+    // (§9.3 rule 3), not a choice of the rules.
+    return [{ line, i, t, kime: kime[i] === true, replay: mode === 'replay' && t.returning }];
+  });
+  return { song, d, mode, shown };
+});
+
+describe('the song bundle (assets design §4.5)', () => {
+  test('holds twelve fictional songs of different shapes, each passing the validator', () => {
+    expect(SONG_BUNDLE.length).toBeGreaterThanOrEqual(12);
+    expect(new Set(SONG_BUNDLE.map((s) => s.key)).size).toBe(SONG_BUNDLE.length);
+    expect(new Set(SONG_BUNDLE.map(bundleSeed)).size).toBe(SONG_BUNDLE.length);
+    for (const { song, d } of directed) {
+      expect(validateSongDirection(d, song.lines)).not.toBeNull();
+    }
+  });
+
+  test('covers the shapes it stands for', () => {
+    const blank = (lines: readonly string[]) => lines.some((l) => l.trim() === '');
+    const repeats = (lines: readonly string[]) => {
+      const sung = lines.map((l) => l.trim()).filter((l) => l !== '');
+      return new Set(sung).size < sung.length;
+    };
+    const share = (lines: readonly string[], test: (l: string) => boolean) => {
+      const sung = lines.map((l) => l.trim()).filter((l) => l !== '');
+      return sung.filter(test).length / sung.length;
+    };
+    const by = (key: string) => SONG_BUNDLE.find((s) => s.key === key)!.lines;
+
+    // Blank lines into four sections or more, and a run of repeated lines that comes back twice.
+    const sections = by('sections-chorus').join('\n').split(/\n\s*\n/).length;
+    expect(sections).toBeGreaterThanOrEqual(4);
+    expect(by('sections-chorus').filter((l) => l === '光を灯せ').length).toBeGreaterThanOrEqual(6);
+    // No blank line and nothing repeated.
+    expect(blank(by('run-on'))).toBe(false);
+    expect(repeats(by('run-on'))).toBe(false);
+    // Mostly Latin.
+    expect(share(by('latin'), (l) => /[A-Za-z]/.test(l))).toBeGreaterThanOrEqual(0.6);
+    // Short kanji lines.
+    expect(share(by('kanji-short'), (l) => [...l].length <= 5)).toBe(1);
+    // Many cries.
+    expect(share(by('exclaims'), (l) => /[！!]$/.test(l))).toBeGreaterThanOrEqual(0.5);
+    // Many lines over twenty glyphs.
+    expect(share(by('long-lines'), (l) => [...l].length > 20)).toBeGreaterThanOrEqual(0.5);
+    // Both repeat modes occur in the bundle.
+    expect(new Set(directed.map((s) => s.mode))).toEqual(new Set(['promote', 'replay']));
+  });
+});
+
+describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
+  test('every part is chosen somewhere in the bundle (scatter aside, by design)', () => {
+    const chosen = new Set<string>();
+    for (const { shown } of directed) {
+      for (const { line } of shown) {
+        chosen.add(`entrance:${line.entrance}`);
+        chosen.add(`hold:${line.hold}`);
+        if (line.exit !== undefined) chosen.add(`exit:${line.exit}`);
+        chosen.add(`ornament:${line.ornament}`);
+        if (line.camera !== undefined) chosen.add(`camera:${line.camera}`);
+      }
+    }
+    const missing = ALL_PARTS.filter((p) => !chosen.has(p) && !NEVER_CHOSEN.has(p));
+    expect(missing).toEqual([]);
+    for (const p of NEVER_CHOSEN) expect(chosen.has(p)).toBe(false);
+  });
+
+  // The share is taken of the parts the rules choose line by line. The hold
+  // is left out: §9.3 rule 1 settles one hold on a whole section, so a song
+  // of two or three sections wears one hold on half its lines by design (its
+  // change from section to section is checked in ruleBasedDirector.test.ts).
+  // The camera is left out for the same reason. A replay is left out of the
+  // count (it is its first appearance, not a choice), not of the song's lines.
+  test('no entrance, named exit or ornament fills more than 40% of one song’s shown lines', () => {
+    const over: string[] = [];
+    for (const { song, shown } of directed) {
+      const tally = new Map<string, number>();
+      for (const { line, replay } of shown) {
+        if (replay) continue;
+        const parts = [`entrance:${line.entrance}`];
+        if (line.exit !== undefined && line.exit !== 'auto') parts.push(`exit:${line.exit}`);
+        if (line.ornament !== 'none') parts.push(`ornament:${line.ornament}`);
+        for (const p of parts) tally.set(p, (tally.get(p) ?? 0) + 1);
+      }
+      for (const [part, n] of tally) {
+        if (n / shown.length > MAX_SHARE) over.push(`${song.key}: ${part} ${n}/${shown.length}`);
+      }
+    }
+    expect(over).toEqual([]);
+  });
+
+  test('the strong motions stay on kime lines, and off the second of kime lines in a row', () => {
+    const off: string[] = [];
+    for (const { song, shown } of directed) {
+      for (const { line, i, t, kime, replay } of shown) {
+        if (replay) continue;
+        const strong = isStrongEntrance(line.entrance) || line.hold === 'shake';
+        if (strong && (!kime || t.kimeFollows)) off.push(`${song.key}#${i}: ${line.entrance}/${line.hold}`);
+      }
+    }
+    expect(off).toEqual([]);
+  });
+
+  test('prints the kinds per song when PART_COUNTS=1 (for the progress report)', () => {
+    const table = kindsTable(countBundle(directSongByRules));
+    expect(table.split('\n')).toHaveLength(SONG_BUNDLE.length + 3);
+    // Read through globalThis: the project's types are jest's only, not node's.
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    if (env?.PART_COUNTS === '1') {
+      console.log(table);
+    }
+  });
+});
+
+describe('determinism over the bundle (§9.3: text, order and seed only)', () => {
+  test('the same song gets the same directions every time, from a copy of its lines too', () => {
+    for (const { song, d } of directed) {
+      expect(directSongByRules(song.lines, bundleSeed(song))).toEqual(d);
+      expect(directSongByRules([...song.lines], `${song.artist}/${song.title}`)).toEqual(d);
+    }
+  });
+
+  test('no song’s directions depend on the songs directed before it', () => {
+    const forward = SONG_BUNDLE.map((s) => directSongByRules(s.lines, bundleSeed(s)));
+    const backward = [...SONG_BUNDLE].reverse().map((s) => directSongByRules(s.lines, bundleSeed(s))).reverse();
+    expect(backward).toEqual(forward);
+  });
+
+  test('the lines given in are not changed, and the counts come out the same twice', () => {
+    for (const song of SONG_BUNDLE) {
+      const frozen = Object.freeze([...song.lines]);
+      expect(() => directSongByRules(frozen, bundleSeed(song))).not.toThrow();
+      expect(frozen).toEqual(song.lines);
+    }
+    expect(kindsTable(countBundle(directSongByRules))).toBe(kindsTable(countBundle(directSongByRules)));
+  });
+
+  test('a different seed may change the song, but the same seed never does', () => {
+    const song = SONG_BUNDLE[0]!;
+    const seeds = ['架空/一', '架空/二', '架空/三', '架空/四'];
+    const runs = seeds.map((seed) => directSongByRules(song.lines, seed));
+    expect(seeds.map((seed) => directSongByRules(song.lines, seed))).toEqual(runs);
+    expect(new Set(runs.map((r) => JSON.stringify(r.lines))).size).toBeGreaterThan(1);
+  });
+});

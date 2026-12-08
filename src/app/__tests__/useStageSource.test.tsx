@@ -47,6 +47,8 @@ const playbackOff: FixturePlayback = {
   seek: noop,
   reloadDirection: noop,
   cyclePalette: noop,
+  forcedPart: null,
+  cycleForcedPart: noop,
 };
 
 const frame = (timestampMs: number, level: number): EarFeatures => ({

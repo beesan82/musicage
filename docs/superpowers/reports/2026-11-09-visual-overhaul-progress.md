@@ -1357,3 +1357,106 @@
 - 長時間の聴取と曲の切り替えで落ちない。サージの出入りで、字と背面の色が今までどおり動く。
 
 **未検証**: `npm test -- --watchman=false` と `npm run typecheck` は実行していない（シェルでのテスト実行が承認待ちで止まる）。`stageEndurance.test.tsx` の該当の1件が通ることも、まだ確かめていない。
+
+## 段1 後半: 出現数の検査・曲の束・仕様の状態（2026-12-08、ブランチ `feat/15d-stage1`）
+
+前半（task s1）で入れた 15d-1 の規則と配線の上に、轍を踏まない仕組みの検査を足した（資産設計書 §4.1、§4.5、§5 の段1）。規則と候補表の中身は変えていない。
+
+### 前提の食い違い
+
+- 資産設計書（`musicage-review/assets-design.md`）は、この作業環境からは読めなかった（作業ディレクトリの外で、読み取りが許可されなかった）。曲の束の形、検査の 3 条件、強制表示の入口は、依頼文と本書の設計書 §9.3 から組み立てた。資産設計書と食い違う所があれば直す。
+- 「パターンの強制表示」はまだ実装されていない（15b 第1段の記録と `docs/15b-design-fable.md` の未決 1）。同じ考え方（開発用のピルで切り替える、本番の選択を通らない）で、部品の強制を先に作った。
+
+### 実施内容
+
+- **架空の曲の束** `src/dev/fixture/songBundle.ts`（12 曲）。曲名・アーティスト・歌詞はすべて架空。seed はアプリと同じ `${artist}/${title}`。
+
+  | key | 形 | 表示行 |
+  | --- | --- | --- |
+  | sections-chorus | 空行で 6 塊（4 セクション＋反復の塊が 2 回戻る） | 19 |
+  | run-on | 空行も反復も無い | 16 |
+  | latin | 英字が多い（反復の塊あり） | 15 |
+  | kanji-short | 漢字の多い 5 字以内の行 | 15 |
+  | exclaims | 行末が感嘆符の行が半分以上 | 14 |
+  | long-lines | 20 字を超える行が多い | 9 |
+  | hiragana | ひらがなだけの短い行（ゴシックの曲） | 12 |
+  | tiny | 5 行だけ | 5 |
+  | chant | 1 行を 5 回繰り返す | 11 |
+  | blank-heavy | 1〜2 行のセクションが続く | 9 |
+  | mincho-ballad | 漢字の多い中くらいの行（明朝の曲）、反復の塊が 1 回戻る | 13 |
+  | two-hooks | 別々の反復の塊が 2 つ、感嘆符のサビ | 18 |
+
+- **出現数の検査** `src/direction/__tests__/partCounts.test.ts`。束の全曲にルールベースを掛けて、次に当たったら落とす。
+  1. 束全体で一度も選ばれない部品がある（入り方 12・保持 6・退場 2・装飾 7・カメラ 1。`auto` と `none` は数えない）。`scatter` だけは規則が使わない設計（§9.3 規則 2 のキメ行の候補に無い）なので、「選ばれないこと」を逆に確かめる。
+  2. 1 曲の中で、入り方・名前のある退場・装飾のどれか 1 つが表示行の 40% を超える。
+  3. 強い動き（`drop` `gather` `scatter` `kakejiku`、`shake`）がキメ行以外か、続くキメ行の 2 つ目に出る。
+  - 決定性: 同じ曲は毎回同じ（行の配列のコピーでも）、前に別の曲を通しても変わらない（束を逆順に通して比べる）、渡した行の配列を書き換えない（凍結した配列で通る）、同じ seed は同じで別の seed なら変わりうる。
+  - 束の形の検査（4 セクション以上、空行も反復も無い曲、英字 6 割以上、感嘆符 5 割以上、20 字超 5 割以上、両方の `repeatMode` が出る）と、全曲が検証を通ること。
+- **数える関数** `src/dev/fixture/partCounts.ts`（`countBundle` / `kindsTable`）。方向と行の本文だけを読むので、古いコミットのディレクターにもそのまま掛けられる。`PART_COUNTS=1` で検査を回すと、1 曲あたりの種類数の表を出す。
+- **部品の強制（開発用）** `src/dev/fixture/forcePart.ts`。フィクスチャの操作列の 2 段目に `PART` ピル（`fixture-part`）を足し、押すたびに「なし → 入り方 12 → 保持 6 → 退場 2 → 装飾 7 → カメラ → なし」と進む。選んだ部品をフィクスチャ曲の表示行すべてに付ける（`scatter` と `shake` は検証が 2 行続きを禁じるので 1 行おき）。`colophon` は行を隅に置く。通るのは `useFixturePlayback` の返す方向だけで、ルールベースと認識した曲の方向は通らない。舞台の fitGuard はそのまま掛かるので、表示時間・拍・背面に合わない部品は舞台で静かな部品に譲る。
+
+### 判断
+
+1. **40% の検査から保持とカメラを外した。** §9.3 規則 1 で保持はセクションに 1 つなので、2〜3 セクションの曲では 1 つの保持が半分以上の行に付くのが設計どおりになる。保持がセクションごとに替わることは `ruleBasedDirector.test.ts` が見ている。カメラも同じ理由（セクションごと）。
+2. **40% の分子から完全再現の再登場を外した**（分母の表示行には入れる）。再登場は初出の写しで、規則の選択ではない（§9.3 規則 3）。入れると、サビの多い `replay` の曲は規則と無関係に超える。
+3. **`tiny` を 5 行にした。** 「直前 2 行と同じ入り方は選ばない」だけでは、4 行の曲で 1 行目と 4 行目が同じ入り方になりうる（50%）。規則違反ではないので、検査の側ではなく曲の側を 5 行にした（5 行なら最大 2/5 = 40% で、超えない）。同じ理由で、表示行が 4 行と 7 行の曲は束に入れていない。曲を足すときもこの 2 つは避ける。
+4. **`two-hooks` に 3 行の連を足した。** `promote` の曲では再登場の行が全部同じ印（`frame` か `circle`、本文のハッシュで決まる）になりうる。足す前の 15 行では最悪 6/15 = 40% 超えになる組み合わせがあったので、普通の行を足して 6/18 にした。
+5. **重みは変えていない。** 検査は書いたが実行できていないので、落ちるかどうかは分からない。落ちた場合に調整する候補は、一度も選ばれない部品なら `track-out`（相性の加点が無く、常に 0.5）、`furin`（セクションの全行が縦組み 10 字以内でキメ行を含まないときだけ）、`frame` / `circle`（本文のハッシュ次第）。重みの範囲で直し、変えた箇所をここに書く。
+   - **追記（`track-out` が選ばれなかった件）。** 監督側で検査を回したところ、「every part is chosen」が `entrance:track-out` の 1 件だけで落ちた（ほかの検査は通過）。原因は相性の加点の片寄りで、`track-in` は横組みの行で × 1.25 が付くのに `track-out` には何も付かないため、どの行でも `track-in` ≧ `track-out` になる。セクションのパレットは行ごとの重みの合計で上位 3 つを取るので、`track-out` は `track-in` より上に来られず、パレットに入らなかった。
+   - 直し（`src/direction/ruleBasedDirector.ts`、重みの範囲だけ）: `track-out` を `track-in` の対として、`track-in` が上がらない側で上げた。
+     - `calmEntranceWeight`: 縦組みの行で `print` / `trace` と並んで `track-out` も × AFFINITY（1.25）。`track-in` の「横組み」の対。
+     - `placementAffinity`: 中央の行で `drop` / `gather` / `kakejiku` と並んで `track-out` も × AFFINITY。`track-in` の「四隅」の対。キメ行の強い入り方の重み（`kimeEntranceWeight`）は `track-out` を扱わないので変わらない。効くのは、通常の行が中央に置かれたときと、続くキメ行の 2 つ目が静かな入り方を選ぶとき（`calmFallback`）。
+     - 適合ゲート（14 字以内）、基礎の重み 0.5、新奇性、パレットの上限は変えていない。
+   - 影響の見込み（未計測）: 保持・退場・装飾は入り方を読まない（`holdWeight` / `exitWeight` / `ornamentWeight` と新奇性の履歴はどれも入り方と独立）ので、`furin` / `frame` / `circle` を含め、保持・退場・装飾の選ばれ方は変わらない。変わるのは入り方だけ。縦組みでかなの多いセクションでは、パレットの 3 つ目が `print` / `trace` と同点の `track-out` に寄る。`cut` / `rise` は `latin`、`fade` は `kanji-short` / `long-lines` の本文の性格の順位で入るので残るはず。いちばん危ないのは `track-in` で、これまで縦組みのセクションの 3 つ目を同点のゆらぎで取っていたなら、今度は `track-out` に押し出されうる。検査で `track-in` が落ちたら、縦組みの加点をやめて中央の加点だけにするのではなく（パレットは置き場所を見ないので中央だけでは `track-out` が入らない）、`track-in` 側の条件の当たり方を見直す。
+   - 設計書 §9.3 規則 4 の「組みと入り方の相性」の行（縦組みは `kakejiku` / `print` / `trace`、中央の行は `drop` / `gather` / `kakejiku`）には、まだ `track-out` を足していない。この直しで良ければ、両方に `track-out` を足す。
+   - **追記 2（修正1のあと `rise` が選ばれなくなった件）。** 修正1のあと監督側で検査を回すと、`track-out` は選ばれるようになったが、「every part is chosen」が今度は `entrance:rise` の 1 件だけで落ちた（ほかの検査は通過）。
+   - 原因（コードを読んで出したもので、計測はしていない）:
+     - **`rise` は英字の行の外では `fade` の写しになっている。** 基礎の重みはどちらも 0.5、組みの加点はどちらにも無く、置き場所の加点はどちらも四隅で × 1.25。`fade` は漢字の多い行と 20 字を超える行で本文の性格の順位が付くが、`rise` に順位が付くのは英字の行だけ。英字でない行では `rise` が `fade` を上回る道はゆらぎだけになる。
+     - **修正1の前に `rise` が勝っていたのは、たぶんそのゆらぎの枠。** 縦組みのかなのセクションでは `print` / `trace` だけが 0.625 で、パレットの 3 つ目は 0.5 同士のくじだった。修正1で `track-out` も縦組みで 0.625 になり、3 つ目は `track-out` に決まるようになったので、くじの枠が消えた。中央の行の `calmFallback` でも `track-out` が × 1.25 になり、`rise` より上に来る。
+     - **`rise` の本来の勝ち筋（`latin`）は、曲全体の入り方の上限で塞がれていた。** 束の `latin` は英字の行の大半が 20 字を超える（23〜28 字。短いのは `say it once` / `say it twice` だけ）。`characterEntrances` は「20 字超」を「英字」より先に見ていたので、これらの行は長い行として `slide` / `print` / `fade` を引き、セクション 0 のパレットが `slide` / `print` / `fade` で決まる（`fade` は合計 2.4 で、ゆらぎの下限でも 2.04、ほかは最大 1.5）。セクション 1 では `say it twice` が `slide` / `cut` / `rise` の順位を持つが、通常の行の新しい入り方は曲で 4 つまで（`CALM_SONG_ENTRANCES_MAX`）なので、新しく入れるのは 1 つだけ。合計の重みが上の `cut`（1.4）がそれを取り、`rise`（1.3）は上限で飛ばされる。セクション 2 も英字の長い行なので同じ。
+   - 直し（`src/direction/ruleBasedDirector.ts` の `characterEntrances`、本文の性格の順位の範囲だけ）: 判定の順を「感嘆 → 英字 → 20 字超 → 漢字」に替えた（前は「感嘆 → 20 字超 → 英字 → 漢字」）。英字の行は、長くても英字として `slide` / `cut` / `rise` を引く。
+     - 設計書 §4 の候補の書き方（「感嘆の行は…、漢字の多い行は…、英字の行は…、20 字を超える行は…」）でも、英字は 20 字超より前に挙がっている。長い行に要る制限は別に掛かっていて、この順には頼っていない（`gather` の 20 字超の除外は `kimeEntranceWeight` が行の長さを直接見る、`track-in` / `track-out` の 14 字以内は `calmEntranceWeight` の適合ゲート、`scatter` は規則が使わない）。
+     - 基礎の重み、組みと置き場所の相性、新奇性、パレットと曲の上限は変えていない。`rise` に新しい相性の条件は足していない（理由は下の「足さなかったもの」）。
+   - 効く範囲: 英字が半分以上で 20 字を超える行だけ。束では `latin` の 6 行（0〜2、9、10、12 行目）だけで、ほかの 11 曲と `ruleBasedDirector.test.ts` / `LyricStage.test.tsx` の歌詞には当たる行が無い（どれも英字の行は 20 字以内か、英字が半分未満）。曲ごとの演出はほかの曲と独立なので、ほかの 11 曲の出方は 1 つも変わらない。
+   - `rise` が選ばれる根拠（ゆらぎに頼らない）: `latin` のセクション 0 は 3 行とも英字の長い普通の行（反復もキメも無いので、`repeatMode` によらない）。パレットは `slide` 3.75、`cut` 2.7、`rise` 2.4、ほか 1.5（`track-in` / `track-out` は 14 字超で 0）なので、ゆらぎの下限（× 0.85）でも `slide` / `cut` / `rise` の 3 つに決まる。行ごとには「直前 2 行と同じ入り方は選ばない」ので、3 行目は 1・2 行目が使わなかった残りの 1 つに必ずなる。よって `slide` / `cut` / `rise` の 3 つとも、この 3 行で必ず 1 回ずつ選ばれる。
+   - ほかの部品への影響の見込み（未計測）:
+     - `furin` / `frame` / `circle` と退場・装飾・保持: 修正1と同じく、保持・退場・装飾の重みと新奇性の履歴は入り方を読まないので変わらない。
+     - `cut`: 前は `latin` のセクション 1 で入っていた。今は上の理由でセクション 0 で必ず選ばれる。
+     - `print` / `fade`: `latin` のセクション 0 からは外れるが、`kanji-short` のセクション 0（4 行とも漢字の普通の行で、パレットが `print` / `trace` / `fade` に決まり、上と同じ理屈で 3 つとも選ばれる）で残る。
+     - `track-in` / `track-out`: 前も `latin` のパレットには入っていなかった（曲の上限が埋まっていたため）。変わりうるのは `latin` が `promote` のときの、続くキメ行の 2 つ目（`calmFallback`、15〜17 行目）だけ。たとえば `止まらない`（縦組み・中央）では `track-out` が 0.78 で `print` / `trace` の 0.625 を上回るので、曲 6 種の上限に掛からなければ前と同じく `track-out` になる。上限までの使用数は前（`slide` / `print` / `fade` / `cut` ＋キメ行の分）と今（`slide` / `cut` / `rise` ＋キメ行の分）で今のほうが多くはならないはず。`track-out` / `track-in` の勝ち筋がここだけだった場合に限って落ちうるので、検査で確かめる。
+     - 40%: `latin` の表示行は 16。`slide` はセクション 0 で 1 回、以降もパレットの中で 3 行に 1 回までなので、前と同じく 5 回前後（約 31%）の見込み。`rise` も同程度以下。
+   - 足さなかったもの（後回し）: `rise` が英字の行の外で `fade` の写しになっている点は残っている。依頼の例にあった「下から立つ」相性（たとえば四隅の加点を下の隅は `rise`、上の隅は `fade` に分ける）は動きの意味には合うが、`fade` と `track-in` の四隅の加点にも触ることになり、束の 12 曲すべての入り方が動く。計測できない今は、効く範囲が `latin` に閉じる直しを選んだ。分けるなら、その時に設計書 §9.3 規則 4 の「四隅の行は `fade` / `rise` / `track-in`」の行も書き換え、`track-in` / `track-out` / `furin` を含めて検査し直す。
+
+### 規則の前と後の種類数（2026-12-08 に監督側で計測）
+
+1 曲あたりの入り方・退場・保持・装飾の種類数（`auto` と `none` も 1 種と数える）。「前」は 15d-1 を入れる前のディレクター（`HEAD` = 5df57dc の `ruleBasedDirector.ts`）、「後」は作業中の変更。この作業環境では node も jest も承認待ちで止まるため、数は出せていない。監督側で次の手順で出し、下の表を埋める。
+
+- 後: `PART_COUNTS=1 npx jest partCounts --watchman=false` の出力の表。
+- 前: `git worktree add .worktrees/before HEAD` のあと、`node_modules` をリンクし（`ln -s ../../node_modules .worktrees/before/node_modules`）、`src/dev/fixture/songBundle.ts` と `src/dev/fixture/partCounts.ts` を同じ場所へ写す。`.worktrees/before/src/direction/__tests__/print.test.ts` に次を置いて `npx jest print --watchman=false`（`.worktrees/before` で）。終わったら `git worktree remove .worktrees/before`。
+
+  ```ts
+  import { countBundle, kindsTable } from '../../dev/fixture/partCounts';
+  import { directSongByRules } from '../ruleBasedDirector';
+  test('print', () => console.log(kindsTable(countBundle(directSongByRules))));
+  ```
+
+| | 入り方 | 退場 | 保持 | 装飾 |
+| --- | --- | --- | --- | --- |
+| 前（1 曲平均） | 6.17 | 1.00 | 4.50 | 2.00 |
+| 後（1 曲平均） | 4.33 | 1.67 | 2.58 | 4.25 |
+
+コードから言える見込み（数ではない）: 保持は前は行ごとに替わり、後はセクションに 1 つなので、後の方が少なくなるはず。退場と装飾は、前の規則は名前のある退場を選ばず装飾も限られていたので、後の方が増えるはず。入り方は後で曲 6 種・セクション 3 種の上限が掛かる。
+
+### 変更ファイル
+
+- 新規: `src/dev/fixture/songBundle.ts`、`src/dev/fixture/partCounts.ts`、`src/dev/fixture/forcePart.ts`、`src/direction/__tests__/partCounts.test.ts`、`src/dev/fixture/__tests__/forcePart.test.ts`
+- 変更: `src/dev/fixture/useFixturePlayback.ts`（`forcedPart` / `cycleForcedPart`）、`src/dev/fixture/FixtureControl.tsx`（`PART` ピル、操作列を 2 段に）、`src/dev/fixture/__tests__/useFixturePlayback.test.tsx`、`src/dev/fixture/__tests__/FixtureControl.test.tsx`、`src/app/__tests__/useStageSource.test.tsx`（`FixturePlayback` の新しい 2 項目を足しただけ）、設計書 §9.3 の実装状態の表と改定履歴、この記録
+- 変更（検査を通すための重みの直し、上の 5. の追記）: `src/direction/ruleBasedDirector.ts`（修正1: `calmEntranceWeight` と `placementAffinity` の `track-out`。修正2: `characterEntrances` の判定の順）
+
+### 実機で確認すること（段1）
+
+- フィクスチャで `PART` ピルを押し、部品ごとに全行へ付いて見える。特に `kakejiku`・`furin`・`colophon`・`seigaiha`・`beat-breath`。表示時間の短い行で、入り方が `fade` / `cut` に譲るのは fitGuard の仕様どおり。
+- 操作列の 2 段目（`PART` ピル）が、ワードマーク行や舞台の行と重ならない。
+- 実際の曲で、1 曲の中の入り方・装飾が単調に見えないか、逆にうるさくないか。キメ行だけが強く動いて見えるか。
+
+**監督側の検証（2026-12-08）**: 全テスト 82 スイート・1400 件すべて合格、`npm run typecheck` 合格。種類数の表は上のとおり計測済み。出現数検査は 2 回の重み調整（track-out への相性の追加、続いて rise の勝ち筋の回復）を経て合格した。

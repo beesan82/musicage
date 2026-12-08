@@ -21,13 +21,14 @@ import type { Uv } from '../textures/surfaceModel';
 import { TextureBackground } from '../textures/TextureBackground';
 import type { CutoutHole } from '../visualizer/cutout';
 import { songEndingFromMs } from '../visualizer/link';
-import { interludeShowsClock } from '../visualizer/patterns';
+import { interludeShowsClock, planStageVisualizer } from '../visualizer/patterns';
 import type { VisualizerKey, VisualizerStage } from '../visualizer/patterns';
 import { isDrawable } from '../visualizer/registry';
 import { StageVisualizer } from '../visualizer/StageVisualizer';
 import { advanceMeasure } from './fontMeasure';
 import { createStageFont, FONT_SOURCES, useStageTypefaces } from './fonts';
 import type { FontKey, FontWeight } from './fonts';
+import { fitGuard, lineDisplayMs } from './fitGuard';
 import { GlowLayer } from './GlowLayer';
 import { GlyphLayer } from './GlyphLayer';
 import type { GlyphBody } from './GlyphLayer';
@@ -564,6 +565,23 @@ export function LyricStage({
     );
   }, [area, faces, fonts, plainArtist, plainText, plainTitle, viewport]);
 
+  // Whether the synced song's pattern draws behind the type, latched for each
+  // line: a pattern chosen while a line is on stage reaches the stage at the
+  // next line (visualizer link.ts), so the line on stage keeps the fit it
+  // was read with instead of losing an ornament halfway.
+  const syncedPattern = source.kind === 'synced' ? (source.pattern ?? null) : null;
+  const songUnderBack =
+    syncedPattern !== null && planStageVisualizer('synced', syncedPattern, isDrawable).place === 'back';
+  const underBackRef = useRef<{ lines: readonly LyricLine[] | null; index: number; back: boolean }>({
+    lines: null,
+    index: Number.NaN,
+    back: songUnderBack,
+  });
+  if (underBackRef.current.index !== lineIndex || underBackRef.current.lines !== lines) {
+    underBackRef.current = { lines, index: lineIndex, back: songUnderBack };
+  }
+  const lineUnderBack = underBackRef.current.back;
+
   const lineScene = useMemo<LineScene | null>(() => {
     if (fonts === null || area === null || numeralFont === null) return null;
     if (nameplate !== null) {
@@ -592,7 +610,15 @@ export function LyricStage({
     if (lines === null || songDirection === null || lineIsEmpty) return null;
     const text = lines[lineIndex]?.text.trim() ?? '';
     if (text === '') return null;
-    const direction = songDirection.lines[lineIndex] ?? FALLBACK_DIRECTION;
+    // The stage's fit check (fitGuard.ts, assets design §4.3) on every read of
+    // the line's direction: the beat period, the song's pattern and the
+    // line's display time decide which of its parts may run here.
+    const direction = fitGuard(songDirection.lines[lineIndex] ?? FALLBACK_DIRECTION, {
+      glyphCount: [...text].filter((c) => c.trim() !== '').length,
+      periodMs: beatValues.periodMs.value,
+      displayMs: lineDisplayMs(lines, lineIndex),
+      backPattern: lineUnderBack,
+    });
     // The line and its context lines keep clear of the room its ornament takes.
     // A furin line also leaves room above it for the thread it hangs by.
     const ornamentArea = lineArea(area, direction, numeralFont.getMetrics());
@@ -621,9 +647,11 @@ export function LyricStage({
     };
   }, [
     area,
+    beatValues,
     fonts,
     lineIndex,
     lineIsEmpty,
+    lineUnderBack,
     lines,
     nameplate,
     numeralFont,
@@ -1140,7 +1168,11 @@ export function LyricStage({
   // (direction kime.ts); the answer is due when the line lands (its entrance
   // is over), read once per line like the cut-out's hole. The song's end is
   // when the line after the last sung one begins.
-  const backAnswers = useMemo(() => (lines === null ? null : backAnswerLines(lines.map((l) => l.text))), [lines]);
+  const repeatMode = songDirection?.repeatMode;
+  const backAnswers = useMemo(
+    () => (lines === null ? null : backAnswerLines(lines.map((l) => l.text), repeatMode)),
+    [lines, repeatMode],
+  );
   const kimeKey =
     vizStage === 'synced' && scene !== null && scene.key.startsWith('line:') && backAnswers?.[lineIndex] === true
       ? scene.key

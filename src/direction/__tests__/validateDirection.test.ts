@@ -186,6 +186,16 @@ describe('validateSongDirection', () => {
     expect(validateSongDirection(input, TEXTS)).toEqual(input);
   });
 
+  test('repeatMode is optional; when given it must be promote or replay (§9.3 rule 3)', () => {
+    const lines = [line(), line(), line()];
+    expect('repeatMode' in validateSongDirection(direction(lines), TEXTS)!).toBe(false);
+    for (const repeatMode of ['promote', 'replay'] as const) {
+      expect(validateSongDirection({ ...direction(lines), repeatMode }, TEXTS)?.repeatMode).toBe(repeatMode);
+    }
+    expect(validateSongDirection({ ...direction(lines), repeatMode: 'again' }, TEXTS)).toBeNull();
+    expect(validateSongDirection({ ...direction(lines), repeatMode: 1 }, TEXTS)).toBeNull();
+  });
+
   test('camera is optional; when given it must be none or beat-breath', () => {
     const input = direction([line({ camera: 'beat-breath' }), line({ camera: 'none' }), line()]);
     const clean = validateSongDirection(input, TEXTS);

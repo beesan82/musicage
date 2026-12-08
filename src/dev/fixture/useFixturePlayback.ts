@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { PALETTE_FAMILIES, paletteFamilyKeyFor, type PaletteFamily } from '../../direction/palettes';
 import { validateSongDirection } from '../../direction/validateDirection';
@@ -7,6 +7,8 @@ import { parseLrc } from '../../recognition/lrc';
 import { songPositionMs } from '../../sync/lyricClock';
 import type { LyricAnchor } from '../../sync/lyricClock';
 import { FIXTURE_DIRECTION, FIXTURE_LRC } from './fixtureSong';
+import { forcePart, nextForcedPart } from './forcePart';
+import type { ForcedPart } from './forcePart';
 
 export interface FixturePlayback {
   /** False outside development builds: the fixture is never driven. */
@@ -22,6 +24,10 @@ export interface FixturePlayback {
   reloadDirection(): void;
   /** Swaps palette and texture for the next colour family; line directions stay. */
   cyclePalette(): void;
+  /** The line part forced onto the fixture's lines (forcePart.ts); null when none is. */
+  forcedPart: ForcedPart | null;
+  /** Steps the forced part: none → each part in turn → none. Fixture only. */
+  cycleForcedPart(): void;
 }
 
 interface Transport {
@@ -48,6 +54,9 @@ export function fixturePositionMs(
 export function useFixturePlayback(enabled: boolean = __DEV__): FixturePlayback {
   const [transport, setTransport] = useState<Transport>(OFF);
   const [direction, setDirection] = useState<SongDirection>(FIXTURE_DIRECTION);
+  const [forcedPart, setForcedPart] = useState<ForcedPart | null>(null);
+  // What the stage reads: the fixture direction with the forced part on it.
+  const shownDirection = useMemo(() => forcePart(direction, FIXTURE_TEXTS, forcedPart), [direction, forcedPart]);
 
   const toggle = useCallback(() => {
     setTransport((t) =>
@@ -110,6 +119,10 @@ export function useFixturePlayback(enabled: boolean = __DEV__): FixturePlayback 
     });
   }, []);
 
+  const cycleForcedPart = useCallback(() => {
+    setForcedPart((p) => nextForcedPart(p));
+  }, []);
+
   if (!enabled) {
     return {
       enabled: false,
@@ -122,17 +135,21 @@ export function useFixturePlayback(enabled: boolean = __DEV__): FixturePlayback 
       seek: noop,
       reloadDirection: noop,
       cyclePalette: noop,
+      forcedPart: null,
+      cycleForcedPart: noop,
     };
   }
 
   return {
     enabled: true,
     ...transport,
-    direction,
+    direction: shownDirection,
     toggle,
     playPause,
     seek,
     reloadDirection,
     cyclePalette,
+    forcedPart,
+    cycleForcedPart,
   };
 }

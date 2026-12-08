@@ -1,22 +1,46 @@
 import type { FontKey } from '../typesetting/fonts';
 import { fnv1a } from './hash';
+import { lineTraitsOf } from './lineTraits';
+import type { LineTraits } from './lineTraits';
 import { paletteFamilyFor } from './palettes';
+import { shapesOf } from './shapes';
+import type { Shape } from './shapes';
 import {
   DEFAULT_IDLE_GLYPHS,
+  type Camera,
   type Entrance,
   type Hold,
   type LineDirection,
+  type LineExit,
   type Ornament,
   type Placement,
+  type RepeatMode,
   type Size,
   type SongDirection,
 } from './types';
 
-// The rules (design spec §4 "ルールベース", 2026-11-11 evening): everything
-// follows from the lines' text, their order and the song's seed; nothing is
-// random and nothing listens to the room, so the same song with the same
-// lyrics always gets the same directions. Volume never sets a size.
+export { MIN_ACCENT_REPEATS, shapesOf } from './shapes';
+export type { Shape } from './shapes';
 
+// The rules (design spec §4 "ルールベース", 2026-11-11 evening, and §9.3,
+// build 15d-1): everything follows from the lines' text, their order and the
+// song's seed; nothing is random and nothing listens to the room, so the same
+// song with the same lyrics always gets the same directions. Volume never
+// sets a size.
+//
+// Two passes. The first sets the type of each line (face, weight, size,
+// orientation, emphasis, accent), as before 15d-1. The second sets how it
+// moves and what it wears (entrance, hold, exit, placement, ornament,
+// camera) under the §9.3 rules: each section draws from a palette fixed at
+// its head (rule 1); the strong motions are kept for kime lines (rule 2); a
+// repeated line comes back promoted or replayed, per song (rule 3); the
+// parts that do not fit a line are dropped first, and the rest are weighed
+// by the line's character, by how recently they were used and by their
+// affinity with the line's set (rule 4); one ornament a line at most and one
+// camera a section (rule 5). What the stage alone can know (the beat period,
+// the back pattern, the line's display time) is checked by its fitGuard.
+
+/** Every entrance the rules know (the vocabulary of design spec §4 and §9.2). */
 export const ENTRANCE_POOL: readonly Entrance[] = [
   'cut',
   'drop',
@@ -27,19 +51,30 @@ export const ENTRANCE_POOL: readonly Entrance[] = [
   'print',
   'gather',
   'slide',
+  'kakejiku',
+  'track-in',
+  'track-out',
 ];
-const HOLD_POOL: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe'];
+/** The quiet entrances: the only ones an ordinary line draws (§9.3 rule 2). */
+const CALM_ENTRANCES: readonly Entrance[] = ['cut', 'fade', 'rise', 'print', 'trace', 'slide', 'track-in', 'track-out'];
+/** The strong motions (§9.3 rule 2, assets design §4.4): kime lines only. */
+const STRONG_ENTRANCES: ReadonlySet<Entrance> = new Set<Entrance>(['drop', 'gather', 'scatter', 'kakejiku']);
+/** A kime line's entrances (§9.3 rule 2). `scatter` is strong but no kime's: the rules never use it. */
+const KIME_ENTRANCES: readonly Entrance[] = ['drop', 'gather', 'kakejiku', 'print'];
+/** The holds a section may settle on (`shake` is strong, a kime line's own). */
+const SECTION_HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'breathe', 'furin'];
 const PLACEMENT_POOL: readonly Placement[] = ['top-right', 'bottom-left', 'center', 'top-left', 'bottom-right'];
-/** The entrances that make a 決め: offered first to a returning line. */
-const PEAK_ENTRANCES: readonly Entrance[] = ['drop', 'gather', 'print'];
-/** A returning line's mark; the same text always draws the same one. */
+const CORNERS: ReadonlySet<Placement> = new Set<Placement>(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+const EXIT_POOL: readonly LineExit[] = ['auto', 'proof-delete', 'condense'];
+/** The ornaments an ordinary line's section may draw on (besides `none`). */
+const SECTION_ORNAMENTS: readonly Ornament[] = ['rule', 'grid', 'numeral', 'colophon', 'seigaiha'];
+/** A returning line's mark under `promote`; the same text always draws the same one. */
 const SIGNATURE_ORNAMENTS: readonly Ornament[] = ['frame', 'circle'];
 const SIZE_ORDER: readonly Size[] = ['xs', 's', 'm', 'l', 'xl'];
+const MINCHO_LIKE: ReadonlySet<FontKey> = new Set<FontKey>(['mincho', 'mincho-old', 'brush']);
 
 const MAX_FONTS = 2;
 const MAX_XL_LINES = 3;
-/** How many times a line must recur to count as chorus-like (`accent`). */
-export const MIN_ACCENT_REPEATS = 2;
 /** A line this short may take xl as a short line, budget permitting. */
 const XL_SHORT_LENGTH = 4;
 /** A returning line this short may take xl (one xl column holds about eight). */
@@ -55,14 +90,62 @@ const CONTRAST_UP_LIMIT: Partial<Record<Size, number>> = { s: 32, m: 22, l: 14 }
 // The brief says 0.5, but its own example line (4 kanji in 10 chars) must come out mincho.
 const KANJI_MINCHO_RATIO = 0.4;
 const HAN = /\p{Script=Han}/u;
-const ASCII_ALNUM = /[A-Za-z0-9]/;
 const EXCLAIM = /[！!]/;
 
-/** `pool` rotated to start at a hash of `key`: a deterministic order per line. */
-function rotated<T>(pool: readonly T[], key: string): T[] {
-  if (pool.length === 0) return [];
-  const start = fnv1a(key) % pool.length;
-  return [...pool.slice(start), ...pool.slice(0, start)];
+/** §9.3 rule 1: how many parts a section's palette holds per slot (`none` not counted). */
+export const SECTION_PALETTE = { entrance: 3, exit: 2, hold: 1, ornament: 2, placement: 3, camera: 1 } as const;
+/** §9.3 rule 1: the entrances a whole song uses. */
+export const SONG_ENTRANCES_MAX = 6;
+/** The ordinary lines' palettes stop taking new entrances here, leaving room for two of the kime's. */
+const CALM_SONG_ENTRANCES_MAX = SONG_ENTRANCES_MAX - 2;
+/** §9.2 item 5: a colophon at most this often in a section. */
+export const COLOPHON_PER_SECTION = 2;
+/** §9.3 rule 4: the fit gates the rules can read off the text. */
+export const FURIN_MAX_GLYPHS = 10;
+export const TRACK_MAX_GLYPHS = 14;
+/** §9.3 rule 4: novelty — the last two shown lines' parts × 0.2, the 3rd to 6th × 0.6. */
+const NOVELTY_NEAR = 0.2;
+const NOVELTY_FAR = 0.6;
+const NOVELTY_REACH = 6;
+/** §9.3 rule 4: the affinity of an entrance with the line's set (1.2–1.3). */
+const AFFINITY = 1.25;
+/** §9.3 rule 4: the seeded wobble on every weight, 0.85 to 1. */
+const JITTER_MIN = 0.85;
+
+/** A deterministic weight in [JITTER_MIN, 1] for `key`. */
+function jitter(key: string): number {
+  return JITTER_MIN + (1 - JITTER_MIN) * (fnv1a(key) / 0xffffffff);
+}
+
+/** The heaviest candidate (the first on a tie); undefined when there is none above 0. */
+function heaviest<T>(weighted: readonly (readonly [T, number])[]): T | undefined {
+  let best: T | undefined;
+  let bestWeight = 0;
+  for (const [item, weight] of weighted) {
+    if (weight > bestWeight) {
+      best = item;
+      bestWeight = weight;
+    }
+  }
+  return best;
+}
+
+/** The `n` heaviest candidates, heaviest first. */
+function heaviestN<T>(weighted: readonly (readonly [T, number])[], n: number): T[] {
+  return [...weighted]
+    .filter(([, w]) => w > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, n)
+    .map(([item]) => item);
+}
+
+/** §9.3 rule 4: how much a part's weight is kept, given the parts of the shown lines before (latest last). */
+function novelty<T>(part: T, history: readonly T[]): number {
+  const n = history.length;
+  for (let back = 1; back <= Math.min(NOVELTY_REACH, n); back++) {
+    if (history[n - back] === part) return back <= 2 ? NOVELTY_NEAR : NOVELTY_FAR;
+  }
+  return 1;
 }
 
 function ratio(chars: readonly string[], test: RegExp): number {
@@ -99,12 +182,20 @@ function limitFonts(wanted: FontKey, used: Set<FontKey>): FontKey {
   return used.has('gothic') ? 'gothic' : [...used][0] ?? 'gothic';
 }
 
-/** The entrances a line's character asks for first. */
-function characterEntrances(chars: readonly string[], text: string): readonly Entrance[] {
-  if (EXCLAIM.test(text)) return ['drop', 'cut', 'slide'];
-  if (chars.length > LONG_LENGTH) return ['slide', 'print', 'fade'];
-  if (ratio(chars, ASCII_ALNUM) >= 0.5) return ['slide', 'cut', 'rise'];
-  if (ratio(chars, HAN) >= KANJI_MINCHO_RATIO) return ['print', 'trace', 'fade'];
+/**
+ * The entrances a line's character asks for first, best first. A Latin line
+ * is read as Latin before it is read as long (design spec §4 lists them in
+ * that order): long Latin lines are the only lines `rise` ranks on, and with
+ * them read as long, the long lines' `print` and `fade` filled the song's
+ * entrances before a short Latin line could bring `rise` in, so it never
+ * appeared. What a long line must not do is gated apart (no `scatter` or
+ * `gather`, no `track-in` / `track-out` past TRACK_MAX_GLYPHS).
+ */
+function characterEntrances(t: LineTraits): readonly Entrance[] {
+  if (t.exclaim) return ['drop', 'cut', 'slide'];
+  if (t.latinRatio >= 0.5) return ['slide', 'cut', 'rise'];
+  if (t.length > LONG_LENGTH) return ['slide', 'print', 'fade'];
+  if (t.hanRatio >= KANJI_MINCHO_RATIO) return ['print', 'trace', 'fade'];
   return [];
 }
 
@@ -119,95 +210,93 @@ function peakEmphasis(chars: readonly string[]): number[] {
   return [...new Set(picks.filter((i): i is number => i !== undefined))].sort((a, b) => a - b);
 }
 
-/** What the rules read off one non-empty line before choosing anything (kime.ts reads it too). */
-export interface Shape {
-  text: string;
-  chars: string[];
-  /** Sung MIN_ACCENT_REPEATS times or more: chorus-like, accented on every appearance. */
-  repeated: boolean;
-  /** A repeated line's second or later appearance: it is promoted. */
-  returning: boolean;
-  /** A repeated line that opens a run of repeated lines (a structural peak). */
-  chorusHead: boolean;
-}
-
-/** What the recent shown lines were, for the no-repeat rules. */
-interface Shown {
-  entrance: Entrance;
-  hold: Hold;
-  size: Size;
-  orientation: LineDirection['orientation'];
-  placement: Placement;
-}
-
-export function shapesOf(lines: readonly string[]): (Shape | null)[] {
-  const counts = new Map<string, number>();
-  for (const line of lines) {
-    const t = line.trim();
-    if (t) counts.set(t, (counts.get(t) ?? 0) + 1);
-  }
-  const seen = new Map<string, number>();
-  let previousRepeated = false;
-  return lines.map((line) => {
-    const text = line.trim();
-    if (!text) {
-      // A blank line ends a section: what follows may open a new peak.
-      previousRepeated = false;
-      return null;
-    }
-    const appearance = (seen.get(text) ?? 0) + 1;
-    seen.set(text, appearance);
-    const repeated = (counts.get(text) ?? 0) >= MIN_ACCENT_REPEATS;
-    const chorusHead = repeated && !previousRepeated;
-    previousRepeated = repeated;
-    return { text, chars: [...text], repeated, returning: repeated && appearance >= 2, chorusHead };
-  });
+/** The repeat mode a song takes (§9.3 rule 3): from the seed alone. */
+export function repeatModeFor(seed: string): RepeatMode {
+  return fnv1a(`${seed}:repeat`) % 2 === 0 ? 'promote' : 'replay';
 }
 
 /**
- * Which lines are set xl (at most MAX_XL_LINES): returning lines short enough
- * first, the ones opening a chorus before the rest, then in song order; what
- * is left goes to the short lines in song order.
+ * Which lines are set xl (at most MAX_XL_LINES).
+ *
+ * `promote`: returning lines short enough first, the ones opening a chorus
+ * before the rest, then in song order; what is left goes to the short lines
+ * in song order.
+ *
+ * `replay` (§9.3 rule 3): the budget goes to the first appearance of a line
+ * that opens a run of repeated lines, then to the short lines; a returning
+ * line reproduces its first appearance, so a line takes the budget only if
+ * every one of its appearances fits in it.
  */
-function xlLines(shapes: readonly (Shape | null)[]): Set<number> {
+function xlLines(shapes: readonly (Shape | null)[], mode: RepeatMode): Set<number> {
   const xl = new Set<number>();
-  const peaks = shapes
-    .flatMap((shape, i) => (shape?.returning && shape.chars.length <= XL_PEAK_LENGTH ? [{ i, head: shape.chorusHead }] : []))
-    .sort((a, b) => Number(b.head) - Number(a.head) || a.i - b.i);
-  for (const { i } of peaks) if (xl.size < MAX_XL_LINES) xl.add(i);
+  if (mode === 'promote') {
+    const peaks = shapes
+      .flatMap((shape, i) => (shape?.returning && shape.chars.length <= XL_PEAK_LENGTH ? [{ i, head: shape.chorusHead }] : []))
+      .sort((a, b) => Number(b.head) - Number(a.head) || a.i - b.i);
+    for (const { i } of peaks) if (xl.size < MAX_XL_LINES) xl.add(i);
+    shapes.forEach((shape, i) => {
+      if (shape && !shape.returning && shape.chars.length <= XL_SHORT_LENGTH && xl.size < MAX_XL_LINES) xl.add(i);
+    });
+    return xl;
+  }
+  const appearances = new Map<string, number[]>();
   shapes.forEach((shape, i) => {
-    if (shape && !shape.returning && shape.chars.length <= XL_SHORT_LENGTH && xl.size < MAX_XL_LINES) xl.add(i);
+    if (shape) appearances.set(shape.text, [...(appearances.get(shape.text) ?? []), i]);
+  });
+  const take = (shape: Shape) => {
+    const all = appearances.get(shape.text) ?? [];
+    if (xl.size + all.length > MAX_XL_LINES || all.some((i) => xl.has(i))) return;
+    for (const i of all) xl.add(i);
+  };
+  shapes.forEach((shape) => {
+    if (shape && shape.chorusHead && !shape.returning && shape.chars.length <= XL_PEAK_LENGTH) take(shape);
+  });
+  shapes.forEach((shape) => {
+    if (shape && !shape.returning && shape.chars.length <= XL_SHORT_LENGTH) take(shape);
   });
   return xl;
 }
 
-/** Deterministic fallback direction used when no authored/AI direction exists. */
-export function directSongByRules(lines: readonly string[], seed: string): SongDirection {
-  const shapes = shapesOf(lines);
-  const xl = xlLines(shapes);
+/** The type of a line, set in the first pass. */
+type LineType = Pick<LineDirection, 'font' | 'weight' | 'size' | 'orientation' | 'emphasis' | 'accent'>;
+
+/**
+ * The first pass: each line's type, the rules of design spec §4 (null for
+ * blank lines), and each blank line's face. A blank line takes gothic, or a
+ * face already in use, in song order like the rest (the two-face limit).
+ */
+function typeLines(
+  shapes: readonly (Shape | null)[],
+  mode: RepeatMode,
+): { types: (LineType | null)[]; blankFonts: Map<number, FontKey> } {
+  const xl = xlLines(shapes, mode);
   const usedFonts = new Set<FontKey>();
-  const shown: Shown[] = [];
+  const firstAt = new Map<string, number>();
+  const shown: LineType[] = [];
+  const types: (LineType | null)[] = [];
+  const blankFonts = new Map<number, FontKey>();
 
-  const result: LineDirection[] = shapes.map((shape, i) => {
+  shapes.forEach((shape, i) => {
     if (shape === null) {
-      const emptyFont = limitFonts('gothic', usedFonts);
-      usedFonts.add(emptyFont);
-      return {
-        font: emptyFont,
-        weight: 'regular',
-        size: 'xs',
-        orientation: 'vertical',
-        entrance: 'fade',
-        hold: 'still',
-        emphasis: [],
-        accent: false,
-        ornament: 'none',
-      };
+      const font = limitFonts('gothic', usedFonts);
+      usedFonts.add(font);
+      blankFonts.set(i, font);
+      types.push(null);
+      return;
     }
-
     const { text, chars, repeated, returning } = shape;
+    const first = firstAt.get(text);
+    if (first === undefined) firstAt.set(text, i);
+    if (mode === 'replay' && returning && first !== undefined) {
+      const copy = types[first]!;
+      const replay = { ...copy, emphasis: [...copy.emphasis] };
+      types.push(replay);
+      shown.push(replay);
+      return;
+    }
     const length = chars.length;
     const previous = shown[shown.length - 1];
+    const promoted = mode === 'promote' && returning;
 
     let wanted: FontKey;
     if (ratio(chars, HAN) >= KANJI_MINCHO_RATIO) wanted = 'mincho';
@@ -220,7 +309,7 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
     // stepped away from the size of the line before it.
     let size: Size;
     if (xl.has(i)) size = 'xl';
-    else if (returning) size = stepUp(baseSize(length));
+    else if (promoted) size = stepUp(baseSize(length));
     else {
       size = baseSize(length);
       if (!repeated && previous?.size === size) size = contrast(size, length);
@@ -229,56 +318,469 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
     // Orientation: Latin and long lines lie down; the rest stand, except that
     // a third standing line in a row (short enough) lies down for a change.
     let orientation: LineDirection['orientation'];
-    if (ratio(chars, ASCII_ALNUM) >= 0.5 || length > LONG_LENGTH) orientation = 'horizontal';
+    if (ratio(chars, /[A-Za-z0-9]/) >= 0.5 || length > LONG_LENGTH) orientation = 'horizontal';
     else {
       const lastTwo = shown.slice(-2);
       const run = lastTwo.length === 2 && lastTwo.every((s) => s.orientation === 'vertical');
       orientation = run && length <= FLIP_LENGTH ? 'horizontal' : 'vertical';
     }
 
-    // Entrance: a returning line's 決め first, then what the line's character
-    // asks for, then the whole vocabulary; never one of the last two shown.
-    const recent = shown.slice(-ENTRANCE_MEMORY).map((s) => s.entrance);
-    const calm = length > LONG_LENGTH;
-    const candidates = [
-      ...(returning ? rotated(PEAK_ENTRANCES, `${text}:peak`) : []),
-      ...rotated(characterEntrances(chars, text), `${seed}:${i}:prefer`),
-      ...rotated(ENTRANCE_POOL, `${seed}:${i}:entrance`),
-    ];
-    const entrance =
-      candidates.find((e) => !recent.includes(e) && !(calm && (e === 'scatter' || e === 'gather'))) ?? 'fade';
-
-    const hold: Hold = returning
-      ? 'pulse'
-      : (rotated(HOLD_POOL, `${seed}:${i}:hold`).find((h) => h !== previous?.hold) ?? 'still');
-
-    const placement: Placement = returning
-      ? 'center'
-      : (rotated(PLACEMENT_POOL, `${seed}:${i}:placement`).find((p) => p !== previous?.placement) ?? 'center');
-
-    shown.push({ entrance, hold, size, orientation, placement });
-
     const firstHan = chars.findIndex((c) => HAN.test(c));
-    const ornament: Ornament = returning
-      ? SIGNATURE_ORNAMENTS[fnv1a(text) % SIGNATURE_ORNAMENTS.length]!
-      : size === 'xl'
-        ? 'rule'
-        : 'none';
-
-    return {
+    const type: LineType = {
       font,
-      weight: font === 'gothic-heavy' || (returning && font === 'gothic') ? 'bold' : 'regular',
+      weight: font === 'gothic-heavy' || (promoted && font === 'gothic') ? 'bold' : 'regular',
       size,
       orientation,
-      entrance,
-      hold,
-      emphasis: returning ? peakEmphasis(chars) : firstHan >= 0 ? [firstHan] : [],
+      emphasis: promoted ? peakEmphasis(chars) : firstHan >= 0 ? [firstHan] : [],
       // A line sung twice or more is "chorus-like" (design spec §4, 2026-11-07):
       // it takes the accent and joins the surge passages, every time.
       accent: repeated,
+    };
+    types.push(type);
+    shown.push(type);
+  });
+  return { types, blankFonts };
+}
+
+/** The face most of the song is set in (the "main face" of the §9.3 fit gates). */
+function mainFontOf(types: readonly (LineType | null)[]): FontKey | null {
+  const tally = new Map<FontKey, number>();
+  for (const t of types) if (t) tally.set(t.font, (tally.get(t.font) ?? 0) + 1);
+  let best: FontKey | null = null;
+  let most = 0;
+  for (const [font, n] of tally) {
+    if (n > most) {
+      best = font;
+      most = n;
+    }
+  }
+  return best;
+}
+
+/** What a line is, for the second pass: its traits and its type. */
+interface Line {
+  t: LineTraits;
+  type: LineType;
+}
+
+/** The second pass's view of the song. */
+interface Song {
+  seed: string;
+  mode: RepeatMode;
+  /** The main face is mincho-like (mincho, old mincho, brush): `seigaiha` fits, `kakejiku` and `furin` gain. */
+  minchoMain: boolean;
+}
+
+/** §9.3 rule 4: `kakejiku` fits a vertical line, or a horizontal one long enough to run to several rows. */
+function kakejikuFits(line: Line): boolean {
+  return line.type.orientation === 'vertical' || line.t.length > LONG_LENGTH;
+}
+
+/** §9.3 rule 4: `furin` fits a vertical line of FURIN_MAX_GLYPHS glyphs or fewer, never a kime line. */
+function furinFits(line: Line): boolean {
+  return !line.t.kime && line.type.orientation === 'vertical' && line.t.length <= FURIN_MAX_GLYPHS;
+}
+
+/**
+ * The weight of a quiet entrance for an ordinary line, before novelty,
+ * placement and the wobble; 0 when it does not fit. The line's character
+ * ranks its own entrances (1, 0.9, 0.8), the rest weigh 0.5; the set's
+ * affinity raises print, trace and track-out for a standing line, slide and
+ * track-in for a lying one (§9.3 rule 4). track-out is track-in's pair: the
+ * one is raised where the other is not, so neither always outweighs the
+ * other (with track-in alone raised, track-out never won a palette slot).
+ */
+function calmEntranceWeight(e: Entrance, line: Line): number {
+  if (!CALM_ENTRANCES.includes(e)) return 0;
+  if ((e === 'track-in' || e === 'track-out') && line.t.length > TRACK_MAX_GLYPHS) return 0;
+  const rank = characterEntrances(line.t).indexOf(e);
+  let w = rank >= 0 ? 1 - 0.1 * rank : 0.5;
+  const vertical = line.type.orientation === 'vertical';
+  if (vertical && (e === 'print' || e === 'trace' || e === 'track-out')) w *= AFFINITY;
+  if (!vertical && (e === 'slide' || e === 'track-in')) w *= AFFINITY;
+  return w;
+}
+
+/**
+ * The placement's affinity (§9.3 rule 4): a corner raises fade, rise and
+ * track-in; the centre the kime's entrances and track-out (track-in's pair).
+ */
+function placementAffinity(e: Entrance, placement: Placement): number {
+  if (CORNERS.has(placement)) return e === 'fade' || e === 'rise' || e === 'track-in' ? AFFINITY : 1;
+  return e === 'drop' || e === 'gather' || e === 'kakejiku' || e === 'track-out' ? AFFINITY : 1;
+}
+
+/** The weight of a kime entrance (§9.3 rule 2), before novelty and the wobble; 0 when it does not fit. */
+function kimeEntranceWeight(e: Entrance, line: Line, song: Song): number {
+  let w: number;
+  switch (e) {
+    case 'drop':
+      w = line.t.exclaim ? 1.3 : 1;
+      break;
+    case 'gather':
+      // A long line never scatters or gathers.
+      w = line.t.length > LONG_LENGTH ? 0 : 0.9;
+      break;
+    case 'kakejiku':
+      // §9.2 item 1: best in a song set in mincho or brush.
+      w = !kakejikuFits(line) ? 0 : song.minchoMain ? 1.1 : 0.85;
+      break;
+    case 'print':
+      w = 0.8;
+      break;
+    default:
+      return 0;
+  }
+  // A kime line stands in the centre.
+  return w * placementAffinity(e, 'center');
+}
+
+/** The weight of an exit for an ordinary line (§9.2 items 2 and 9), before novelty and the wobble. */
+function exitWeight(x: LineExit, line: Line): number {
+  switch (x) {
+    case 'auto':
+      return 1;
+    case 'proof-delete':
+      return 0.35 * (line.t.hanRatio >= KANJI_MINCHO_RATIO || line.t.long ? 2 : 1) * (line.t.sectionTail ? 1.5 : 1);
+    case 'condense':
+      return 0.3 * (line.type.orientation === 'vertical' ? 1.6 : 1) * (line.t.sectionTail ? 2 : 1);
+  }
+}
+
+/** The weight of a hold a section may settle on, for one of its lines; 0 when it does not fit. */
+function holdWeight(h: Hold, line: Line, song: Song): number {
+  switch (h) {
+    case 'breathe':
+      // The base of an ordinary line's hold, more so for long lines (§9.2 item 3).
+      return line.t.long ? 1.2 : 1;
+    case 'still':
+    case 'drift':
+      return 0.75;
+    case 'pulse':
+      return 0.6;
+    case 'furin':
+      return furinFits(line) ? (song.minchoMain ? 1.15 : 0.9) : 0;
+    default:
+      return 0;
+  }
+}
+
+/** The weight of `none` against an ornament: an ornament has to outweigh it. */
+const NONE_WEIGHT = 0.8;
+
+/**
+ * The weight of an ornament for an ordinary line (assets design §4.4, read
+ * from §9.2), before novelty and the wobble; 0 when it does not fit.
+ * `placement` is the line's, or null while the section's palette is made.
+ */
+function ornamentWeight(o: Ornament, line: Line, song: Song, placement: Placement | null): number {
+  switch (o) {
+    case 'none':
+      return NONE_WEIGHT;
+    case 'rule':
+      return line.type.size === 'xl' ? 1.5 : 0.5;
+    case 'grid':
+      // The print area's grid behind large, short type.
+      return (line.type.size === 'xl' || line.type.size === 'l') && line.t.length <= XL_PEAK_LENGTH ? 0.9 : 0.6;
+    case 'numeral':
+      return line.t.sectionHead ? 1.1 : 0.6;
+    case 'colophon':
+      // Only where the line sits in a corner (the opposite corner is free).
+      if (placement !== null && !CORNERS.has(placement)) return 0;
+      return line.t.hanRatio >= KANJI_MINCHO_RATIO ? 0.95 : 0.7;
+    case 'seigaiha':
+      if (!song.minchoMain) return 0;
+      return line.t.sectionHead ? 1.1 : 0.7;
+    default:
+      return 0;
+  }
+}
+
+/** A section's palette (§9.3 rule 1), fixed at its head. */
+interface SectionPalette {
+  entrances: Entrance[];
+  exits: LineExit[];
+  hold: Hold;
+  ornaments: Ornament[];
+  placements: Placement[];
+  camera: Camera;
+  colophons: number;
+}
+
+/** What has been shown so far, slot by slot (latest last). */
+interface History {
+  entrance: Entrance[];
+  hold: Hold[];
+  exit: LineExit[];
+  ornament: Ornament[];
+  placement: Placement[];
+}
+
+/**
+ * Sums a part's weight over the section's ordinary lines, with the section's
+ * wobble: the parts that suit most of the section come first.
+ */
+function sectionScores<T extends string>(
+  pool: readonly T[],
+  lines: readonly Line[],
+  weight: (part: T, line: Line) => number,
+  key: string,
+): [T, number][] {
+  return pool.map((part) => {
+    // A part that does not fit one of the lines still counts for the others.
+    const sum = lines.reduce((acc, line) => acc + weight(part, line), 0);
+    return [part, sum * jitter(`${key}:${part}`)];
+  });
+}
+
+function sectionPalette(
+  section: number,
+  members: readonly Line[],
+  song: Song,
+  usedEntrances: Set<Entrance>,
+  previousHold: Hold | null,
+): SectionPalette {
+  const key = `${song.seed}:section${section}`;
+  // The ordinary lines decide the palette; a section of kime lines only still
+  // gets a hold and a camera for them.
+  const ordinary = members.filter((l) => !l.t.kime && !(song.mode === 'replay' && l.t.returning));
+  const deciding = ordinary.length > 0 ? ordinary : members;
+
+  // Entrances: the best three, new ones only while the song has room.
+  const entrances: Entrance[] = [];
+  for (const [e] of sectionScores(CALM_ENTRANCES, deciding, calmEntranceWeight, `${key}:entrance`)
+    .filter(([, w]) => w > 0)
+    .sort((a, b) => b[1] - a[1])) {
+    if (entrances.length >= SECTION_PALETTE.entrance) break;
+    if (!usedEntrances.has(e) && usedEntrances.size >= CALM_SONG_ENTRANCES_MAX) continue;
+    entrances.push(e);
+    usedEntrances.add(e);
+  }
+
+  const exits = heaviestN(sectionScores(EXIT_POOL, deciding, exitWeight, `${key}:exit`), SECTION_PALETTE.exit);
+
+  // One hold for the section, never the previous section's. `furin` only
+  // when every line of the section takes it (it is not for kime lines).
+  const holdScores = sectionScores(SECTION_HOLDS, deciding, (h, l) => holdWeight(h, l, song), `${key}:hold`).map(
+    ([h, w]): [Hold, number] => [
+      h,
+      h === previousHold || (h === 'furin' && !members.every((l) => holdWeight('furin', l, song) > 0)) ? 0 : w,
+    ],
+  );
+  const hold = heaviest(holdScores) ?? 'still';
+
+  const ornaments = heaviestN(
+    sectionScores(SECTION_ORNAMENTS, deciding, (o, l) => ornamentWeight(o, l, song, null), `${key}:ornament`),
+    SECTION_PALETTE.ornament,
+  );
+  const placements = heaviestN(
+    PLACEMENT_POOL.map((p): [Placement, number] => [p, jitter(`${key}:placement:${p}`)]),
+    SECTION_PALETTE.placement,
+  );
+
+  // The camera (§9.2 item 10, §9.3 rule 5): one a section, alike on every
+  // line; the run of repeated lines breathes on the beat.
+  const camera: Camera = members.every((l) => l.t.repeatSection) ? 'beat-breath' : 'none';
+
+  return { entrances, exits, hold, ornaments, placements, camera, colophons: 0 };
+}
+
+/** Deterministic fallback direction used when no authored/AI direction exists. */
+export function directSongByRules(lines: readonly string[], seed: string): SongDirection {
+  const mode = repeatModeFor(seed);
+  const shapes = shapesOf(lines);
+  const { types, blankFonts } = typeLines(shapes, mode);
+  const traits = lineTraitsOf(lines, mode);
+  const main = mainFontOf(types);
+  const song: Song = { seed, mode, minchoMain: main !== null && MINCHO_LIKE.has(main) };
+
+  const all: (Line | null)[] = traits.map((t, i) => (t === null ? null : { t, type: types[i]! }));
+  const bySection = new Map<number, Line[]>();
+  for (const line of all) if (line) bySection.set(line.t.section, [...(bySection.get(line.t.section) ?? []), line]);
+
+  const usedEntrances = new Set<Entrance>();
+  const history: History = { entrance: [], hold: [], exit: [], ornament: [], placement: [] };
+  const palettes = new Map<number, SectionPalette>();
+  const firstAt = new Map<string, number>();
+  let previousHold: Hold | null = null;
+  const result: LineDirection[] = [];
+
+  const remember = (d: LineDirection) => {
+    history.entrance.push(d.entrance);
+    history.hold.push(d.hold);
+    history.exit.push(d.exit ?? 'auto');
+    history.ornament.push(d.ornament);
+    history.placement.push(d.placement ?? 'center');
+  };
+
+  all.forEach((maybeLine, i) => {
+    if (maybeLine === null) {
+      result.push({
+        font: blankFonts.get(i) ?? 'gothic',
+        weight: 'regular',
+        size: 'xs',
+        orientation: 'vertical',
+        entrance: 'fade',
+        hold: 'still',
+        emphasis: [],
+        accent: false,
+        ornament: 'none',
+      });
+      return;
+    }
+    const line: Line = maybeLine;
+    const { t, type } = line;
+    const first = firstAt.get(t.text);
+    if (first === undefined) firstAt.set(t.text, i);
+
+    // §9.3 rule 3, replay: the first appearance, exactly. Outside the
+    // palette, novelty and the no-repeat rules, but what follows sees it.
+    if (mode === 'replay' && t.returning && first !== undefined) {
+      const copy = result[first]!;
+      const replay: LineDirection = { ...copy, emphasis: [...copy.emphasis] };
+      if (copy.ruby) replay.ruby = copy.ruby.map((r) => ({ ...r }));
+      result.push(replay);
+      remember(replay);
+      return;
+    }
+
+    let palette = palettes.get(t.section);
+    if (palette === undefined) {
+      palette = sectionPalette(t.section, bySection.get(t.section) ?? [line], song, usedEntrances, previousHold);
+      palettes.set(t.section, palette);
+      previousHold = palette.hold;
+    }
+
+    const recent = history.entrance.slice(-ENTRANCE_MEMORY);
+    const lineKey = `${seed}:${i}`;
+    const fitsSong = (e: Entrance, max: number) => usedEntrances.has(e) || usedEntrances.size < max;
+    /** Novelty for an entrance: the last two are out already; the 3rd to 6th back × 0.6. */
+    const entranceNovelty = (e: Entrance) => (history.entrance.slice(-NOVELTY_REACH).includes(e) ? NOVELTY_FAR : 1);
+    /** Any quiet entrance that fits and is not one of the last two, as the rules would weigh it. */
+    const calmFallback = (placement: Placement): Entrance =>
+      heaviest(
+        CALM_ENTRANCES.filter((e) => !recent.includes(e) && fitsSong(e, SONG_ENTRANCES_MAX)).map(
+          (e): [Entrance, number] => [
+            e,
+            calmEntranceWeight(e, line) * placementAffinity(e, placement) * entranceNovelty(e) * jitter(`${lineKey}:entrance:${e}`),
+          ],
+        ),
+      ) ??
+      CALM_ENTRANCES.find((e) => !recent.includes(e) && usedEntrances.has(e)) ??
+      'fade';
+
+    let placement: Placement;
+    let entrance: Entrance;
+    let hold: Hold;
+    let exit: LineExit = 'auto';
+    let ornament: Ornament;
+
+    if (t.kime) {
+      // §9.3 rule 2: a kime line stands in the centre, outside the palette.
+      // Only the first of kime lines in a row takes a strong motion; the
+      // next takes a quiet entrance, as its character asks.
+      placement = 'center';
+      const strongAllowed = !t.kimeFollows;
+      if (strongAllowed) {
+        // A returning line's wobble follows its text, so a chorus line leans
+        // the same way each time it comes back (the last two shown still rule).
+        const wobble = mode === 'promote' && t.returning ? `${seed}:${t.text}` : lineKey;
+        entrance =
+          heaviest(
+            KIME_ENTRANCES.filter((e) => !recent.includes(e) && fitsSong(e, SONG_ENTRANCES_MAX)).map(
+              (e): [Entrance, number] => [
+                e,
+                kimeEntranceWeight(e, line, song) * entranceNovelty(e) * jitter(`${wobble}:kime:${e}`),
+              ],
+            ),
+          ) ?? calmFallback(placement);
+      } else {
+        entrance = calmFallback(placement);
+      }
+      usedEntrances.add(entrance);
+
+      if (mode === 'promote' && t.returning) {
+        hold = 'pulse';
+        ornament = SIGNATURE_ORNAMENTS[fnv1a(t.text) % SIGNATURE_ORNAMENTS.length]!;
+      } else {
+        // The section's hold, or a cry's shake when it may move strongly.
+        // Under `replay` a repeated line does not shake: its replays could
+        // come right after it, and two shakes in a row are not allowed.
+        const sectionHold = palette.hold === 'furin' ? 'breathe' : palette.hold;
+        const mayShake = strongAllowed && t.exclaim && !(mode === 'replay' && t.repeated);
+        hold = mayShake && jitter(`${lineKey}:shake`) > jitter(`${lineKey}:hold`) ? 'shake' : sectionHold;
+        const kimeOrnaments: [Ornament, number][] = [
+          ['none', NONE_WEIGHT * jitter(`${lineKey}:ornament:none`)],
+          ['rule', (type.size === 'xl' ? 1.5 : 0) * jitter(`${lineKey}:ornament:rule`)],
+          ['seigaiha', (song.minchoMain ? 1 : 0) * novelty('seigaiha', history.ornament) * jitter(`${lineKey}:ornament:seigaiha`)],
+        ];
+        if (mode === 'replay') {
+          // The mark the replays will carry with them.
+          const mark = SIGNATURE_ORNAMENTS[fnv1a(t.text) % SIGNATURE_ORNAMENTS.length]!;
+          kimeOrnaments.push([mark, 0.9 * novelty(mark, history.ornament) * jitter(`${lineKey}:ornament:mark`)]);
+        }
+        ornament = heaviest(kimeOrnaments) ?? 'none';
+      }
+    } else {
+      // An ordinary line: the section's palette, a placement other than the
+      // line before's, an entrance other than the last two shown.
+      const lastPlacement = history.placement[history.placement.length - 1];
+      placement =
+        heaviest(
+          palette.placements
+            .filter((p) => p !== lastPlacement)
+            .map((p): [Placement, number] => [p, jitter(`${lineKey}:placement:${p}`)]),
+        ) ?? palette.placements[0] ?? 'center';
+
+      entrance =
+        heaviest(
+          palette.entrances
+            .filter((e) => !recent.includes(e))
+            .map((e): [Entrance, number] => [
+              e,
+              calmEntranceWeight(e, line) * placementAffinity(e, placement) * entranceNovelty(e) * jitter(`${lineKey}:entrance:${e}`),
+            ]),
+        ) ?? calmFallback(placement);
+      usedEntrances.add(entrance);
+
+      hold = palette.hold;
+
+      // The quiet default (`auto`, `none`) never wears out; the parts do.
+      exit =
+        heaviest(
+          palette.exits.map((x): [LineExit, number] => [
+            x,
+            exitWeight(x, line) * (x === 'auto' ? 1 : novelty(x, history.exit)) * jitter(`${lineKey}:exit:${x}`),
+          ]),
+        ) ?? 'auto';
+
+      const colophonRoom = palette.colophons < COLOPHON_PER_SECTION;
+      ornament =
+        heaviest(
+          (['none', ...palette.ornaments] as Ornament[])
+            .filter((o) => o !== 'colophon' || colophonRoom)
+            .map((o): [Ornament, number] => [
+              o,
+              ornamentWeight(o, line, song, placement) *
+                (o === 'none' ? 1 : novelty(o, history.ornament)) *
+                jitter(`${lineKey}:ornament:${o}`),
+            ]),
+        ) ?? 'none';
+      if (ornament === 'colophon') palette.colophons += 1;
+    }
+
+    const direction: LineDirection = {
+      ...type,
+      emphasis: [...type.emphasis],
+      entrance,
+      hold,
       ornament,
       placement,
     };
+    if (exit !== 'auto') direction.exit = exit;
+    if (palette.camera !== 'none') direction.camera = palette.camera;
+    result.push(direction);
+    remember(direction);
   });
 
   // Colour and material come from the family the lyrics point to (visual overhaul spec §3a.3).
@@ -290,5 +792,11 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
     tempoFeel: 'sway',
     idleGlyphs: DEFAULT_IDLE_GLYPHS,
     lines: result,
+    repeatMode: mode,
   };
+}
+
+/** Whether an entrance is one of the strong motions (§9.3 rule 2). */
+export function isStrongEntrance(e: Entrance): boolean {
+  return STRONG_ENTRANCES.has(e);
 }

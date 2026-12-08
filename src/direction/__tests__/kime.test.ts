@@ -39,6 +39,25 @@ describe('kime lines', () => {
     expect(answers[10]).toBe(true);
   });
 
+  test('under replay only the first appearance is a kime: a line coming back is not (§9.3 rule 3)', () => {
+    const lyrics = [
+      '灯のない部屋', // 0
+      '', // 1
+      '回れ 回れ', // 2 head of a run, first appearance
+      '夜をほどいて', // 3
+      '', // 4
+      '窓をあける！', // 5 exclamation
+      '', // 6
+      '回れ 回れ', // 7 coming back: a replay
+      '夜をほどいて', // 8 coming back: a replay
+      '窓をあける！', // 9 coming back with its cry: a replay too
+    ];
+    expect(kimeLines(lyrics, 'replay')).toEqual([false, false, true, false, false, true, false, false, false, false]);
+    expect(kimeLines(lyrics, 'promote')).toEqual([false, false, true, false, false, true, false, true, true, true]);
+    expect(kimeLines(lyrics)).toEqual(kimeLines(lyrics, 'promote'));
+    expect(backAnswerLines(lyrics, 'replay')).toEqual(kimeLines(lyrics, 'replay'));
+  });
+
   test('deterministic, and nothing for no lyrics', () => {
     const lyrics = ['走れ！', '走れ！'];
     expect(kimeLines(lyrics)).toEqual(kimeLines([...lyrics]));

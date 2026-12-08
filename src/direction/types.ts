@@ -107,12 +107,21 @@ export interface Palette {
   light?: string;
 }
 
+/**
+ * How a repeated line looks when it comes back (design spec §9.3 rule 3).
+ * `promote`: one size up, its own mark, `pulse`, the centre, wider emphasis,
+ * a kime entrance. `replay`: its first appearance, exactly. Absent reads as
+ * `promote` (the rules before 15d-1).
+ */
+export type RepeatMode = 'promote' | 'replay';
+
 export interface SongDirection {
   palette: Palette;
   texture: Texture;
   tempoFeel: TempoFeel;
   idleGlyphs: string;
   lines: LineDirection[];
+  repeatMode?: RepeatMode;
 }
 
 export const DEFAULT_PALETTE: Palette = {

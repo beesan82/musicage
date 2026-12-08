@@ -23,6 +23,8 @@ const playback = (overrides: Partial<FixturePlayback> = {}): FixturePlayback => 
   seek: jest.fn(),
   reloadDirection: jest.fn(),
   cyclePalette: jest.fn(),
+  forcedPart: null,
+  cycleForcedPart: jest.fn(),
   ...overrides,
 });
 
@@ -131,6 +133,26 @@ test('the PAL pill follows the direction and says PAL ? for a palette outside th
     />,
   );
   expect(other.getByText('PAL ?')).toBeTruthy();
+});
+
+test('the PART pill names the forced part and steps it on tap', async () => {
+  const pb = playback();
+  const screen = await render(<FixtureControl playback={pb} />);
+  expect(screen.getByText('PART —')).toBeTruthy();
+  await fireEvent.press(screen.getByTestId('fixture-part'));
+  expect(pb.cycleForcedPart).toHaveBeenCalledTimes(1);
+  expect(pb.cyclePalette).not.toHaveBeenCalled();
+  expect(pb.toggle).not.toHaveBeenCalled();
+
+  const forced = await render(
+    <FixtureControl playback={playback({ forcedPart: { slot: 'hold', part: 'furin' } })} />,
+  );
+  expect(forced.getByText('PART H furin')).toBeTruthy();
+});
+
+test('the PART pill is hidden when disabled', async () => {
+  const screen = await render(<FixtureControl playback={playback({ enabled: false })} />);
+  expect(screen.queryByTestId('fixture-part')).toBeNull();
 });
 
 test('the PAL pill is hidden when disabled', async () => {
