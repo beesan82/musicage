@@ -6,7 +6,7 @@ import type { VisualizerKey } from './patterns';
 // Choosing a song's pattern (design spec §9.1 "選択規則"). Once a song is
 // confirmed, the stage watches it until it has heard OBSERVE_AUDIBLE_MS of
 // sound (at most OBSERVE_LIMIT_MS from the confirmation; failing that the
-// song keeps `bars`). What it heard is reduced to four coarse classes (tempo,
+// song gets the seed's pick of the last row, see fallbackPattern). What it heard is reduced to four coarse classes (tempo,
 // energy, low / mid / high balance, how steady the beat is), the classes are
 // looked up in PATTERN_TABLE (first matching row), and when the row has more
 // than one candidate the song's seed (`artist/title`, fnv1a) picks one. The
@@ -21,6 +21,12 @@ import type { VisualizerKey } from './patterns';
 // shares crowd toward a third each (revised 2026-11-23 after the build 15a
 // review). The thresholds are set from the expected levels in earLevel.ts and
 // are still to be tuned on the device (the settings sheet shows the summary).
+//
+// `bars` is the stand-in while a song is observed and the last resort when a
+// candidate cannot be drawn; it is no song's final choice (rules version 4,
+// 2026-12-09: the owner saw build 23 fall to `bars` song after song). Every
+// key but `bars` is a candidate of a row that some possible combination of
+// classes reaches first (the tests walk every combination).
 
 /**
  * The version of the rules below (thresholds, classes, table). A pattern
@@ -29,12 +35,21 @@ import type { VisualizerKey } from './patterns';
  * change here could give a song another pattern.
  * 1: build 15a. 2: levels in dBFS (energy and band balance), 2026-11-23.
  * 3: `tatewaku` in place of `curtain` in the table (build 15b step 2), 2026-12-05.
+ * 4: the bias fix, 2026-12-09: `landscape` on fast and steady alone (a loud
+ *    song gets it outright, the rest share it with `ring`) instead of fast,
+ *    loud and steady at once; the last row `ring / ripple / wave / bars-bold`
+ *    without `bars`; a song not heard enough within OBSERVE_LIMIT_MS gets the
+ *    seed's pick of the last row (not remembered) instead of keeping `bars`.
+ *    No threshold changed.
  */
-export const PATTERN_RULES_VERSION = 3;
+export const PATTERN_RULES_VERSION = 4;
 
 /** Sound the stage hears before it chooses, ms. */
 export const OBSERVE_AUDIBLE_MS = 8000;
-/** The longest it waits from the confirmation, ms; after that the song keeps `bars`. */
+/**
+ * The longest it waits from the confirmation, ms; after that the song gets
+ * fallbackPattern (the seed's pick of the last row), which is not remembered.
+ */
 export const OBSERVE_LIMIT_MS = 20_000;
 /** A gap between ear frames counts at most this long (a hitch is not sound heard). */
 export const OBSERVE_FRAME_MAX_MS = 100;
@@ -48,7 +63,14 @@ export const TEMPO_SLOW_BPM = 90;
  * is quiet: soft listening, a quiet passage, or a room only just above silence.
  */
 export const ENERGY_LOW_DB = -58;
-/** Mean energy in dBFS at or above which the song is loud (music played up). */
+/**
+ * Mean energy in dBFS at or above which the song is loud (music played up).
+ * It sits near the top of the living-room range the ear expects through
+ * speaker, air and microphone (about −60 … −44 dBFS, earLevel.ts), so few
+ * songs read as loud. Since rules version 4 it only narrows the `landscape`
+ * row and is not needed to reach it; the value itself is unchanged, since no
+ * device distribution has been measured yet to move it by.
+ */
 export const ENERGY_HIGH_DB = -46;
 /** The low band over the mid band, dB, at or above which the low end leads. */
 export const LOW_LEADS_DB = 3;
@@ -159,22 +181,30 @@ export function quantize(summary: AcousticSummary): AcousticClass {
 
 /**
  * The first table (§9.1), top to bottom; the first row that matches gives the
- * candidates.
+ * candidates. The last row matches everything, so every summary has a row.
  */
 export const PATTERN_TABLE: readonly {
   when: (c: AcousticClass) => boolean;
   candidates: readonly VisualizerKey[];
 }[] = [
+  // Fast and steady is the `landscape` row (rules version 4); loudness only
+  // narrows it. Loud and steady at once is rare through the room, so the
+  // version 3 row (fast, loud and steady) was all but never reached.
   {
-    when: (c) => c.tempo === 'fast' && c.energy === 'high' && c.stability === 'steady',
+    when: (c) => c.tempo === 'fast' && c.stability === 'steady' && c.energy === 'high',
     candidates: ['landscape'],
   },
+  { when: (c) => c.tempo === 'fast' && c.stability === 'steady', candidates: ['landscape', 'ring'] },
   { when: (c) => c.balance === 'low' && c.stability === 'steady', candidates: ['ripple', 'bars-bold'] },
   { when: (c) => c.balance === 'high', candidates: ['stipple', 'ring'] },
   { when: (c) => c.stability === 'loose', candidates: ['wave', 'tatewaku'] },
   { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['tatewaku', 'wave'] },
-  { when: () => true, candidates: ['ring', 'bars-bold', 'bars'] },
+  // No `bars` (rules version 4): it is the stand-in before the choice, not a choice.
+  { when: () => true, candidates: ['ring', 'ripple', 'wave', 'bars-bold'] },
 ];
+
+const pick = (candidates: readonly VisualizerKey[], seed: string): VisualizerKey =>
+  candidates[fnv1a(seed) % candidates.length] ?? DEFAULT_PATTERN;
 
 export function patternCandidates(c: AcousticClass): readonly VisualizerKey[] {
   return PATTERN_TABLE.find((row) => row.when(c))!.candidates;
@@ -182,15 +212,29 @@ export function patternCandidates(c: AcousticClass): readonly VisualizerKey[] {
 
 /** The song's pattern: its row's candidate picked by the seed (`artist/title`). */
 export function choosePattern(summary: AcousticSummary, seed: string): VisualizerKey {
-  const candidates = patternCandidates(quantize(summary));
-  return candidates[fnv1a(seed) % candidates.length] ?? DEFAULT_PATTERN;
+  return pick(patternCandidates(quantize(summary)), seed);
+}
+
+/**
+ * The pattern of a song the observer could not hear enough of within
+ * OBSERVE_LIMIT_MS: the last row's candidate picked by the seed, always the
+ * same for the same seed.
+ */
+export function fallbackPattern(seed: string): VisualizerKey {
+  return pick(PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates, seed);
 }
 
 export type PatternVerdict =
   | { status: 'observing' }
   | { status: 'chosen'; key: VisualizerKey }
-  /** OBSERVE_LIMIT_MS passed without enough sound: the song keeps `bars`, nothing is remembered. */
-  | { status: 'gave-up' };
+  /**
+   * OBSERVE_LIMIT_MS passed without enough sound: the song shows
+   * fallbackPattern(seed) for now. It is not remembered (as before version 4):
+   * what decided it is the room (quiet, or talk over the music), not the
+   * song, and a remembered key is never observed again under the same rules
+   * (§9.4 decision 4), so the song is observed the next time it is confirmed.
+   */
+  | { status: 'gave-up'; key: VisualizerKey };
 
 export interface PatternObserver {
   /** One ear frame; the verdict once the window is full (or given up), and the same verdict after. */
@@ -257,7 +301,7 @@ export function createPatternObserver(seed: string): PatternObserver {
       if (heardMs >= OBSERVE_AUDIBLE_MS) {
         verdict = { status: 'chosen', key: choosePattern(summary(), seed) };
       } else if (elapsedMs >= OBSERVE_LIMIT_MS) {
-        verdict = { status: 'gave-up' };
+        verdict = { status: 'gave-up', key: fallbackPattern(seed) };
       }
       return verdict;
     },

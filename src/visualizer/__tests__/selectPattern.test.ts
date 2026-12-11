@@ -6,15 +6,17 @@ import {
   createPatternObserver,
   ENERGY_HIGH_DB,
   ENERGY_LOW_DB,
+  fallbackPattern,
   HIGH_LEADS_DB,
   LOW_LEADS_DB,
   OBSERVE_AUDIBLE_MS,
   OBSERVE_LIMIT_MS,
+  PATTERN_RULES_VERSION,
   PATTERN_TABLE,
   patternCandidates,
   quantize,
 } from '../selectPattern';
-import type { AcousticSummary, PatternSample } from '../selectPattern';
+import type { AcousticClass, AcousticSummary, PatternSample } from '../selectPattern';
 
 // Synthetic feature streams only: no audio, no song. Levels are written in
 // dBFS and turned into the ear's 0..1 (earLevel.ts), as the device sends them.
@@ -36,6 +38,7 @@ const summary = (over: Partial<AcousticSummary> = {}): AcousticSummary => ({
 });
 
 const FAST_LOUD_STEADY = summary({ bpm: 140, bpmSpread: 0.01, confidence: 0.8, energy: ear(-42) });
+const FAST_STEADY = summary({ bpm: 140, bpmSpread: 0.01, confidence: 0.8, energy: ear(-52) });
 const LOW_STEADY = summary({ bpm: 110, bpmSpread: 0.01, confidence: 0.8, low: ear(-49), mid: ear(-55) });
 const BRIGHT = summary({ mid: ear(-55), high: ear(-60) });
 const LOOSE = summary({ confidence: 0.2, bpmSpread: 0.2 });
@@ -149,10 +152,10 @@ describe('every row and every pattern is reachable from realistic summaries (des
     expect([...rows].sort()).toEqual(PATTERN_TABLE.map((_, i) => i));
   });
 
-  test('each of the eight patterns is chosen for some realistic summary and seed', () => {
+  test('each pattern but `bars` is chosen for some realistic summary and seed; `bars` for none (rules v4)', () => {
     const chosen = new Set<string>();
     for (const s of grid) for (const seed of SEEDS) chosen.add(choosePattern(s, seed));
-    expect([...chosen].sort()).toEqual([...VISUALIZER_KEYS].sort());
+    expect([...chosen].sort()).toEqual(VISUALIZER_KEYS.filter((k) => k !== 'bars').sort());
   });
 
   test('the classes do not all fall one way: each class value is reached', () => {
@@ -164,16 +167,119 @@ describe('every row and every pattern is reachable from realistic summaries (des
   });
 });
 
+describe('every possible combination of classes (rules v4, the bias fix of 2026-12-09)', () => {
+  // A summary for each class value, inside the realistic ranges above.
+  const TEMPO_OF: Record<AcousticClass['tempo'], number | null> = { slow: 80, mid: 110, fast: 140, unknown: null };
+  const ENERGY_OF: Record<AcousticClass['energy'], number> = { low: -62, mid: -52, high: -42 };
+  const BALANCE_OF: Record<AcousticClass['balance'], { low: number; mid: number; high: number }> = {
+    low: { low: -49, mid: -55, high: -66 },
+    even: { low: -55, mid: -55, high: -67 },
+    high: { low: -57, mid: -55, high: -59 },
+  };
+  const STABILITY_OF: Record<AcousticClass['stability'], { confidence: number; bpmSpread: number }> = {
+    steady: { confidence: 0.8, bpmSpread: 0.01 },
+    fair: { confidence: 0.45, bpmSpread: 0.05 },
+    loose: { confidence: 0.2, bpmSpread: 0.15 },
+  };
+  const summaryFor = (c: AcousticClass): AcousticSummary => {
+    const b = BALANCE_OF[c.balance];
+    const bpm = TEMPO_OF[c.tempo];
+    return summary({
+      bpm,
+      ...STABILITY_OF[c.stability],
+      bpmSpread: bpm === null ? null : STABILITY_OF[c.stability].bpmSpread,
+      energy: ear(ENERGY_OF[c.energy]),
+      low: ear(b.low),
+      mid: ear(b.mid),
+      high: ear(b.high),
+    });
+  };
+  // Without a tempo the beat is always loose (quantize), so those are the only impossible ones.
+  const POSSIBLE: AcousticClass[] = [];
+  for (const tempo of ['slow', 'mid', 'fast', 'unknown'] as const)
+    for (const energy of ['low', 'mid', 'high'] as const)
+      for (const balance of ['low', 'even', 'high'] as const)
+        for (const stability of ['steady', 'fair', 'loose'] as const)
+          if (tempo !== 'unknown' || stability === 'loose') POSSIBLE.push({ tempo, energy, balance, stability });
+  const SEEDS = Array.from({ length: 32 }, (_, i) => `架空の人/架空の歌${i}`);
+
+  test('each combination counted as possible is one quantize really gives', () => {
+    // 3 tempos × 3 × 3 × 3, and 9 without a tempo (loose only).
+    expect(POSSIBLE).toHaveLength(90);
+    for (const c of POSSIBLE) expect(quantize(summaryFor(c))).toEqual(c);
+    expect(quantize(summaryFor({ tempo: 'unknown', energy: 'mid', balance: 'even', stability: 'loose' })).stability).toBe('loose');
+  });
+
+  test('every key but `bars` is a candidate of the first row of some possible combination', () => {
+    const reachedBy = new Map<string, AcousticClass[]>();
+    for (const c of POSSIBLE) {
+      for (const key of patternCandidates(c)) reachedBy.set(key, [...(reachedBy.get(key) ?? []), c]);
+    }
+    for (const key of VISUALIZER_KEYS.filter((k) => k !== 'bars')) {
+      expect([key, (reachedBy.get(key) ?? []).length > 0]).toEqual([key, true]);
+    }
+    expect(reachedBy.has('bars')).toBe(false);
+  });
+
+  test('every row is the first match of some possible combination', () => {
+    const rows = new Set(POSSIBLE.map((c) => PATTERN_TABLE.findIndex((row) => row.when(c))));
+    expect([...rows].sort((a, b) => a - b)).toEqual(PATTERN_TABLE.map((_, i) => i));
+  });
+
+  test('`bars` is never a song’s choice, observed or given up', () => {
+    for (const c of POSSIBLE) for (const seed of SEEDS) expect(choosePattern(summaryFor(c), seed)).not.toBe('bars');
+    for (const seed of SEEDS) expect(fallbackPattern(seed)).not.toBe('bars');
+  });
+
+  test('deterministic: the same summary and seed give the same key, one of the row’s candidates', () => {
+    for (const c of POSSIBLE) {
+      const s = summaryFor(c);
+      for (const seed of SEEDS.slice(0, 6)) {
+        const key = choosePattern(s, seed);
+        expect(choosePattern({ ...s }, seed)).toBe(key);
+        expect(patternCandidates(c)).toContain(key);
+        expect(key).toBe(patternCandidates(c)[fnv1a(seed) % patternCandidates(c).length]);
+      }
+    }
+  });
+
+  test('the fallback is the last row’s candidate picked by the seed, the same every time', () => {
+    const last = PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates;
+    for (const seed of SEEDS) {
+      expect(fallbackPattern(seed)).toBe(last[fnv1a(seed) % last.length]);
+      expect(fallbackPattern(seed)).toBe(fallbackPattern(seed));
+    }
+    // Different seeds reach every candidate of the last row.
+    expect(new Set(SEEDS.map(fallbackPattern))).toEqual(new Set(last));
+  });
+
+  test('the rules are version 4', () => {
+    expect(PATTERN_RULES_VERSION).toBe(4);
+  });
+});
+
 describe('the table (design spec §9.1), first matching row', () => {
   test.each([
     ['fast, loud and steady', FAST_LOUD_STEADY, ['landscape']],
+    // Rules version 4: fast and steady is enough for `landscape`; loudness only narrows the row.
+    ['fast and steady, not loud', FAST_STEADY, ['landscape', 'ring']],
     ['the low end leads, steady', LOW_STEADY, ['ripple', 'bars-bold']],
     ['the top leads', BRIGHT, ['stipple', 'ring']],
     // Rewritten for build 15b step 2: `tatewaku` in `curtain`'s place (rules version 3).
     ['a loose beat', LOOSE, ['wave', 'tatewaku']],
-    ['everything else', PLAIN, ['ring', 'bars-bold', 'bars']],
+    // Rules version 4: no `bars` in the last row.
+    ['everything else', PLAIN, ['ring', 'ripple', 'wave', 'bars-bold']],
   ] as const)('%s', (_name, s, candidates) => {
     expect(patternCandidates(quantize(s))).toEqual(candidates);
+  });
+
+  test('`landscape` no longer needs a loud song, but still needs a fast, steady one (rules v4)', () => {
+    for (const energy of [-62, -52, -42]) {
+      expect(patternCandidates(quantize({ ...FAST_STEADY, energy: ear(energy) }))).toContain('landscape');
+    }
+    // Fast and loud with a fair beat, or steady but not fast: not the landscape row.
+    expect(patternCandidates(quantize({ ...FAST_LOUD_STEADY, confidence: 0.45, bpmSpread: 0.05 }))).not.toContain('landscape');
+    expect(patternCandidates(quantize({ ...FAST_LOUD_STEADY, bpm: 120 }))).not.toContain('landscape');
   });
 
   test('slow and quiet: a slow, quiet song with a steady beat gets the tatewaku row', () => {
@@ -181,15 +287,16 @@ describe('the table (design spec §9.1), first matching row', () => {
     expect(patternCandidates(quantize(steadySlow))).toEqual(['tatewaku', 'wave']);
   });
 
-  test('`curtain` is in no row any more; `ring` and `tatewaku` are each in two', () => {
+  test('`curtain` and `bars` are in no row; `tatewaku` is in two, `ring` in three (rules v4)', () => {
     const rowsWith = (key: string) => PATTERN_TABLE.filter((row) => (row.candidates as readonly string[]).includes(key)).length;
     expect(rowsWith('curtain')).toBe(0);
+    expect(rowsWith('bars')).toBe(0);
     expect(rowsWith('tatewaku')).toBe(2);
-    expect(rowsWith('ring')).toBe(2);
+    expect(rowsWith('ring')).toBe(3);
   });
 
   test('every candidate is a known pattern', () => {
-    for (const s of [FAST_LOUD_STEADY, LOW_STEADY, BRIGHT, LOOSE, SLOW_QUIET, PLAIN]) {
+    for (const s of [FAST_LOUD_STEADY, FAST_STEADY, LOW_STEADY, BRIGHT, LOOSE, SLOW_QUIET, PLAIN]) {
       for (const key of patternCandidates(quantize(s))) expect(VISUALIZER_KEYS).toContain(key);
     }
   });
@@ -243,14 +350,17 @@ describe('createPatternObserver: the observation window', () => {
     expect(feed(observer, 5000 + OBSERVE_AUDIBLE_MS - 100, frames(200))).toEqual({ status: 'chosen', key: 'landscape' });
   });
 
-  test('gives up (the song keeps `bars`) when OBSERVE_LIMIT_MS passes without enough sound', () => {
-    const observer = createPatternObserver('a/b');
-    // Sound one frame in three: about a third of the time is heard.
-    let verdict = observer.push(sample(0));
-    for (let i = 1; i <= frames(OBSERVE_LIMIT_MS) + 5; i += 1) {
-      verdict = observer.push(sample(i * FRAME_MS, { silence: i % 3 !== 0 }));
+  test('gives up when OBSERVE_LIMIT_MS passes without enough sound, with the seed’s fallback, not `bars` (rules v4)', () => {
+    for (const seed of ['a/b', '架空の人/架空の歌', '架空の組/夜の別歌']) {
+      const observer = createPatternObserver(seed);
+      // Sound one frame in three: about a third of the time is heard.
+      let verdict = observer.push(sample(0));
+      for (let i = 1; i <= frames(OBSERVE_LIMIT_MS) + 5; i += 1) {
+        verdict = observer.push(sample(i * FRAME_MS, { silence: i % 3 !== 0 }));
+      }
+      expect(verdict).toEqual({ status: 'gave-up', key: fallbackPattern(seed) });
+      expect(verdict.status === 'gave-up' && verdict.key).not.toBe('bars');
     }
-    expect(verdict).toEqual({ status: 'gave-up' });
   });
 
   test('a hitch between frames counts at most 100 ms (a stall is not sound heard)', () => {

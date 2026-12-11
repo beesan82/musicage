@@ -131,6 +131,20 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     expect(lines).toHaveLength(5);
     lines.forEach((line, i) => expect(screen.getByTestId(`pattern-reading-line-${i}`).props.children).toBe(line));
   });
+
+  test('a song not heard enough (rules v4): the fallback key, said to be unobserved and unremembered', () => {
+    const reading: PatternReading = {
+      key: 'wave',
+      version: PATTERN_RULES_VERSION,
+      summary: { bpm: null, bpmSpread: null, tempoCoverage: 0, confidence: 0, energy: 0, low: 0, mid: 0, high: 0 },
+      fallback: true,
+    };
+    const lines = patternReadingLines(reading);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('wave');
+    expect(lines[0]).toContain('観測できず');
+    expect(lines[1]).toContain('記憶しません');
+  });
 });
 
 test('without a theme the sheet uses DEFAULT_PALETTE, in the system font', async () => {

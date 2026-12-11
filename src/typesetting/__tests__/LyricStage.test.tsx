@@ -2266,6 +2266,8 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
   // Build 15b registers the real `ripple`: a test that puts a stand-in in its
   // place puts the real one back afterwards (15a deleted the entry).
   const realRipple = renderers.ripple;
+  // Since 2026-12-09 `stipple` has its renderer too; a test that takes it out puts it back.
+  const realStipple = renderers.stipple;
   let nowSpy: jest.SpyInstance;
   beforeEach(() => {
     nowSpy = jest.spyOn(performance, 'now').mockReturnValue(10_000);
@@ -2273,6 +2275,7 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
   afterEach(() => {
     nowSpy.mockRestore();
     renderers.ripple = realRipple;
+    renderers.stipple = realStipple;
   });
 
   test('the clock shows `bars` at the visualizer gain', async () => {
@@ -2289,18 +2292,35 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
   // Rewritten again for build 15b step 2: `curtain` is no pattern any more and
   // `tatewaku`, in its place, has a renderer; the one pattern left without one
   // is `stipple` (stand-in `bars-bold`).
-  test('the nameplate shows the song’s pattern; one without a renderer yet is drawn as its stand-in, not as `bars`', async () => {
+  // Rewritten 2026-12-09: `stipple` has its renderer too, so the stand-in is
+  // checked with its entry taken out (the safety net that remains).
+  test('the nameplate shows the song’s pattern; one without a renderer is drawn as its stand-in, not as `bars`', async () => {
     const view = await render(at(nameplate('wave')));
     expect(view.getByTestId('pattern-band-rule-wave')).toBeTruthy();
     expect(view.getByTestId('viz-band-rule-wave-line')).toBeTruthy();
     expect(view.queryAllByTestId(/^band-rule-\d+$/)).toHaveLength(0);
 
-    // `stipple` has no renderer: its stand-in `bars-bold` takes the foot band, not `bars`.
+    // Without its renderer, `stipple`'s stand-in `bars-bold` takes the foot band, not `bars`.
+    delete renderers.stipple;
     await view.rerender(at(nameplate('stipple')));
     expect(view.getByTestId('pattern-band-rule-bars-bold')).toBeTruthy();
     expect(view.getAllByTestId(/^band-rule-\d+$/)).toHaveLength(METER_BOLD_RULE_COUNT);
     expect(view.getAllByTestId(/^peak-band-rule-/)).toHaveLength(METER_BOLD_RULE_COUNT);
     expect(view.queryByTestId('pattern-band-rule-bars')).toBeNull();
+  });
+
+  test('the nameplate and the synced stage draw `stipple` with its own renderer (2026-12-09), the foot band empty', async () => {
+    const view = await render(at(nameplate('stipple')));
+    expect(view.getByTestId('pattern-band-rule-stipple')).toBeTruthy();
+    expect(view.getAllByTestId(/^viz-band-rule-stipple-row-\d+$/).length).toBeGreaterThan(0);
+    expect(view.queryByTestId('pattern-band-rule-bars-bold')).toBeNull();
+    expect(view.queryAllByTestId(/^band-rule-\d+$/)).toHaveLength(0);
+    await view.unmount();
+
+    const onStage = await render(at(withPattern(synced(TEXTS, 0), 'stipple')));
+    expect(onStage.getByTestId('pattern-line-band-rule-stipple')).toBeTruthy();
+    expect(onStage.getAllByTestId(/^viz-line-band-rule-stipple-row-\d+$/).length).toBeGreaterThan(0);
+    expect(onStage.queryByTestId('pattern-line-band-rule-bars')).toBeNull();
   });
 
   test('the nameplate draws `tatewaku` and `ring` with their own renderers (build 15b step 2), the foot band empty', async () => {
@@ -2358,7 +2378,7 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(view.queryAllByTestId(/^band-rule-\d+$/)).toHaveLength(0);
     // Rewritten for build 15b step 2: `ring` has its own renderer now, so the
     // nameplate no longer draws it by the stand-in `ripple` (the stand-in is
-    // covered by `stipple` above).
+    // covered by `stipple` above, its renderer taken out).
     expect(view.getByTestId('pattern-band-rule-ripple')).toBeTruthy();
   });
 

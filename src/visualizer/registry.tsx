@@ -16,6 +16,8 @@ import { ringBudget } from './patterns/ring';
 import { RingPattern } from './patterns/RingPattern';
 import { rippleBudget } from './patterns/ripple';
 import { RipplePattern } from './patterns/RipplePattern';
+import { stippleBudget } from './patterns/stipple';
+import { StipplePattern } from './patterns/StipplePattern';
 import { tatewakuBudget } from './patterns/tatewaku';
 import { TatewakuPattern } from './patterns/TatewakuPattern';
 import { waveBudget } from './patterns/wave';
@@ -27,9 +29,9 @@ import { WavePattern } from './patterns/WavePattern';
 // the brightness caps stay checked (see the registry tests). The first step
 // of 15b (§9.5) added `wave`, `ripple` and the skeleton of `landscape`; the
 // second adds `ring` and `tatewaku` (in `curtain`'s place) and finishes
-// `landscape` and `bars-bold`. Only `stipple` has no entry yet: a pattern
-// without one is drawn as `bars` (planStageVisualizer; on the nameplate as its
-// stand-in).
+// `landscape` and `bars-bold`. `stipple` followed with the pattern-bias fix
+// (2026-12-09), so every key has an entry. A pattern without one would still
+// be drawn as `bars` (planStageVisualizer; on the nameplate as its stand-in).
 
 export interface PatternRendererProps {
   /** The band at the foot of the print area, where a foot pattern draws. */
@@ -132,6 +134,7 @@ export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRe
   },
   wave: { Component: WavePattern, budget: waveBudget(), plateBudget: waveBudget(undefined, 'plate') },
   ripple: { Component: RipplePattern, budget: rippleBudget(), plateBudget: rippleBudget('plate') },
+  stipple: { Component: StipplePattern, budget: stippleBudget(), plateBudget: stippleBudget('plate') },
   tatewaku: {
     Component: TatewakuPattern,
     budget: tatewakuBudget(),

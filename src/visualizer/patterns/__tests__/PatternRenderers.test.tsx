@@ -32,6 +32,17 @@ import { RING_BASE, RING_RULES, RING_STROKE } from '../ring';
 import { RingPattern } from '../RingPattern';
 import { RIPPLE_MAX_RINGS, RIPPLE_STILL_OPACITY, RIPPLE_STILL_RADII } from '../ripple';
 import { RipplePattern } from '../RipplePattern';
+import {
+  STIPPLE_COLS,
+  STIPPLE_OPACITY,
+  STIPPLE_PLATE_OPACITY,
+  STIPPLE_PLATE_R_MAX,
+  STIPPLE_PLATE_R_MIN,
+  STIPPLE_R_MAX,
+  STIPPLE_R_MIN,
+  STIPPLE_ROWS,
+} from '../stipple';
+import { StipplePattern } from '../StipplePattern';
 import { TATEWAKU_AMP_REST, TATEWAKU_LINES, TATEWAKU_SEGMENTS } from '../tatewaku';
 import { TatewakuPattern } from '../TatewakuPattern';
 import { WAVE_SAMPLES } from '../wave';
@@ -284,6 +295,63 @@ describe('the 15b renderers under the Skia mock', () => {
     expect(view.queryAllByTestId(/^viz-/)).toHaveLength(0);
   });
 
+  // 2026-12-09 (pattern-bias fix): `stipple` has its own renderer.
+  test('`stipple`: 24 rows of 12 dots in the print area, the smallest dots in a silent room, the flash twins dark', async () => {
+    const view = await renderPattern(StipplePattern);
+    expect(view.getByTestId('viz-line-band-rule-stipple')).toBeTruthy();
+    const rows = view.getAllByTestId(/^viz-line-band-rule-stipple-row-\d+$/) as unknown as Node[];
+    expect(rows).toHaveLength(STIPPLE_ROWS);
+    let lastY = Infinity;
+    for (const row of rows) {
+      expect(value(row, 'mode')).toBe('points');
+      expect(value(row, 'strokeCap')).toBe('round');
+      expect(value(row, 'strokeWidth')).toBe(2 * STIPPLE_R_MIN);
+      expect(value(row, 'opacity')).toBe(STIPPLE_OPACITY);
+      expect(value(row, 'opacity')).toBeLessThanOrEqual(BACK_OPACITY_MAX);
+      const points = value(row, 'points') as Point[];
+      expect(points).toHaveLength(STIPPLE_COLS);
+      inArea(points);
+      // Row 0 is the foot row; each next row stands higher.
+      expect(points[0]!.y).toBeLessThan(lastY);
+      lastY = points[0]!.y;
+    }
+    const twins = view.getAllByTestId(/^viz-line-band-rule-stipple-flash-\d+$/) as unknown as Node[];
+    expect(twins).toHaveLength(STIPPLE_ROWS);
+    for (const twin of twins) {
+      expect(value(twin, 'opacity')).toBe(0);
+      expect(value(twin, 'color')).toBe('#ff5500');
+    }
+    // Its elements never match the foot rules' testIDs.
+    expect(view.queryAllByTestId(/^line-band-rule-\d+$/)).toHaveLength(0);
+  });
+
+  test('`stipple` under reduced motion: the still print of the smallest dots, no flash twins', async () => {
+    const view = await renderPattern(StipplePattern, { reducedMotion: true });
+    const rows = view.getAllByTestId(/^viz-line-band-rule-stipple-row-\d+$/) as unknown as Node[];
+    expect(rows).toHaveLength(STIPPLE_ROWS);
+    for (const row of rows) {
+      expect(value(row, 'strokeWidth')).toBe(2 * STIPPLE_R_MIN);
+      expect(value(row, 'points')).toHaveLength(STIPPLE_COLS);
+    }
+    expect(view.queryAllByTestId(/^viz-line-band-rule-stipple-flash-/)).toHaveLength(0);
+  });
+
+  test('`stipple` without a print area draws nothing', async () => {
+    const view = await renderPattern(StipplePattern, { area: null });
+    expect(view.queryAllByTestId(/^viz-/)).toHaveLength(0);
+  });
+
+  test('`stipple` draws the whole grid under a clearance: the shared cut-out erases around the line (as for `ripple`)', async () => {
+    const clearance = { x: 100, y: 200, width: 150, height: 60 };
+    const view = await renderPattern(StipplePattern, { clearance, opacityScale: 0.6 });
+    const rows = view.getAllByTestId(/^viz-line-band-rule-stipple-row-\d+$/) as unknown as Node[];
+    for (const row of rows) {
+      expect(value(row, 'points')).toHaveLength(STIPPLE_COLS);
+      // opacityScale is told, never applied again.
+      expect(value(row, 'opacity')).toBe(STIPPLE_OPACITY);
+    }
+  });
+
   describe('on the nameplate (`plate`, design spec §9.6)', () => {
     test('`wave`: clipped to the nameplate’s taller band, the lines thicker and darker, under the nameplate’s foot cap', async () => {
       const view = await renderPattern(WavePattern, { presence: 'plate' });
@@ -380,6 +448,25 @@ describe('the 15b renderers under the Skia mock', () => {
         expect(value(line, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
         expect(value(line, 'points')).toHaveLength(TATEWAKU_SEGMENTS + 1);
       }
+    });
+
+    test('`stipple`: larger, darker dots under the nameplate’s back cap, still inside the print area', async () => {
+      const view = await renderPattern(StipplePattern, { presence: 'plate' });
+      const rows = view.getAllByTestId(/^viz-line-band-rule-stipple-row-\d+$/) as unknown as Node[];
+      expect(rows).toHaveLength(STIPPLE_ROWS);
+      for (const row of rows) {
+        expect(value(row, 'strokeWidth')).toBe(2 * STIPPLE_PLATE_R_MIN);
+        expect(value(row, 'opacity')).toBe(STIPPLE_PLATE_OPACITY);
+        expect(value(row, 'opacity')).toBeLessThanOrEqual(PLATE_BACK_OPACITY_MAX);
+        const points = value(row, 'points') as Point[];
+        for (const p of points) {
+          expect(p.x - STIPPLE_PLATE_R_MAX).toBeGreaterThanOrEqual(AREA.left - 1e-9);
+          expect(p.x + STIPPLE_PLATE_R_MAX).toBeLessThanOrEqual(AREA.right + 1e-9);
+          expect(p.y - STIPPLE_PLATE_R_MAX).toBeGreaterThanOrEqual(AREA.top - 1e-9);
+          expect(p.y + STIPPLE_PLATE_R_MAX).toBeLessThanOrEqual(AREA.bottom + 1e-9);
+        }
+      }
+      expect(STIPPLE_PLATE_R_MAX).toBeGreaterThan(STIPPLE_R_MAX);
     });
   });
 

@@ -49,6 +49,7 @@ import {
   rippleLook,
   rippleOpacity,
 } from '../patterns/ripple';
+import { stippleBudget } from '../patterns/stipple';
 import {
   WAVE_LINES,
   WAVE_PLATE_LINES,
@@ -133,6 +134,8 @@ describe('the nameplate’s caps', () => {
     expect(PATTERN_RENDERERS['bars-bold']!.plateBudget).toEqual(meterBudget('bars-bold', 'plate'));
     expect(PATTERN_RENDERERS.wave!.plateBudget).toEqual(waveBudget(undefined, 'plate'));
     expect(PATTERN_RENDERERS.ripple!.plateBudget).toEqual(rippleBudget('plate'));
+    expect(PATTERN_RENDERERS.stipple!.plateBudget).toEqual(stippleBudget('plate'));
+    expect(PATTERN_RENDERERS.stipple!.budget).toEqual(stippleBudget());
     expect(PATTERN_RENDERERS.landscape!.plateBudget).toEqual(landscapeBudget(undefined, undefined, 'plate'));
   });
 });

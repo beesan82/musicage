@@ -21,9 +21,10 @@
 //
 // The nameplate (design spec §9.6, 2026-12-05) differs in two ways: its
 // pattern is drawn at the `plate` presence (discipline.ts: darker, thicker, a
-// taller foot band), and a song's pattern without a renderer yet is drawn as
-// its stand-in (NAMEPLATE_STAND_IN) rather than as `bars`, so songs without
-// lyrics do not all look alike while the last renderers are missing.
+// taller foot band), and a song's pattern without a renderer is drawn as its
+// stand-in (NAMEPLATE_STAND_IN) rather than as `bars`. Since 2026-12-09 every
+// pattern has its own renderer, which always comes first; the stand-in is
+// kept as the fallback should one be missing.
 
 import type { VisualizerPresence } from './discipline';
 
@@ -70,13 +71,14 @@ export const SYNCED_BACK_OPACITY_SCALE = 0.6;
 /** A back pattern on the synced stage keeps this far outside the line's bounds, px. */
 export const LINE_CLEARANCE_PX = 16;
 /**
- * On the nameplate, what is drawn for a pattern that has no renderer yet
- * (design spec §9.6): the drawn pattern nearest to it. `stipple` → `bars-bold`
- * (the densest of the foot patterns) is the only one left since build 15b
- * step 2 drew `ring` and `tatewaku` themselves (the entries `ring` → `ripple`
- * and `curtain` → `wave` went with them). An entry is used only while its key
- * has no renderer and its stand-in has one; when the pattern's own renderer
- * arrives it takes over without a change here.
+ * On the nameplate, what is drawn for a pattern that has no renderer (design
+ * spec §9.6): the drawn pattern nearest to it. Since the pattern-bias fix
+ * (2026-12-09) every key has its own renderer, `stipple` included, so the
+ * table is a safety net only: planStageVisualizer asks for the pattern's own
+ * renderer first and turns to an entry here only while that is missing (and
+ * the stand-in has one). `stipple` → `bars-bold` (the densest of the foot
+ * patterns) stays as that net; the entries `ring` → `ripple` and `curtain` →
+ * `wave` went in build 15b step 2.
  */
 export const NAMEPLATE_STAND_IN: Readonly<Partial<Record<VisualizerKey, VisualizerKey>>> = {
   stipple: 'bars-bold',

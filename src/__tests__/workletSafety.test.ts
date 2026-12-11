@@ -11,6 +11,15 @@ import {
 import { vizReading } from '../visualizer/discipline';
 import { landscapeContour, landscapeRockOpacity } from '../visualizer/patterns/landscape';
 import { rippleFlashOpacity, rippleOpacity } from '../visualizer/patterns/ripple';
+import {
+  stippleBandAt,
+  stippleCrest,
+  stippleFrame,
+  stippleRadius,
+  stippleRowPoints,
+  stippleSwellAt,
+  stippleWaveMs,
+} from '../visualizer/patterns/stipple';
 import { waveEmptyHistory, wavePoints } from '../visualizer/patterns/wave';
 
 // The build 21 crash (2026-12-06): SIGABRT from a JS exception thrown inside a
@@ -69,6 +78,28 @@ describe('the emulated UI runtime', () => {
   });
 });
 
+const STIPPLE_STATE = {
+  low: 0,
+  mid: 0,
+  high: 0,
+  progress: 1,
+  waveMs: 400,
+  strength: 0,
+  flash: 0,
+  onsetSeenAtMs: 0,
+};
+const STIPPLE_RUNNING = { ...STIPPLE_STATE, progress: 0.3, strength: 1, flash: 0.6, onsetSeenAtMs: 900 };
+const STIPPLE_INPUT = {
+  low: 0.6,
+  mid: 0.4,
+  high: 0.3,
+  onsetAtMs: 1000,
+  confidence: 0.9,
+  periodMs: 500,
+  silence: 0,
+  gain: 1.15,
+};
+
 describe('worklets whose optional arguments have constant fallbacks run on the UI runtime with them left out', () => {
   const area = { left: 24, right: 366, top: 120, bottom: 760 };
   const row = { x: 24, width: 342, baseline: 760 };
@@ -107,6 +138,27 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
     ],
     ['rippleOpacity', () => onUiRuntime(rippleOpacity)(100), () => rippleOpacity(100)],
     ['rippleFlashOpacity', () => onUiRuntime(rippleFlashOpacity)(100), () => rippleFlashOpacity(100)],
+    // `stipple` (2026-12-09): StipplePattern's frame (no reach, no kime, as without a link) and its rows' mappers.
+    [
+      'stippleFrame (a beat, no link)',
+      () => onUiRuntime(stippleFrame)(STIPPLE_STATE, STIPPLE_INPUT, 16),
+      () => stippleFrame(STIPPLE_STATE, STIPPLE_INPUT, 16),
+    ],
+    [
+      'stippleFrame (a swell under way, silence)',
+      () => onUiRuntime(stippleFrame)(STIPPLE_RUNNING, { ...STIPPLE_INPUT, silence: 1 }, 16),
+      () => stippleFrame(STIPPLE_RUNNING, { ...STIPPLE_INPUT, silence: 1 }, 16),
+    ],
+    ['stippleBandAt', () => onUiRuntime(stippleBandAt)(5, 0.6, 0.4, 0.2), () => stippleBandAt(5, 0.6, 0.4, 0.2)],
+    ['stippleCrest', () => onUiRuntime(stippleCrest)(0.4), () => stippleCrest(0.4)],
+    ['stippleSwellAt', () => onUiRuntime(stippleSwellAt)(10, 0.4), () => stippleSwellAt(10, 0.4)],
+    [
+      'stippleRadius',
+      () => onUiRuntime(stippleRadius)(0.5, 0.8, 1.2, 1, 2.5),
+      () => stippleRadius(0.5, 0.8, 1.2, 1, 2.5),
+    ],
+    ['stippleWaveMs', () => onUiRuntime(stippleWaveMs)(500), () => stippleWaveMs(500)],
+    ['stippleRowPoints', () => onUiRuntime(stippleRowPoints)(3, area, 2.5), () => stippleRowPoints(3, area, 2.5)],
   ];
   test.each(cases)('%s', (_name, onUi, inJest) => {
     expect(onUi).not.toThrow();

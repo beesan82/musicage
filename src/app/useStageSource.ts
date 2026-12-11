@@ -134,7 +134,10 @@ export function useStageSource({
   // has none yet, the ear subscription feeds its observer; the verdict goes
   // to `choose` (set below, read by the subscription without resubscribing).
   const watchRef = useRef<{ id: string; observer: PatternObserver } | null>(null);
-  const chooseRef = useRef<(id: string, key: VisualizerKey, summary: AcousticSummary) => void>(() => {});
+  // `fallback`: the observer gave up (selectPattern.ts); the key is shown but not remembered.
+  const chooseRef = useRef<(id: string, key: VisualizerKey, summary: AcousticSummary, fallback: boolean) => void>(
+    () => {},
+  );
   // The surge (design spec §4): the acoustic profile of the song so far, OR'd
   // with the accent line on stage, smoothed, written to `beatValues.surge`
   // on every ear frame. The accent flag is set in render and read by the ear
@@ -236,7 +239,7 @@ export function useStageSource({
         });
         if (verdict.status !== 'observing') {
           watchRef.current = null;
-          if (verdict.status === 'chosen') chooseRef.current(watch.id, verdict.key, watch.observer.summary());
+          chooseRef.current(watch.id, verdict.key, watch.observer.summary(), verdict.status === 'gave-up');
         }
       }
       if (
@@ -449,7 +452,10 @@ export function useStageSource({
   // its observer has heard enough (selectPattern.ts), unless the book already
   // has its key: then that key, at once, so recognizing the same song again,
   // in this session or after a restart, gives the same pattern. Only the key
-  // goes into the book. The fixture's choice lasts the session only.
+  // goes into the book. The fixture's choice lasts the session only. A song
+  // the observer gave up on (rules version 4) shows the seed's fallback key
+  // but neither the book nor the fixture keeps it: it is observed again the
+  // next time it is confirmed.
   const patternId = active ? FIXTURE_PATTERN_ID : namedTrackId;
   const patternSeed = active
     ? `${FIXTURE_TRACK!.artist}/${FIXTURE_TRACK!.title}`
@@ -462,9 +468,14 @@ export function useStageSource({
     id: string;
     key: VisualizerKey;
     summary: AcousticSummary | null;
+    fallback?: true;
   } | null>(null);
   const fixturePatternRef = useRef<{ key: VisualizerKey; summary: AcousticSummary } | null>(null);
-  chooseRef.current = (id, key, summary) => {
+  chooseRef.current = (id, key, summary, fallback) => {
+    if (fallback) {
+      setChosen({ id, key, summary, fallback: true });
+      return;
+    }
     if (id === FIXTURE_PATTERN_ID) fixturePatternRef.current = { key, summary };
     else book.remember(id, key);
     setChosen({ id, key, summary });
@@ -505,7 +516,9 @@ export function useStageSource({
     () =>
       songChoice === null
         ? null
-        : { key: songChoice.key, version: PATTERN_RULES_VERSION, summary: songChoice.summary },
+        : songChoice.fallback
+          ? { key: songChoice.key, version: PATTERN_RULES_VERSION, summary: songChoice.summary, fallback: true }
+          : { key: songChoice.key, version: PATTERN_RULES_VERSION, summary: songChoice.summary },
     [songChoice],
   );
 

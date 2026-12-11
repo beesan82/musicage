@@ -6,8 +6,8 @@
 // stretch of landscape, the same line. A new song mounts a new visualizer and
 // starts from nothing.
 //
-// Every value a frame writes is a primitive (the ring's and the tatewaku's
-// state is nothing else). The only arrays are the wave's
+// Every value a frame writes is a primitive (the ring's, the tatewaku's and
+// the stipple's state is nothing else). The only arrays are the wave's
 // history (written once per pushed sample) and the ripple's ring table
 // (written once per ring born; a ring expires by its age, without a write):
 // never once per frame.
@@ -18,6 +18,7 @@ import type { SharedValue } from 'react-native-reanimated';
 
 import { waveEmptyHistory } from './patterns/wave';
 import { RIPPLE_MAX_RINGS } from './patterns/ripple';
+import { STIPPLE_WAVE_MS } from './patterns/stipple';
 
 export interface WaveState {
   level: SharedValue<number>;
@@ -77,12 +78,30 @@ export interface TatewakuState {
   kimeSeenAtMs: SharedValue<number>;
 }
 
+export interface StippleState {
+  /** The followers of the three bands, 0..1. */
+  low: SharedValue<number>;
+  mid: SharedValue<number>;
+  high: SharedValue<number>;
+  /** How far the swell has run, 0..1; 1 = none under way. */
+  progress: SharedValue<number>;
+  /** How long the swell under way takes, ms. */
+  waveMs: SharedValue<number>;
+  /** The swell's strength, 0..REACH_MAX. */
+  strength: SharedValue<number>;
+  /** The swell's light, 0..1. */
+  flash: SharedValue<number>;
+  onsetSeenAtMs: SharedValue<number>;
+  kimeSeenAtMs: SharedValue<number>;
+}
+
 export interface PatternState {
   wave: WaveState;
   ripple: RippleState;
   landscape: LandscapeState;
   ring: RingState;
   tatewaku: TatewakuState;
+  stipple: StippleState;
 }
 
 /** An empty ring table. */
@@ -121,6 +140,15 @@ export function usePatternState(): PatternState {
   const landKime = useSharedValue(0);
   const ringKime = useSharedValue(0);
   const tateKime = useSharedValue(0);
+  const dotLow = useSharedValue(0);
+  const dotMid = useSharedValue(0);
+  const dotHigh = useSharedValue(0);
+  const dotProgress = useSharedValue(1);
+  const dotWaveMs = useSharedValue(STIPPLE_WAVE_MS);
+  const dotStrength = useSharedValue(0);
+  const dotFlash = useSharedValue(0);
+  const dotOnset = useSharedValue(0);
+  const dotKime = useSharedValue(0);
   return useMemo(
     () => ({
       wave: {
@@ -162,8 +190,28 @@ export function usePatternState(): PatternState {
         onsetSeenAtMs: tateOnset,
         kimeSeenAtMs: tateKime,
       },
+      stipple: {
+        low: dotLow,
+        mid: dotMid,
+        high: dotHigh,
+        progress: dotProgress,
+        waveMs: dotWaveMs,
+        strength: dotStrength,
+        flash: dotFlash,
+        onsetSeenAtMs: dotOnset,
+        kimeSeenAtMs: dotKime,
+      },
     }),
     [
+      dotFlash,
+      dotHigh,
+      dotKime,
+      dotLow,
+      dotMid,
+      dotOnset,
+      dotProgress,
+      dotStrength,
+      dotWaveMs,
       landKime,
       rippleKime,
       ringKime,

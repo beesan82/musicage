@@ -12,7 +12,7 @@ import type { StageSource } from '../../typesetting/LyricStage';
 import { isVisualizerKey } from '../../visualizer/patterns';
 import { createPatternBook, memoryPatternStore } from '../../visualizer/patternStore';
 import type { PatternBook } from '../../visualizer/patternStore';
-import { PATTERN_RULES_VERSION } from '../../visualizer/selectPattern';
+import { fallbackPattern, PATTERN_RULES_VERSION } from '../../visualizer/selectPattern';
 import { QUIET_BEAT, useStageSource } from '../useStageSource';
 import type { StageInputs } from '../useStageSource';
 
@@ -1022,6 +1022,36 @@ describe('useStageSource', () => {
       }
       expect(hook.result.current.source.kind === 'idle' || patternOf(hook.result.current) === null).toBe(true);
       expect(store.saved).toBeNull();
+    });
+
+    test('a song not heard enough in 20 s gets the seed’s fallback (not `bars`), unremembered, and is observed again next time (rules v4)', async () => {
+      const store = memoryPatternStore();
+      const hook = await setupWith(createPatternBook(store));
+      // 4 s of sound, then a quiet room until past the 20 s limit.
+      await emitSound(0, 4_000);
+      for (let t = 4_000; t < 21_000; t += 1000) {
+        await act(async () => {
+          for (let s = t; s < t + 1000; s += 50) {
+            clockMs = 10_000 + s;
+            emitter.emit(frame(clockMs, 0));
+          }
+        });
+      }
+      const reading = hook.result.current.patternReading!;
+      expect(reading.fallback).toBe(true);
+      expect(reading.key).toBe(fallbackPattern(`${track.artist}/${track.title}`));
+      expect(reading.key).not.toBe('bars');
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(store.saved).toBeNull();
+
+      // Recognized again: a new window, and this time the observed key is remembered.
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: { kind: 'not_recognized' } });
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: unavailable });
+      await emitSound(30_000, 12_000);
+      const observed = hook.result.current.patternReading!;
+      expect(observed.fallback).toBeUndefined();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(JSON.parse(store.saved!)).toEqual({ version: PATTERN_RULES_VERSION, patterns: { [track.trackId]: observed.key } });
     });
   });
 });

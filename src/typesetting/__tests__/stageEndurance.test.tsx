@@ -314,14 +314,30 @@ const stage = (values: BeatSharedValues, source: LyricStageProps['source']) =>
 
 const LINE_MS = 700;
 
-/** Plays the song under `pattern` from its intro through every line to idle, checking after each step. */
-async function playSong(pattern: VisualizerKey, values: BeatSharedValues) {
+/** The testIDs of the pattern groups StageVisualizer drew (`pattern-<prefix>-<key>`). */
+function drawnPatterns(view: View, into: Set<string>) {
+  const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+  for (const node of container.queryAll((n) => typeof n.props.testID === 'string')) {
+    const id = node.props.testID as string;
+    if (id.startsWith('pattern-')) into.add(id);
+  }
+}
+
+/** Whether `pattern` itself was drawn (not `bars` or a stand-in in its place). */
+const drewItself = (seen: Set<string>, pattern: VisualizerKey) => [...seen].some((id) => id.endsWith(`-${pattern}`));
+
+/**
+ * Plays the song under `pattern` from its intro through every line to idle,
+ * checking after each step. `seen` collects the pattern groups drawn.
+ */
+async function playSong(pattern: VisualizerKey, values: BeatSharedValues, seen: Set<string> = new Set()) {
   const track = { title: `架空の曲 ${pattern}`, artist: '架空の楽団' };
   const lines = toLines(TEXTS);
   const direction = songDirection();
   const problems: string[] = [];
   const check = (view: View, at: string) => {
     for (const p of skiaRejections(view)) problems.push(`${at}: ${p}`);
+    drawnPatterns(view, seen);
   };
 
   const intro: LyricStageProps['source'] = {
@@ -378,7 +394,11 @@ describe('a whole song through the stage, every line part, under each pattern', 
     'under %s nothing throws and Skia gets only values it takes',
     async (pattern) => {
       const values = gridValues();
-      expect(await playSong(pattern, values)).toEqual([]);
+      const seen = new Set<string>();
+      expect(await playSong(pattern, values, seen)).toEqual([]);
+      // Every pattern is drawn by its own renderer on the synced stage (since
+      // 2026-12-09 `stipple` too, no longer `bars` in its place).
+      expect({ pattern, drewItself: drewItself(seen, pattern) }).toEqual({ pattern, drewItself: true });
     },
     120_000,
   );
@@ -424,13 +444,17 @@ describe('the plates under every pattern', () => {
       await pass(1000, values);
       for (const p of skiaRejections(view)) problems.push(`sheet: ${p}`);
       // The nameplate of the same song (a re-resolution), then of an instrumental.
+      const seen = new Set<string>();
       for (const reason of ['plain', 'instrumental', 'lyrics_unavailable'] as const) {
         await view.rerender(stage(values, { kind: 'unsynced', track, direction, reason, pattern }));
         await flushUI();
         await pass(800, values);
         for (const p of skiaRejections(view)) problems.push(`nameplate (${reason}): ${p}`);
+        drawnPatterns(view, seen);
       }
       expect(problems).toEqual([]);
+      // The nameplate draws the song's pattern itself, not a stand-in (`stipple` since 2026-12-09).
+      expect({ pattern, drewItself: drewItself(seen, pattern) }).toEqual({ pattern, drewItself: true });
     },
     120_000,
   );

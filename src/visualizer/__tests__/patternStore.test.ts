@@ -39,9 +39,9 @@ describe('the stored patterns hold the keys and the rules’ version only (desig
     expect(JSON.parse(text)).toEqual({ version: V, patterns: { 'shazam-1': 'ripple', 'shazam-2': 'bars-bold' } });
   });
 
-  // Rewritten for build 15b step 2: the table changed (`tatewaku` in `curtain`'s place), so the version went 2 → 3.
-  test('the version is the selection rules’ (3 since `tatewaku` took `curtain`’s place in the table)', () => {
-    expect(V).toBe(3);
+  // The bias fix bumped the rules from 3 to 4 so songs with stored choices are observed again.
+  test('the selection rules are version 4 after widening eligibility for `landscape` and removing `bars` from the last row', () => {
+    expect(V).toBe(4);
   });
 
   test('a `curtain` kept from the older rules is not a pattern any more: dropped on reading, even under the current version', () => {
