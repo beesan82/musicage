@@ -169,10 +169,18 @@ export function kakejikuProgress(elapsedMs: number, durationMs: number): number 
   return easeOut(clamp01(elapsedMs / durationMs));
 }
 
+export type RevealAxis = 'x' | 'y';
+
+export function scrollRodPosition(bounds: Box, axis: RevealAxis, elapsedMs: number, durationMs: number): number {
+  'worklet';
+  const span = axis === 'x' ? bounds.width : bounds.height;
+  return bounds[axis] + span * kakejikuProgress(elapsedMs, durationMs);
+}
+
 /** The y of the rod's centre line. */
 export function kakejikuRodY(bounds: Box, elapsedMs: number, durationMs: number): number {
   'worklet';
-  return bounds.y + bounds.height * kakejikuProgress(elapsedMs, durationMs);
+  return scrollRodPosition(bounds, 'y', elapsedMs, durationMs);
 }
 
 /**
@@ -182,11 +190,16 @@ export function kakejikuRodY(bounds: Box, elapsedMs: number, durationMs: number)
  * below everything once the rod is at the foot (the holds may then move the
  * glyphs freely).
  */
-export function kakejikuRevealY(bounds: Box, elapsedMs: number, durationMs: number): number {
+export function scrollRevealEdge(bounds: Box, axis: RevealAxis, elapsedMs: number, durationMs: number): number {
   'worklet';
   if (elapsedMs < 0) return -KAKEJIKU_FAR;
   if (kakejikuProgress(elapsedMs, durationMs) >= 1) return KAKEJIKU_FAR;
-  return kakejikuRodY(bounds, elapsedMs, durationMs);
+  return scrollRodPosition(bounds, axis, elapsedMs, durationMs);
+}
+
+export function kakejikuRevealY(bounds: Box, elapsedMs: number, durationMs: number): number {
+  'worklet';
+  return scrollRevealEdge(bounds, 'y', elapsedMs, durationMs);
 }
 
 /** The rod is there from the start of the entrance, and fades once it has stopped. */
@@ -194,6 +207,38 @@ export function kakejikuRodOpacity(elapsedMs: number, durationMs: number): numbe
   'worklet';
   if (elapsedMs < 0) return 0;
   return 1 - clamp01((elapsedMs - durationMs) / KAKEJIKU_ROD_FADE_MS);
+}
+
+export const UNDER_LIFT_DRAW_MS = 200;
+export const UNDER_LIFT_RISE_MS = 400;
+export const UNDER_LIFT_FADE_MS = 200;
+
+/** The line rises from just beyond the rule after the rule reaches its full length. */
+export function underLiftFrame(bounds: Box, axis: RevealAxis, elapsedMs: number) {
+  'worklet';
+  const span = axis === 'x' ? bounds.width : bounds.height;
+  const doneAt = UNDER_LIFT_DRAW_MS + UNDER_LIFT_RISE_MS;
+  return {
+    offset: span * (1 - easeOut(clamp01((elapsedMs - UNDER_LIFT_DRAW_MS) / UNDER_LIFT_RISE_MS))),
+    ruleScale: clamp01(elapsedMs / UNDER_LIFT_DRAW_MS),
+    opacity: 0.6 * (1 - clamp01((elapsedMs - doneAt) / UNDER_LIFT_FADE_MS)),
+  };
+}
+
+/** Reverse the lift's travel in the middle half; draw and close the rule in the outer quarters. */
+export function underSinkFrame(bounds: Box, axis: RevealAxis, elapsedMs: number, durationMs: number) {
+  'worklet';
+  const p = durationMs > 0 ? clamp01(elapsedMs / durationMs) : 1;
+  const reversed = underLiftFrame(bounds, axis, (1 - p) * (UNDER_LIFT_DRAW_MS + UNDER_LIFT_RISE_MS + UNDER_LIFT_FADE_MS));
+  return { offset: reversed.offset, ruleScale: Math.min(4 * p, reversed.ruleScale), opacity: 0.6 };
+}
+
+/** Ink takes over as the shrinking letter reaches its dot, then fades away. */
+export function toDotOpacity(elapsedMs: number, durationMs: number): number {
+  'worklet';
+  if (durationMs <= 0) return 0;
+  const p = elapsedMs / durationMs;
+  return 0.6 * (p < 0.75 ? clamp01((p - 0.65) / 0.1) : clamp01((1 - p) * 4));
 }
 
 // ---------------------------------------------------------------------------
@@ -288,6 +333,30 @@ export function glyphCell(glyph: PlacedGlyph, vertical: boolean, measure: GlyphM
   const shift = SHIFTED_IN_VERTICAL.test(glyph.char) ? size / 2 : 0;
   const centerX = glyph.x - shift + advance / 2;
   return { x: centerX - size / 2, y: glyph.y + shift + ascent, width: size, height: size };
+}
+
+/** The dot is one diameter wide, with half a diameter of air to the cell. */
+export const BOUTEN_DIAMETER_EM = 0.12;
+export const BOUTEN_REACH_EM = 1.5 * BOUTEN_DIAMETER_EM;
+
+export interface BoutenDot {
+  index: number;
+  cx: number;
+  cy: number;
+  r: number;
+}
+
+export function boutenDots(glyphs: readonly PlacedGlyph[], vertical: boolean, measure: GlyphMeasure): BoutenDot[] {
+  return glyphs.filter(glyph => glyph.emphasized).map(glyph => {
+    const cell = glyphCell(glyph, vertical, measure);
+    const diameter = glyph.sizePx * BOUTEN_DIAMETER_EM;
+    return {
+      index: glyph.index,
+      cx: vertical ? cell.x + cell.width + diameter : cell.x + cell.width / 2,
+      cy: vertical ? cell.y + cell.height / 2 : cell.y - diameter,
+      r: diameter / 2,
+    };
+  });
 }
 
 export interface ProofSlash {

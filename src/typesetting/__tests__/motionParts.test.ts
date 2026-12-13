@@ -312,3 +312,34 @@ describe('hold furin (design spec §9.2 item 4)', () => {
     expect(at({ entrance: 'fade', hold: 'furin', exiting: true, elapsedMs: 150 }).opacity).toBeCloseTo(0.5, 10);
   });
 });
+
+
+test('notan carries a fixed six-second trough from the middle without moving the glyphs', () => {
+  const sample = (elapsedMs: number, glyphIndex: number, over: Partial<MotionInput> = {}) =>
+    at({ hold: 'notan', elapsedMs, glyphIndex, glyphCount: 5, ...over });
+  expect(sample(0, 2).opacity).toBeCloseTo(0.82);
+  expect(sample(0, 0).opacity).toBeCloseTo(1);
+  expect(sample(1500, 3).opacity).toBeCloseTo(0.82);
+  for (let ms = 0; ms < 6000; ms += 173) {
+    const t = sample(ms, 1);
+    expect(t.opacity).toBeGreaterThanOrEqual(0.82);
+    expect(t.opacity).toBeLessThanOrEqual(1);
+    expect(t).toEqual({ ...identity, opacity: t.opacity });
+    expect(sample(ms + 6000, 1).opacity).toBeCloseTo(t.opacity, 10);
+    expect(sample(ms, 1, { low: 1, periodMs: 410, nextBeatAtMs: 1200, silent: true })).toEqual(t);
+  }
+  expect(sample(0, 2, { reducedMotion: true })).toEqual(identity);
+});
+
+test('a named exit starts from the notan ink at handover and fades from there', () => {
+  const ink = at({ hold: 'notan', glyphIndex: 3, elapsedMs: 1500 }).opacity;
+  expect(ink).toBeCloseTo(0.82);
+  for (const elapsedMs of [0, 120, 360]) {
+    const leave = { exiting: true, exit: 'to-dot' as const, glyphIndex: 3, leavingMs: 480, elapsedMs, dotDx: 15 };
+    const plain = at(leave);
+    const dim = at({ ...leave, hold: 'notan', notanAtExitMs: 1500 });
+    expect(dim.opacity).toBeCloseTo(ink * plain.opacity, 10);
+    expect(dim.dx).toEqual(plain.dx);
+    expect(dim.scale).toEqual(plain.scale);
+  }
+});

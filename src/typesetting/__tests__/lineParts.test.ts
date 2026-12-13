@@ -48,9 +48,14 @@ import {
   condenseRule,
   condenseScaleX,
   glyphCell,
+  boutenDots,
   KAKEJIKU_FAR,
   KAKEJIKU_ROD_FADE_MS,
   kakejikuProgress,
+  scrollRevealEdge,
+  underLiftFrame,
+  underSinkFrame,
+  toDotOpacity,
   kakejikuRevealY,
   kakejikuRodOpacity,
   kakejikuRodY,
@@ -827,4 +832,63 @@ describe('beat-breath (the camera)', () => {
       }
     }
   });
+});
+
+
+describe('horizontal scroll and under-lift', () => {
+  const box = { x: 15, y: 90, width: 120, height: 40 };
+  test('the unroll clip tracks the eased horizontal rod then releases the hold', () => {
+    expect(scrollRevealEdge(box, 'x', -1, 800)).toBe(-KAKEJIKU_FAR);
+    expect(scrollRevealEdge(box, 'x', 400, 800)).toBe(15 + 120 * kakejikuProgress(400, 800));
+    expect(scrollRevealEdge(box, 'x', 800, 800)).toBe(KAKEJIKU_FAR);
+  });
+  test.each(['x', 'y'] as const)('under-lift draws, lifts and fades on axis %s', axis => {
+    const span = axis === 'x' ? box.width : box.height;
+    expect(underLiftFrame(box, axis, 100)).toMatchObject({ offset: span, ruleScale: 0.5, opacity: 0.6 });
+    expect(underLiftFrame(box, axis, 200).offset).toBe(span);
+    expect(underLiftFrame(box, axis, 400).offset).toBeGreaterThan(0);
+    expect(underLiftFrame(box, axis, 400).offset).toBeLessThan(span);
+    expect(underLiftFrame(box, axis, 600)).toMatchObject({ offset: 0, ruleScale: 1, opacity: 0.6 });
+    expect(underLiftFrame(box, axis, 700).opacity).toBeCloseTo(0.3);
+    expect(underLiftFrame(box, axis, Infinity).opacity).toBe(0);
+  });
+});
+
+test.each(['x', 'y'] as const)('under-sink draws, sinks through the clip, then closes on %s', axis => {
+  const box = { x: 20, y: 10, width: 45, height: 70 };
+  const span = axis === 'x' ? box.width : box.height;
+  const at = (elapsed: number) => underSinkFrame(box, axis, elapsed, 400);
+  expect(at(0)).toMatchObject({offset: 0, ruleScale: 0});
+  expect(at(100)).toMatchObject({offset: 0, ruleScale: 1});
+  expect(at(200).offset).toBeGreaterThan(0);
+  expect(at(200).offset).toBeLessThan(span);
+  expect(at(350)).toMatchObject({offset: span, ruleScale: 0.5});
+  expect(at(400)).toMatchObject({offset: span, ruleScale: 0});
+});
+
+test('to-dot ink peaks at 0.6 and fades through the last quarter', () => {
+  expect(toDotOpacity(0, 480)).toBe(0);
+  expect(toDotOpacity(360, 480)).toBe(0.6);
+  expect(toDotOpacity(420, 480)).toBeCloseTo(0.3);
+  expect(toDotOpacity(480, 480)).toBe(0);
+});
+
+
+test.each(['horizontal', 'vertical'] as const)('bouten sits outside each emphasized %s cell', (orientation) => {
+  const { layout } = lay('墨と白紙', { emphasis: [0, 2], orientation });
+  const vertical = orientation === 'vertical';
+  const dots = boutenDots(layout.glyphs, vertical, measure);
+  expect(dots.map(dot => dot.index)).toEqual([0, 2]);
+  for (const dot of dots) {
+    const glyph = layout.glyphs[dot.index]!;
+    const cell = glyphCell(glyph, vertical, measure);
+    expect(dot.r * 2).toBeCloseTo(glyph.sizePx * 0.12);
+    if (vertical) {
+      expect(dot.cx - dot.r).toBeGreaterThanOrEqual(cell.x + cell.width);
+      expect(dot.cy).toBeCloseTo(cell.y + cell.height / 2);
+    } else {
+      expect(dot.cy + dot.r).toBeLessThanOrEqual(cell.y);
+      expect(dot.cx).toBeCloseTo(cell.x + cell.width / 2);
+    }
+  }
 });

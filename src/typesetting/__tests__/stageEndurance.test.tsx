@@ -9,6 +9,7 @@ import type { LineDirection, SongDirection } from '../../direction/types';
 import type { LyricLine } from '../../recognition/types';
 import { VISUALIZER_KEYS } from '../../visualizer/patterns';
 import type { VisualizerKey } from '../../visualizer/patterns';
+import { LANTERN_REST_LIGHT, lanternLook } from '../../visualizer/patterns/lantern';
 import { LyricStage } from '../LyricStage';
 import type { LyricStageProps } from '../LyricStage';
 import type { BeatSharedValues } from '../useBeatSharedValues';
@@ -309,8 +310,11 @@ async function pass(ms: number, values: BeatSharedValues) {
 }
 
 /** The stage at `source`, re-rendered as MusicageApp does (nowMonotonicMs is now). */
-const stage = (values: BeatSharedValues, source: LyricStageProps['source']) =>
-  inProvider(<LyricStage beatValues={values} source={source} beat={beat} nowMonotonicMs={performance.now()} />);
+const stage = (values: BeatSharedValues, source: LyricStageProps['source'], reducedMotion = false) =>
+  inProvider(
+    <LyricStage beatValues={values} source={source} beat={beat} nowMonotonicMs={performance.now()}
+      reducedMotion={reducedMotion} />,
+  );
 
 const LINE_MS = 700;
 
@@ -458,4 +462,31 @@ describe('the plates under every pattern', () => {
     },
     120_000,
   );
+});
+
+test('the lantern keeps a weak, steady halo on the nameplate with reduced motion', async () => {
+  const values = gridValues();
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の灯', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'lantern',
+  }, true));
+  const radius = () => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    const gradients = container.queryAll((n) => n.type === 'skRadialGradient');
+    expect(gradients).toHaveLength(1);
+    const r = gradients[0]!.props.r;
+    return isSharedValue(r) ? r.value : r;
+  };
+  const { minRadius, maxRadius } = lanternLook('plate');
+  const stillRadius = minRadius + (maxRadius - minRadius) * LANTERN_REST_LIGHT;
+
+  await flushUI();
+  expect(radius()).toBeCloseTo(stillRadius);
+  values.energy.value = 1;
+  await pass(2000, values);
+  expect(radius()).toBeCloseTo(stillRadius);
+  expect(skiaRejections(view)).toEqual([]);
 });

@@ -23,6 +23,7 @@ const CROSSFADE_SLACK_MS = 80;
 const NO_HOLES: readonly CutoutHole[] = [];
 
 export interface StageVisualizerProps {
+  songSeed: number;
   stage: VisualizerStage;
   /** The song's chosen pattern; null until it is chosen (and on the clock). */
   songPattern: VisualizerKey | null;
@@ -94,6 +95,7 @@ interface Shown {
  * the accent by the surge; at the song's end the ties let go.
  */
 export function StageVisualizer({
+  songSeed,
   stage,
   songPattern,
   row,
@@ -217,6 +219,7 @@ export function StageVisualizer({
 
   const clearance = plan.clearsLine && lineBounds !== null ? lineClearance(lineBounds) : null;
   const common: Omit<PatternRendererProps, 'testIDPrefix' | 'opacityScale'> = {
+    songSeed,
     row,
     area,
     clearance,

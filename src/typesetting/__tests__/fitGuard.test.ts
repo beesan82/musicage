@@ -15,12 +15,30 @@ const BASE: LineDirection = {
   ornament: 'none',
   placement: 'top-left',
 };
-const ROOMY = { glyphCount: 8, periodMs: 500, displayMs: 4000, backPattern: false };
+const ROOMY = { chars: [...'架空の文字を並べる'], glyphCount: 8, periodMs: 500, displayMs: 4000, backPattern: false };
 
 describe('fitGuard', () => {
   test('a direction that fits comes back as the same object', () => {
     const d: LineDirection = { ...BASE, exit: 'proof-delete', ornament: 'colophon' };
     expect(fitGuard(d, ROOMY)).toBe(d);
+  });
+
+  test('named exits respect the displayed text and its emphasis indices', () => {
+    const key = { ...BASE, exit: 'key-last' as const, emphasis: [1] };
+    expect(fitGuard(key, { ...ROOMY, chars: [...'あ岩いう'] })).toBe(key);
+    for (const text of ['あ岩い', '岩あいう']) {
+      expect(fitGuard(key, { ...ROOMY, chars: [...text] }).exit).toBe('auto');
+    }
+    const dot = { ...BASE, exit: 'to-dot' as const };
+    expect(fitGuard(dot, { ...ROOMY, chars: [...'いろのかけら'] })).toBe(dot);
+    expect(fitGuard(dot, { ...ROOMY, chars: [...'いろのかけらよ'] }).exit).toBe('auto');
+  });
+
+  test('under-lift only draws its rule when the displayed ornament is none', () => {
+    const plain: LineDirection = { ...BASE, entrance: 'under-lift' };
+    expect(fitGuard(plain, ROOMY)).toBe(plain);
+    const framed: LineDirection = { ...plain, ornament: 'frame' };
+    expect(fitGuard(framed, ROOMY)).toEqual({ ...framed, entrance: 'fade' });
   });
 
   test('proof-delete gives way on a beat faster than 400 ms for a line of more than 10 glyphs', () => {
@@ -45,16 +63,17 @@ describe('fitGuard', () => {
     }
   });
 
-  test('a line with rubies takes neither colophon nor seigaiha (§9.3 rule 5)', () => {
+  test('a line with rubies omits colophon, seigaiha and bouten', () => {
     const ruby = [{ start: 0, end: 1, reading: 'よる' }];
     expect(fitGuard({ ...BASE, ruby, ornament: 'colophon' }, ROOMY).ornament).toBe('none');
     expect(fitGuard({ ...BASE, ruby, ornament: 'seigaiha' }, ROOMY).ornament).toBe('none');
+    expect(fitGuard({ ...BASE, ruby, ornament: 'bouten' }, ROOMY).ornament).toBe('none');
     expect(fitGuard({ ...BASE, ruby, ornament: 'frame' }, ROOMY).ornament).toBe('frame');
   });
 
   test('the 92% gate: the named exit goes first, then the entrance falls to fade, then to cut', () => {
     const d: LineDirection = { ...BASE, entrance: 'kakejiku', exit: 'proof-delete' };
-    const ctx = { glyphCount: 12, periodMs: 0, backPattern: false };
+    const ctx = { chars: [...'架空の文字を並べる'], glyphCount: 12, periodMs: 0, backPattern: false };
     // kakejiku 800 ms + proof-delete 480 ms = 1280 ms.
     expect(motionSpanMs(d, 12, 0)).toBe(1280);
     expect(fitGuard(d, { ...ctx, displayMs: 1280 / FIT_SHARE + 1 })).toBe(d);

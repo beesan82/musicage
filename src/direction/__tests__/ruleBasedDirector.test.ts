@@ -581,3 +581,25 @@ describe('the section rules of build 15d-1 (design spec §9.3 rules 1–5)', () 
     }
   });
 });
+
+describe('stage-two holds and returning marks', () => {
+  test('twelve-glyph lines increase the share of notan across eligible sections', () => {
+    const notanCount = (prefix: string) =>
+      Array.from({ length: 32 }, (_, i) =>
+        directSongByRules(['甲', '乙', '丙', '丁'].map(c => prefix + c), 'ink-' + i),
+      ).filter(song => song.lines.every(line => line.hold === 'notan')).length;
+    expect(notanCount('紙'.repeat(11))).toBeGreaterThan(notanCount('紙'.repeat(10)));
+    expect(notanCount('あ'.repeat(11))).toBe(0);
+  });
+
+  test('only promoted returns take the dots selected by their text', () => {
+    const text = '月影の下で待つ';
+    const lyrics = ['紙霧', text, '墨杭', text, text];
+    for (const seed of ['a', 'b', 'c', 'd'].filter(s => repeatModeFor(s) === 'promote')) {
+      const { lines } = directSongByRules(lyrics, seed);
+      expect(lines[1]!.ornament).not.toBe('bouten');
+      expect(lines[3]!.ornament).toBe('bouten');
+      expect(lines[4]!.ornament).toBe('bouten');
+    }
+  });
+});

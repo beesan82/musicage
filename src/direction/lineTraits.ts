@@ -1,3 +1,4 @@
+import { glyphKind } from '../typesetting/microType';
 import { kimeLines } from './kime';
 import { shapesOf } from './shapes';
 import type { RepeatMode } from './types';
@@ -17,7 +18,6 @@ export const LONG_LINE_GLYPHS = 12;
 /** Lyrics without a blank line are cut into sections of this many shown lines. */
 export const SECTION_MAX_LINES = 8;
 
-const HAN = /\p{Script=Han}/u;
 const ASCII_ALNUM = /[A-Za-z0-9]/;
 const EXCLAIM = /[！!]/;
 
@@ -29,6 +29,8 @@ export interface LineTraits {
   length: number;
   /** Share of kanji among the glyphs. */
   hanRatio: number;
+  hanCount: number;
+  kanaCount: number;
   /** Share of Latin letters and digits among the glyphs. */
   latinRatio: number;
   /** An exclamation mark anywhere in the line. */
@@ -51,6 +53,13 @@ export interface LineTraits {
   /** Its section is a run of repeated lines (a chorus-like block). */
   repeatSection: boolean;
 }
+
+/** Indices refer to the trimmed text, as in layoutLine. */
+export function keyLastFits(chars: readonly string[], emphasis: readonly number[]): boolean {
+  return chars.length >= 4 && emphasis.some(index => /\p{Script=Han}/u.test(chars[index] ?? ''));
+}
+
+export const TO_DOT_MAX_LENGTH = 6;
 
 function ratio(chars: readonly string[], test: RegExp): number {
   if (chars.length === 0) return 0;
@@ -122,12 +131,16 @@ export function lineTraitsOf(lines: readonly string[], repeatMode: RepeatMode = 
     }
     const s = sectionOf[i]!;
     const members = shownIn.get(s)!;
+    const kinds = shape.chars.map(glyphKind);
+    const hanCount = kinds.filter(k => k === 'kanji').length;
     const traits: LineTraits = {
       index: i,
       text: shape.text,
       chars: shape.chars,
       length: shape.chars.length,
-      hanRatio: ratio(shape.chars, HAN),
+      hanRatio: hanCount / shape.chars.length,
+      hanCount,
+      kanaCount: kinds.filter(k => k === 'hiragana' || k === 'katakana').length,
       latinRatio: ratio(shape.chars, ASCII_ALNUM),
       exclaim: EXCLAIM.test(shape.text),
       long: shape.chars.length >= LONG_LINE_GLYPHS,

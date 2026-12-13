@@ -6,9 +6,12 @@ import { createEarEmitter } from './earStream';
 import type { EarStream } from './earStream';
 import type { ListeningStatus } from './types';
 
+const LONG_ABSENCE_MS = 10_000;
+
 export interface Ear {
   kind: 'native' | 'meter';
   status: ListeningStatus;
+  longResumeCount: number;
   errorMessage: string | null;
   earStream: EarStream;
   // There is no `stop`: the app listens for as long as it is in front (design
@@ -33,6 +36,8 @@ export function useNativeEar(module: EarModule): Ear {
   const generationRef = useRef(0);
   const deniedRef = useRef(false);
   const resumeWhenActiveRef = useRef(false);
+  const [longResumeCount, setLongResumeCount] = useState(0);
+  const leftAtRef = useRef(0);
   const appStateRef = useRef(AppState.currentState ?? 'active');
   const startRef = useRef<(() => Promise<void>) | null>(null);
 
@@ -64,6 +69,7 @@ export function useNativeEar(module: EarModule): Ear {
     }
 
     if (deniedRef.current) {
+      resumeWhenActiveRef.current = false;
       updateStatus('denied');
     } else if (failed) {
       setErrorMessage(NATIVE_EAR_ERROR_COPY.audio_setup_failed);
@@ -72,6 +78,7 @@ export function useNativeEar(module: EarModule): Ear {
       // error state, so a retry starts from nothing.
       stopNative();
     } else {
+      resumeWhenActiveRef.current = false;
       updateStatus('listening');
     }
   }, [module, stopNative, updateStatus]);
@@ -122,18 +129,21 @@ export function useNativeEar(module: EarModule): Ear {
       appStateRef.current = nextAppState;
 
       if (wasActive && nextAppState !== 'active') {
+        leftAtRef.current = Date.now();
         const current = statusRef.current;
 
         if (current === 'listening' || current === 'requesting') {
           generationRef.current += 1;
-          resumeWhenActiveRef.current = current === 'listening';
+          resumeWhenActiveRef.current = true;
           updateStatus('idle');
           stopNative();
         }
       }
 
-      if (nextAppState === 'active' && resumeWhenActiveRef.current) {
-        resumeWhenActiveRef.current = false;
+      if (!wasActive && nextAppState === 'active' && resumeWhenActiveRef.current) {
+        if (Date.now() - leftAtRef.current >= LONG_ABSENCE_MS) {
+          setLongResumeCount((count) => count + 1);
+        }
         void startRef.current?.();
       }
     });
@@ -143,6 +153,7 @@ export function useNativeEar(module: EarModule): Ear {
 
   return {
     kind: 'native',
+    longResumeCount,
     status,
     errorMessage,
     earStream: emitter,

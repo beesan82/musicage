@@ -19,13 +19,14 @@ const STAGES: VisualizerStage[] = ['clock', 'nameplate', 'sheet', 'synced', 'int
 const all = () => true;
 
 describe('the patterns of the first set (design spec §9.1)', () => {
-  test('eight keys, `bars` first; foot and back as the spec’s table', () => {
+  test('ten keys, `bars` first; foot and back as the spec’s table', () => {
     // Rewritten for build 15b step 2: `tatewaku` stands where `curtain` stood (design spec §9.1).
-    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'stipple', 'tatewaku', 'ring', 'landscape']);
+    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'rain', 'lantern', 'stipple', 'tatewaku', 'ring', 'landscape']);
     expect(DEFAULT_PATTERN).toBe('bars');
     const foot = VISUALIZER_KEYS.filter((k) => VISUALIZER_PLACE[k] === 'foot');
     expect(foot).toEqual(['bars', 'bars-bold', 'wave']);
     expect(VISUALIZER_PLACE.tatewaku).toBe('back');
+    expect(VISUALIZER_PLACE.lantern).toBe('back');
   });
 
   test('isVisualizerKey accepts the keys only', () => {
@@ -240,7 +241,7 @@ describe('the synced song between its lines (§9.4 decision 5, 2026-12-03)', () 
     expect(interludeShowsClock('bars', all)).toBe(true);
     expect(interludeShowsClock('bars-bold', all)).toBe(true);
     expect(interludeShowsClock('wave', all)).toBe(true);
-    for (const key of ['ripple', 'stipple', 'tatewaku', 'ring', 'landscape'] as const) {
+    for (const key of ['ripple', 'rain', 'lantern', 'stipple', 'tatewaku', 'ring', 'landscape'] as const) {
       expect(interludeShowsClock(key, all)).toBe(false);
     }
     // A back pattern not drawn yet is drawn as `bars`, a foot pattern: the clock shows.

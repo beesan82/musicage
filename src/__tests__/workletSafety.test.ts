@@ -8,8 +8,11 @@ import {
   meterRuleX,
   meterTarget,
 } from '../typesetting/bandMeter';
+import { scrollRevealEdge, scrollRodPosition, toDotOpacity, underLiftFrame, underSinkFrame } from '../typesetting/lineParts';
 import { vizReading } from '../visualizer/discipline';
+import { lanternEnvelope, lanternLight } from '../visualizer/patterns/lantern';
 import { landscapeContour, landscapeRockOpacity } from '../visualizer/patterns/landscape';
+import { rainShape } from '../visualizer/patterns/rain';
 import { rippleFlashOpacity, rippleOpacity } from '../visualizer/patterns/ripple';
 import {
   stippleBandAt,
@@ -105,7 +108,14 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
   const row = { x: 24, width: 342, baseline: 760 };
   // Each case calls the worklet as a caller may: the optional arguments left
   // out. The UI-runtime build must not throw and must agree with Jest's.
+  const block = { x: 8, y: 16, width: 120, height: 36 };
+  const lanternInput = { energy: 0.6, pulse: 1, confidence: 0.8, silence: 0, gain: 1.15 };
   const cases: [string, () => unknown, () => unknown][] = [
+    ['scrollRodPosition', () => onUiRuntime(scrollRodPosition)(block, 'x', 350, 700), () => scrollRodPosition(block, 'x', 350, 700)],
+    ['scrollRevealEdge', () => onUiRuntime(scrollRevealEdge)(block, 'x', 350, 700), () => scrollRevealEdge(block, 'x', 350, 700)],
+    ['underSinkFrame', () => onUiRuntime(underSinkFrame)(block, 'y', 200, 400), () => underSinkFrame(block, 'y', 200, 400)],
+    ['toDotOpacity', () => onUiRuntime(toDotOpacity)(350, 400), () => toDotOpacity(350, 400)],
+    ['underLiftFrame', () => onUiRuntime(underLiftFrame)(block, 'y', 400), () => underLiftFrame(block, 'y', 400)],
     [
       // The exact call that aborted build 21 (BandMeter.tsx, every `bars-bold` frame).
       'meterPeaksFrame (BandMeter’s call, no holdMs)',
@@ -138,6 +148,10 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
     ],
     ['rippleOpacity', () => onUiRuntime(rippleOpacity)(100), () => rippleOpacity(100)],
     ['rippleFlashOpacity', () => onUiRuntime(rippleFlashOpacity)(100), () => rippleFlashOpacity(100)],
+    ['lanternLight', () => onUiRuntime(lanternLight)(17, 2500, 0.6), () => lanternLight(17, 2500, 0.6)],
+    ['lanternEnvelope', () => onUiRuntime(lanternEnvelope)(0.2, lanternInput, 16),
+      () => lanternEnvelope(0.2, lanternInput, 16)],
+    ['rainShape', () => onUiRuntime(rainShape)(250), () => rainShape(250)],
     // `stipple` (2026-12-09): StipplePattern's frame (no reach, no kime, as without a link) and its rows' mappers.
     [
       'stippleFrame (a beat, no link)',

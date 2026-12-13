@@ -11,7 +11,7 @@ export function useMeterEar(): Ear {
   // app sees: nothing in the app stops the microphone by hand.
   const { status, errorMessage, earStream, start, retry } = useMicrophoneAnalysis();
 
-  return { kind: 'meter', status, errorMessage, earStream, start, retry, recognizer: null };
+  return { kind: 'meter', longResumeCount: 0, status, errorMessage, earStream, start, retry, recognizer: null };
 }
 
 // NATIVE_EAR is fixed when the module loads, so the hook order never changes

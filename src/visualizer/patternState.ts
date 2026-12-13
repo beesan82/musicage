@@ -98,6 +98,8 @@ export interface StippleState {
 export interface PatternState {
   wave: WaveState;
   ripple: RippleState;
+  rain: RippleState & { nextIndex: SharedValue<number> };
+  lantern: { clock: SharedValue<number>; envelope: SharedValue<number> };
   landscape: LandscapeState;
   ring: RingState;
   tatewaku: TatewakuState;
@@ -116,6 +118,14 @@ export function usePatternState(): PatternState {
   const waveHead = useSharedValue(0);
   const waveHistory = useSharedValue<number[]>(waveEmptyHistory());
   const waveSettled = useSharedValue(false);
+  const rainClock = useSharedValue(0);
+  const rainRings = useSharedValue<number[]>(emptyRings());
+  const rainOnset = useSharedValue(0);
+  const rainKick = useSharedValue(0);
+  const rainKime = useSharedValue(0);
+  const rainIndex = useSharedValue(0);
+  const lanternClock = useSharedValue(0);
+  const lanternEnvelope = useSharedValue(0);
   const rippleClock = useSharedValue(0);
   const rippleRings = useSharedValue<number[]>(emptyRings());
   const rippleOnset = useSharedValue(0);
@@ -158,6 +168,15 @@ export function usePatternState(): PatternState {
         history: waveHistory,
         settled: waveSettled,
       },
+      rain: {
+        clock: rainClock,
+        rings: rainRings,
+        onsetSeenAtMs: rainOnset,
+        lastKickAtMs: rainKick,
+        kimeSeenAtMs: rainKime,
+        nextIndex: rainIndex,
+      },
+      lantern: { clock: lanternClock, envelope: lanternEnvelope },
       ripple: {
         clock: rippleClock,
         rings: rippleRings,
@@ -213,6 +232,9 @@ export function usePatternState(): PatternState {
       dotStrength,
       dotWaveMs,
       landKime,
+      lanternClock,
+      lanternEnvelope,
+      rainClock, rainRings, rainOnset, rainKick, rainKime, rainIndex,
       rippleKime,
       ringKime,
       tateKime,

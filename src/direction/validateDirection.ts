@@ -1,3 +1,4 @@
+import { NAMED_EXITS } from './types';
 import type { FontKey, FontWeight } from '../typesetting/fonts';
 import type {
   Camera,
@@ -40,10 +41,13 @@ const ENTRANCES: readonly Entrance[] = [
   'kakejiku',
   'track-in',
   'track-out',
+  'unroll',
+  'under-lift',
+  'kanji-first',
 ];
-const EXITS: readonly LineExit[] = ['auto', 'proof-delete', 'condense'];
+const EXITS: readonly LineExit[] = ['auto', ...NAMED_EXITS];
 const PLACEMENTS: readonly Placement[] = ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin'];
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan'];
 const ORNAMENTS: readonly Ornament[] = [
   'none',
   'rule',
@@ -53,6 +57,7 @@ const ORNAMENTS: readonly Ornament[] = [
   'numeral',
   'colophon',
   'seigaiha',
+  'bouten',
 ];
 const CAMERAS: readonly Camera[] = ['none', 'beat-breath'];
 const REPEAT_MODES: readonly RepeatMode[] = ['promote', 'replay'];

@@ -1,3 +1,4 @@
+import { glyphKind } from '../../typesetting/microType';
 import { countBundle, kindsTable } from '../../dev/fixture/partCounts';
 import { SONG_BUNDLE, bundleSeed } from '../../dev/fixture/songBundle';
 import { kimeLines } from '../kime';
@@ -24,9 +25,9 @@ const MAX_SHARE = 0.4;
  */
 const NEVER_CHOSEN = new Set(['entrance:scatter']);
 
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin'];
-const EXITS: readonly Exclude<LineExit, 'auto'>[] = ['proof-delete', 'condense'];
-const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = ['rule', 'frame', 'grid', 'circle', 'numeral', 'colophon', 'seigaiha'];
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan'];
+const EXITS: readonly Exclude<LineExit, 'auto'>[] = ['proof-delete', 'condense', 'under-sink', 'key-last', 'to-dot'];
+const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = ['rule', 'frame', 'grid', 'circle', 'numeral', 'colophon', 'seigaiha', 'bouten'];
 
 /** Every part of every slot, `slot:part`, the quiet defaults (`auto`, `none`) aside. */
 const ALL_PARTS = [
@@ -109,6 +110,86 @@ describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
     const missing = ALL_PARTS.filter((p) => !chosen.has(p) && !NEVER_CHOSEN.has(p));
     expect(missing).toEqual([]);
     for (const p of NEVER_CHOSEN) expect(chosen.has(p)).toBe(false);
+  });
+
+  test('the three stage-two entrances appear on fitting lines', () => {
+    const counts = { unroll: 0, 'under-lift': 0, 'kanji-first': 0 };
+    for (const { shown } of directed) {
+      for (const { line, t, kime } of shown) {
+        switch (line.entrance) {
+          case 'unroll':
+            expect(kime).toBe(true);
+            expect(line.orientation).toBe('horizontal');
+            expect(t.length).toBeLessThanOrEqual(20);
+            counts.unroll++;
+            break;
+          case 'under-lift':
+            expect(kime).toBe(false);
+            expect(line.ornament).toBe('none');
+            counts['under-lift']++;
+            break;
+          case 'kanji-first': {
+            expect(kime).toBe(false);
+            const kinds = t.chars.map(glyphKind);
+            expect(kinds.filter(k => k === 'kanji').length).toBeGreaterThanOrEqual(2);
+            expect(kinds.filter(k => k === 'hiragana' || k === 'katakana').length).toBeGreaterThanOrEqual(2);
+            counts['kanji-first']++;
+            break;
+          }
+        }
+      }
+    }
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    if (env?.PART_COUNTS === '1') console.log(counts);
+    for (const count of Object.values(counts)) expect(count).toBeGreaterThan(0);
+  });
+
+  test('notan and bouten occur on eligible lines', () => {
+    const counts = { notan: 0, bouten: 0 };
+    for (const { mode, shown } of directed) {
+      for (const { line, t } of shown) {
+        if (line.hold === 'notan' || line.ornament === 'bouten') {
+          expect(['mincho', 'mincho-old', 'brush']).toContain(line.font);
+        }
+        if (line.hold === 'notan') counts.notan++;
+        if (line.ornament === 'bouten') {
+          expect(mode).toBe('promote');
+          expect(t.returning).toBe(true);
+          expect(line.emphasis.length).toBeGreaterThan(0);
+          counts.bouten++;
+        }
+      }
+    }
+    expect(counts.notan).toBeGreaterThan(0);
+    expect(counts.bouten).toBeGreaterThan(0);
+  });
+
+  test('the stage-two exits fit the text and keep the two rule exits apart', () => {
+    const counts = { 'under-sink': 0, 'key-last': 0, 'to-dot': 0 };
+    for (const { shown } of directed) {
+      const ruleExits = new Map<number, Set<string>>();
+      for (const { line, t, kime, replay } of shown) {
+        const exit = line.exit;
+        if (exit === 'key-last') {
+          expect(t.length).toBeGreaterThanOrEqual(4);
+          expect(line.emphasis.some(i => glyphKind(t.chars[i]!) === 'kanji')).toBe(true);
+        }
+        if (exit === 'to-dot') {
+          expect(t.length).toBeLessThanOrEqual(6);
+          if (!replay) expect(kime).toBe(false);
+        }
+        if (exit === 'under-sink' || exit === 'key-last' || exit === 'to-dot') counts[exit]++;
+        if (!replay && !kime && (exit === 'under-sink' || exit === 'condense')) {
+          const used = ruleExits.get(t.section) ?? new Set<string>();
+          used.add(exit);
+          ruleExits.set(t.section, used);
+          expect(used.size).toBe(1);
+        }
+      }
+    }
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    if (env?.PART_COUNTS === '1') console.log(counts);
+    for (const count of Object.values(counts)) expect(count).toBeGreaterThan(0);
   });
 
   // The share is taken of the parts the rules choose line by line. The hold

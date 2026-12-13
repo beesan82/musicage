@@ -3,6 +3,8 @@ import type { SkFont } from '@shopify/react-native-skia';
 import type { SharedValue } from 'react-native-reanimated';
 
 import type { LineDirection, Ornament as OrnamentKind } from '../direction/types';
+import { BOUTEN_REACH_EM } from './lineParts';
+import type { BoutenDot } from './lineParts';
 import type { LineLayout, PrintArea } from './layout';
 
 // The ornaments are printed marks (visual overhaul spec §3d): spot colour and
@@ -55,7 +57,12 @@ export function ornamentReach(
   ornament: OrnamentKind,
   orientation: LineDirection['orientation'],
   numeral: { ascent: number; descent: number },
+  maxGlyphPx: number,
 ): Reach {
+  if (ornament === 'bouten') {
+    const reach = maxGlyphPx * BOUTEN_REACH_EM;
+    return orientation === 'vertical' ? { ...NO_REACH, right: reach } : { ...NO_REACH, top: reach };
+  }
   if (ornament === 'rule') {
     const across = RULE_GAP + RULE_WIDTH / 2;
     return orientation === 'vertical'
@@ -78,8 +85,9 @@ export function lineArea(
   area: PrintArea,
   direction: Pick<LineDirection, 'ornament' | 'orientation'>,
   numeral: { ascent: number; descent: number },
+  maxGlyphPx: number,
 ): PrintArea {
-  const reach = ornamentReach(direction.ornament, direction.orientation, numeral);
+  const reach = ornamentReach(direction.ornament, direction.orientation, numeral, maxGlyphPx);
   return {
     ...area,
     left: area.left + reach.left,
@@ -106,6 +114,17 @@ export interface OrnamentProps {
 
 // Skia's component types omit testID; it is only read by tests under the Skia mock.
 const tid = (id: string) => ({ testID: id }) as object;
+
+/** Dots share the glyph block's reveal and pivot, with no motion of their own. */
+export function BoutenMark({ dots, ink }: { dots: readonly BoutenDot[]; ink: SharedValue<string> }) {
+  return (
+    <Group color={ink} opacity={0.8} {...tid('ornament-bouten')}>
+      {dots.map(({ index, cx, cy, r }) => (
+        <Circle key={index} cx={cx} cy={cy} r={r} {...tid(`bouten-${index}`)} />
+      ))}
+    </Group>
+  );
+}
 
 /** Static decoration drawn behind a lyric line, in the palette's ink and accent. `none` draws nothing. */
 export function Ornament({

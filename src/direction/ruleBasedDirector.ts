@@ -1,12 +1,13 @@
 import type { FontKey } from '../typesetting/fonts';
 import { fnv1a } from './hash';
-import { lineTraitsOf } from './lineTraits';
+import { keyLastFits, lineTraitsOf, TO_DOT_MAX_LENGTH } from './lineTraits';
 import type { LineTraits } from './lineTraits';
-import { paletteFamilyFor } from './palettes';
+import { paletteFamilyFor, returningMark, sectionExitPalette } from './palettes';
 import { shapesOf } from './shapes';
 import type { Shape } from './shapes';
 import {
   DEFAULT_IDLE_GLYPHS,
+  NAMED_EXITS,
   type Camera,
   type Entrance,
   type Hold,
@@ -52,24 +53,25 @@ export const ENTRANCE_POOL: readonly Entrance[] = [
   'gather',
   'slide',
   'kakejiku',
+  'unroll',
+  'under-lift',
+  'kanji-first',
   'track-in',
   'track-out',
 ];
 /** The quiet entrances: the only ones an ordinary line draws (§9.3 rule 2). */
-const CALM_ENTRANCES: readonly Entrance[] = ['cut', 'fade', 'rise', 'print', 'trace', 'slide', 'track-in', 'track-out'];
+const CALM_ENTRANCES: readonly Entrance[] = ['cut', 'fade', 'rise', 'print', 'trace', 'slide', 'track-in', 'track-out', 'under-lift', 'kanji-first'];
 /** The strong motions (§9.3 rule 2, assets design §4.4): kime lines only. */
-const STRONG_ENTRANCES: ReadonlySet<Entrance> = new Set<Entrance>(['drop', 'gather', 'scatter', 'kakejiku']);
+const STRONG_ENTRANCES: ReadonlySet<Entrance> = new Set<Entrance>(['drop', 'gather', 'scatter', 'kakejiku', 'unroll']);
 /** A kime line's entrances (§9.3 rule 2). `scatter` is strong but no kime's: the rules never use it. */
-const KIME_ENTRANCES: readonly Entrance[] = ['drop', 'gather', 'kakejiku', 'print'];
+const KIME_ENTRANCES: readonly Entrance[] = ['drop', 'gather', 'kakejiku', 'unroll', 'print'];
 /** The holds a section may settle on (`shake` is strong, a kime line's own). */
-const SECTION_HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'breathe', 'furin'];
+const SECTION_HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'breathe', 'furin', 'notan'];
 const PLACEMENT_POOL: readonly Placement[] = ['top-right', 'bottom-left', 'center', 'top-left', 'bottom-right'];
 const CORNERS: ReadonlySet<Placement> = new Set<Placement>(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
-const EXIT_POOL: readonly LineExit[] = ['auto', 'proof-delete', 'condense'];
+const EXIT_POOL: readonly LineExit[] = ['auto', ...NAMED_EXITS];
 /** The ornaments an ordinary line's section may draw on (besides `none`). */
 const SECTION_ORNAMENTS: readonly Ornament[] = ['rule', 'grid', 'numeral', 'colophon', 'seigaiha'];
-/** A returning line's mark under `promote`; the same text always draws the same one. */
-const SIGNATURE_ORNAMENTS: readonly Ornament[] = ['frame', 'circle'];
 const SIZE_ORDER: readonly Size[] = ['xs', 's', 'm', 'l', 'xl'];
 const MINCHO_LIKE: ReadonlySet<FontKey> = new Set<FontKey>(['mincho', 'mincho-old', 'brush']);
 
@@ -393,12 +395,25 @@ function furinFits(line: Line): boolean {
 function calmEntranceWeight(e: Entrance, line: Line): number {
   if (!CALM_ENTRANCES.includes(e)) return 0;
   if ((e === 'track-in' || e === 'track-out') && line.t.length > TRACK_MAX_GLYPHS) return 0;
-  const rank = characterEntrances(line.t).indexOf(e);
+  const ranked = characterEntrances(line.t);
+  if (e === 'under-lift' || e === 'kanji-first') {
+    if (line.t.kime) return 0;
+    if (e === 'under-lift') {
+      // Keep slide, cut and rise first on predominantly Latin lines (§4).
+      const base = line.t.latinRatio >= 0.5 ? 0.39 : 0.6;
+      return base * (line.type.orientation === 'horizontal' ? AFFINITY : 1);
+    }
+    if (line.t.hanCount < 2 || line.t.kanaCount < 2) return 0;
+    const balanced = line.t.hanRatio >= 0.3 && line.t.hanRatio <= 0.6;
+    return 0.5 * (line.type.orientation === 'vertical' ? AFFINITY : 1) * (balanced ? AFFINITY : 1);
+  }
+  const rank = ranked.indexOf(e);
   let w = rank >= 0 ? 1 - 0.1 * rank : 0.5;
   const vertical = line.type.orientation === 'vertical';
   if (vertical && (e === 'print' || e === 'trace' || e === 'track-out')) w *= AFFINITY;
   if (!vertical && (e === 'slide' || e === 'track-in')) w *= AFFINITY;
-  return w;
+  // Track-in shares its horizontal and corner affinities with under-lift.
+  return e === 'track-in' ? w * 1.05 : w;
 }
 
 /**
@@ -406,8 +421,8 @@ function calmEntranceWeight(e: Entrance, line: Line): number {
  * track-in; the centre the kime's entrances and track-out (track-in's pair).
  */
 function placementAffinity(e: Entrance, placement: Placement): number {
-  if (CORNERS.has(placement)) return e === 'fade' || e === 'rise' || e === 'track-in' ? AFFINITY : 1;
-  return e === 'drop' || e === 'gather' || e === 'kakejiku' || e === 'track-out' ? AFFINITY : 1;
+  if (CORNERS.has(placement)) return e === 'fade' || e === 'rise' || e === 'track-in' || e === 'under-lift' ? AFFINITY : 1;
+  return e === 'drop' || e === 'gather' || e === 'kakejiku' || e === 'unroll' || e === 'track-out' ? AFFINITY : 1;
 }
 
 /** The weight of a kime entrance (§9.3 rule 2), before novelty and the wobble; 0 when it does not fit. */
@@ -420,6 +435,9 @@ function kimeEntranceWeight(e: Entrance, line: Line, song: Song): number {
     case 'gather':
       // A long line never scatters or gathers.
       w = line.t.length > LONG_LENGTH ? 0 : 0.9;
+      break;
+    case 'unroll':
+      w = kakejikuFits(line) ? 0 : 1;
       break;
     case 'kakejiku':
       // §9.2 item 1: best in a song set in mincho or brush.
@@ -435,13 +453,21 @@ function kimeEntranceWeight(e: Entrance, line: Line, song: Song): number {
   return w * placementAffinity(e, 'center');
 }
 
-/** The weight of an exit for an ordinary line (§9.2 items 2 and 9), before novelty and the wobble. */
-function exitWeight(x: LineExit, line: Line): number {
+/** Exit gates and affinities (§4.4), before novelty and the seeded wobble. */
+function exitWeight(x: LineExit, line: Line, entrance?: Entrance): number {
   switch (x) {
     case 'auto':
       return 1;
     case 'proof-delete':
       return 0.35 * (line.t.hanRatio >= KANJI_MINCHO_RATIO || line.t.long ? 2 : 1) * (line.t.sectionTail ? 1.5 : 1);
+    case 'under-sink':
+      return 0.75 * (line.t.sectionTail ? AFFINITY : 1) * (entrance === 'under-lift' ? 1.3 : 1);
+    case 'key-last':
+      return keyLastFits(line.t.chars, line.type.emphasis)
+        ? 0.5 * (line.t.kime ? 2.25 : 1) * (line.t.returning ? 1.2 : 1)
+        : 0;
+    case 'to-dot':
+      return line.t.length <= TO_DOT_MAX_LENGTH && !line.t.kime ? 1.15 : 0;
     case 'condense':
       return 0.3 * (line.type.orientation === 'vertical' ? 1.6 : 1) * (line.t.sectionTail ? 2 : 1);
   }
@@ -458,6 +484,8 @@ function holdWeight(h: Hold, line: Line, song: Song): number {
       return 0.75;
     case 'pulse':
       return 0.6;
+    case 'notan':
+      return MINCHO_LIKE.has(line.type.font) ? (line.t.long ? 1.35 : 1) : 0;
     case 'furin':
       return furinFits(line) ? (song.minchoMain ? 1.15 : 0.9) : 0;
     default:
@@ -557,14 +585,14 @@ function sectionPalette(
     usedEntrances.add(e);
   }
 
-  const exits = heaviestN(sectionScores(EXIT_POOL, deciding, exitWeight, `${key}:exit`), SECTION_PALETTE.exit);
+  const exits = sectionExitPalette(sectionScores(EXIT_POOL, deciding, exitWeight, `${key}:exit`), SECTION_PALETTE.exit);
 
   // One hold for the section, never the previous section's. `furin` only
   // when every line of the section takes it (it is not for kime lines).
   const holdScores = sectionScores(SECTION_HOLDS, deciding, (h, l) => holdWeight(h, l, song), `${key}:hold`).map(
     ([h, w]): [Hold, number] => [
       h,
-      h === previousHold || (h === 'furin' && !members.every((l) => holdWeight('furin', l, song) > 0)) ? 0 : w,
+      h === previousHold || ((h === 'furin' || h === 'notan') && !members.every(l => holdWeight(h, l, song) > 0)) ? 0 : w,
     ],
   );
   const hold = heaviest(holdScores) ?? 'still';
@@ -657,22 +685,21 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
     /** Novelty for an entrance: the last two are out already; the 3rd to 6th back × 0.6. */
     const entranceNovelty = (e: Entrance) => (history.entrance.slice(-NOVELTY_REACH).includes(e) ? NOVELTY_FAR : 1);
     /** Any quiet entrance that fits and is not one of the last two, as the rules would weigh it. */
-    const calmFallback = (placement: Placement): Entrance =>
+    const calmFallback = (placement: Placement, decor: Ornament = 'none'): Entrance =>
       heaviest(
-        CALM_ENTRANCES.filter((e) => !recent.includes(e) && fitsSong(e, SONG_ENTRANCES_MAX)).map(
+        CALM_ENTRANCES.filter((e) => (e !== 'under-lift' || decor === 'none') && !recent.includes(e) && fitsSong(e, SONG_ENTRANCES_MAX)).map(
           (e): [Entrance, number] => [
             e,
             calmEntranceWeight(e, line) * placementAffinity(e, placement) * entranceNovelty(e) * jitter(`${lineKey}:entrance:${e}`),
           ],
         ),
       ) ??
-      CALM_ENTRANCES.find((e) => !recent.includes(e) && usedEntrances.has(e)) ??
+      CALM_ENTRANCES.find((e) => !recent.includes(e) && usedEntrances.has(e) && calmEntranceWeight(e, line) > 0 && (e !== 'under-lift' || decor === 'none')) ??
       'fade';
 
     let placement: Placement;
     let entrance: Entrance;
     let hold: Hold;
-    let exit: LineExit = 'auto';
     let ornament: Ornament;
 
     if (t.kime) {
@@ -701,7 +728,7 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
 
       if (mode === 'promote' && t.returning) {
         hold = 'pulse';
-        ornament = SIGNATURE_ORNAMENTS[fnv1a(t.text) % SIGNATURE_ORNAMENTS.length]!;
+        ornament = returningMark(t.text, song.minchoMain && MINCHO_LIKE.has(type.font) && type.emphasis.length > 0);
       } else {
         // The section's hold, or a cry's shake when it may move strongly.
         // Under `replay` a repeated line does not shake: its replays could
@@ -716,7 +743,7 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
         ];
         if (mode === 'replay') {
           // The mark the replays will carry with them.
-          const mark = SIGNATURE_ORNAMENTS[fnv1a(t.text) % SIGNATURE_ORNAMENTS.length]!;
+          const mark = returningMark(t.text, false);
           kimeOrnaments.push([mark, 0.9 * novelty(mark, history.ornament) * jitter(`${lineKey}:ornament:mark`)]);
         }
         ornament = heaviest(kimeOrnaments) ?? 'none';
@@ -732,28 +759,6 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
             .map((p): [Placement, number] => [p, jitter(`${lineKey}:placement:${p}`)]),
         ) ?? palette.placements[0] ?? 'center';
 
-      entrance =
-        heaviest(
-          palette.entrances
-            .filter((e) => !recent.includes(e))
-            .map((e): [Entrance, number] => [
-              e,
-              calmEntranceWeight(e, line) * placementAffinity(e, placement) * entranceNovelty(e) * jitter(`${lineKey}:entrance:${e}`),
-            ]),
-        ) ?? calmFallback(placement);
-      usedEntrances.add(entrance);
-
-      hold = palette.hold;
-
-      // The quiet default (`auto`, `none`) never wears out; the parts do.
-      exit =
-        heaviest(
-          palette.exits.map((x): [LineExit, number] => [
-            x,
-            exitWeight(x, line) * (x === 'auto' ? 1 : novelty(x, history.exit)) * jitter(`${lineKey}:exit:${x}`),
-          ]),
-        ) ?? 'auto';
-
       const colophonRoom = palette.colophons < COLOPHON_PER_SECTION;
       ornament =
         heaviest(
@@ -766,8 +771,33 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
                 jitter(`${lineKey}:ornament:${o}`),
             ]),
         ) ?? 'none';
+      // Leave the line bare if its only eligible entrance supplies its own rule.
+      const available = palette.entrances.filter(e => !recent.includes(e) && calmEntranceWeight(e, line) > 0);
+      if (available.length === 1 && available[0] === 'under-lift') ornament = 'none';
       if (ornament === 'colophon') palette.colophons += 1;
+
+      entrance =
+        heaviest(
+          available
+            .filter((e) => e !== 'under-lift' || ornament === 'none')
+            .map((e): [Entrance, number] => [
+              e,
+              calmEntranceWeight(e, line) * placementAffinity(e, placement) * entranceNovelty(e) * jitter(`${lineKey}:entrance:${e}`),
+            ]),
+        ) ?? calmFallback(placement, ornament);
+      usedEntrances.add(entrance);
+
+      hold = palette.hold;
     }
+
+    // Kime lines can leave their section's palette for an emphasized ending.
+    const exitCandidates: readonly LineExit[] = t.kime ? ['auto', 'key-last'] : palette.exits;
+    const exit = heaviest(
+      exitCandidates.map((x): [LineExit, number] => [
+        x,
+        exitWeight(x, line, entrance) * (x === 'auto' ? 1 : novelty(x, history.exit)) * jitter(`${lineKey}:exit:${x}`),
+      ]),
+    ) ?? 'auto';
 
     const direction: LineDirection = {
       ...type,

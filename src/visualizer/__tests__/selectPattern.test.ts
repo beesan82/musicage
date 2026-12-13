@@ -152,9 +152,11 @@ describe('every row and every pattern is reachable from realistic summaries (des
     expect([...rows].sort()).toEqual(PATTERN_TABLE.map((_, i) => i));
   });
 
-  test('each pattern but `bars` is chosen for some realistic summary and seed; `bars` for none (rules v4)', () => {
+  test('each pattern but `bars` is chosen for some realistic summary and seed; `bars` for none (rules v6)', () => {
     const chosen = new Set<string>();
     for (const s of grid) for (const seed of SEEDS) chosen.add(choosePattern(s, seed));
+    expect(chosen.has('rain')).toBe(true);
+    expect(chosen.has('lantern')).toBe(true);
     expect([...chosen].sort()).toEqual(VISUALIZER_KEYS.filter((k) => k !== 'bars').sort());
   });
 
@@ -253,8 +255,8 @@ describe('every possible combination of classes (rules v4, the bias fix of 2026-
     expect(new Set(SEEDS.map(fallbackPattern))).toEqual(new Set(last));
   });
 
-  test('the rules are version 4', () => {
-    expect(PATTERN_RULES_VERSION).toBe(4);
+  test('the rules are version 6', () => {
+    expect(PATTERN_RULES_VERSION).toBe(6);
   });
 });
 
@@ -284,14 +286,20 @@ describe('the table (design spec §9.1), first matching row', () => {
 
   test('slow and quiet: a slow, quiet song with a steady beat gets the tatewaku row', () => {
     const steadySlow = { ...SLOW_QUIET, bpmSpread: 0.01, confidence: 0.8 };
-    expect(patternCandidates(quantize(steadySlow))).toEqual(['tatewaku', 'wave']);
+    expect(patternCandidates(quantize(steadySlow))).toEqual(['tatewaku', 'wave', 'rain']);
   });
 
-  test('`curtain` and `bars` are in no row; `tatewaku` is in two, `ring` in three (rules v4)', () => {
+  test('a slow, quiet and bass-led song with a fair beat shares the quiet row with lantern', () => {
+    const warm = { ...SLOW_QUIET, low: ear(-49), mid: ear(-55), high: ear(-66), confidence: 0.45, bpmSpread: 0.05 };
+    expect(patternCandidates(quantize(warm))).toEqual(['tatewaku', 'wave', 'lantern']);
+    expect(patternCandidates(quantize({ ...warm, confidence: 0.8, bpmSpread: 0.01 }))).toEqual(['ripple', 'bars-bold']);
+  });
+
+  test('`curtain` and `bars` are in no row; `tatewaku` and `ring` are in three (rules v6)', () => {
     const rowsWith = (key: string) => PATTERN_TABLE.filter((row) => (row.candidates as readonly string[]).includes(key)).length;
     expect(rowsWith('curtain')).toBe(0);
     expect(rowsWith('bars')).toBe(0);
-    expect(rowsWith('tatewaku')).toBe(2);
+    expect(rowsWith('tatewaku')).toBe(3);
     expect(rowsWith('ring')).toBe(3);
   });
 

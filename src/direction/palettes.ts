@@ -1,5 +1,5 @@
 import { fnv1a } from './hash';
-import type { Palette, Texture } from './types';
+import type { LineExit, Ornament, Palette, Texture } from './types';
 
 export type PaletteFamilyKey =
   | 'sumi'
@@ -228,4 +228,25 @@ export function contrastRatio(a: string, b: string): number {
   const la = relativeLuminance(a);
   const lb = relativeLuminance(b);
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** Rank the section's exits without pairing the two endings that leave a rule. */
+export function sectionExitPalette(scores: readonly [LineExit, number][], limit: number): LineExit[] {
+  const exits: LineExit[] = [];
+  for (const [exit, weight] of [...scores].sort((a, b) => b[1] - a[1])) {
+    if (exits.length >= limit || weight <= 0) break;
+    if (exit === 'under-sink' && exits.includes('condense')) continue;
+    if (exit === 'condense' && exits.includes('under-sink')) continue;
+    exits.push(exit);
+  }
+  return exits;
+}
+
+
+const RETURN_MARKS = ['frame', 'circle', 'bouten'] as const;
+
+/** The promoted line's mark is drawn from its text alone, within its fitting palette. */
+export function returningMark(text: string, boutenFits: boolean): Ornament {
+  const count = boutenFits ? RETURN_MARKS.length : RETURN_MARKS.length - 1;
+  return RETURN_MARKS[fnv1a(text) % count]!;
 }

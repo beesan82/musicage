@@ -111,6 +111,7 @@ interface EarOptions {
 const createEar = ({ kind = 'native', status = 'listening', emitter = createEarEmitter() }: EarOptions = {}) => ({
   kind,
   status,
+  longResumeCount: 0,
   errorMessage: null,
   earStream: emitter,
   start: jest.fn().mockResolvedValue(undefined),
@@ -338,6 +339,19 @@ describe('MusicageApp', () => {
       expect(recognition.recognize).toHaveBeenCalledTimes(fires ? 1 : 0);
       await screen.unmount();
     }
+  });
+
+  it.each([true, false])('checks once when listening resumes with automatic recognition %s', async (enabled) => {
+    const ear = { ...createEar({ status: 'requesting' }), longResumeCount: 0 };
+    const { recognition } = mockApp({ ear, settings: createSettings(enabled) });
+    const screen = await renderApp();
+    ear.longResumeCount++;
+    await screen.rerender(app());
+    expect(recognition.recognize).not.toHaveBeenCalled();
+    ear.status = 'listening';
+    await screen.rerender(app());
+    await screen.rerender(app());
+    expect(recognition.recognize).toHaveBeenCalledTimes(enabled ? 1 : 0);
   });
 
   it('does not auto-recognize while the ear is not listening', async () => {

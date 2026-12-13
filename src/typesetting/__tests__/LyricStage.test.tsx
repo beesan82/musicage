@@ -118,7 +118,7 @@ const STAGE_AREA = printArea(STAGE_VIEWPORT, -390 * 0.045 * 0.88);
 const NUMERAL_METRICS = { ascent: -390 * 0.06 * 0.88, descent: 390 * 0.06 * 0.12 };
 // The synced line is set with micro typesetting (design spec §9.3 rule 6).
 const stageLayout = (text: string, line: SongDirection['lines'][number]) =>
-  layoutLine(text, line, STAGE_VIEWPORT, jestMeasure, lineArea(STAGE_AREA, line, NUMERAL_METRICS), { micro: true });
+  layoutLine(text, line, STAGE_VIEWPORT, jestMeasure, lineArea(STAGE_AREA, line, NUMERAL_METRICS, STAGE_VIEWPORT.width * SIZE_RATIO.xl), { micro: true });
 // The idle clock's wall time in the tests that read it: a Sunday, half a
 // second into 09:05:07 (local time), so the next tick is 500 ms (+ slack) away.
 const CLOCK_NOW = new Date(2026, 10, 8, 9, 5, 7, 500);
@@ -714,6 +714,20 @@ describe('ornaments are printed marks, and everything keeps to the print area (v
     expect(outer).toMatchObject({ ...around(12), strokeWidth: 0.5, style: 'stroke' });
     expect(inner.color.value).toBe(songDirection.palette.ink);
     expect(outer.color.value).toBe(songDirection.palette.ink);
+  });
+
+  test.each(['horizontal', 'vertical'] as const)('bouten prints ink dots inside the %s print area', async (orientation) => {
+    const song = withLines({ font: 'mincho', orientation, ornament: 'bouten', emphasis: [0, 2], placement: 'top-right' });
+    const view = await stageWith(song);
+    const group = props(view, 'ornament-bouten');
+    expect(group.color.value).toBe(song.palette.ink);
+    expect(group.opacity).toBe(0.8);
+    expect(view.queryByTestId('bouten-1')).toBeNull();
+    for (const index of [0, 2]) {
+      const { cx, cy, r } = props(view, `bouten-${index}`);
+      expect(cy - r).toBeGreaterThanOrEqual(STAGE_AREA.top);
+      expect(cx + r).toBeLessThanOrEqual(STAGE_AREA.right);
+    }
   });
 
   test('circle: the accent at 0.7, 1.5px, radius 0.6 of the line height', async () => {
@@ -2706,6 +2720,39 @@ describe('the build 15c line parts on stage (design spec §9.2)', () => {
     expect(textsIn(view.getByTestId('kakejiku-clip') as unknown as Node)).toHaveLength(4);
   });
 
+  test('bouten appears through the same scroll clip as its marked glyphs', async () => {
+    const song = withLine({ entrance: 'kakejiku', orientation: 'vertical', ornament: 'bouten', emphasis: [1] });
+    const view = await render(stageAt(song, 0, 100));
+    const clip = view.getByTestId('kakejiku-clip') as unknown as Node;
+    expect(clip.queryAll(node => node.props.testID === 'bouten-1')).toHaveLength(1);
+  });
+
+  test('unroll reveals the horizontal line under a 2px vertical accent rod', async () => {
+    jest.spyOn(performance, 'now').mockReturnValue(100);
+    const song = withLine({ entrance: 'unroll', orientation: 'horizontal' });
+    const view = await render(stageAt(song, 0, 100));
+    expect(textsIn(view.getByTestId('unroll-clip') as unknown as Node)).toHaveLength(4);
+    const bar = view.getByTestId('unroll-rod-bar');
+    expect(bar.props.width).toBe(2);
+    expect(bar.props.height).toBeCloseTo(stageLayout(TEXTS[0]!, song.lines[0]!).bounds.height);
+  });
+
+  test.each(['horizontal', 'vertical'] as const)('under-lift clips the %s block at its 1px rule', async orientation => {
+    jest.spyOn(performance, 'now').mockReturnValue(100);
+    const song = withLine({ entrance: 'under-lift', orientation });
+    const view = await render(stageAt(song, 0, 100));
+    expect(textsIn(view.getByTestId('under-lift-clip') as unknown as Node)).toHaveLength(4);
+    const rule = view.getByTestId('under-lift-rule');
+    const bounds = stageLayout(TEXTS[0]!, song.lines[0]!).bounds;
+    if (orientation === 'horizontal') {
+      expect(rule.props.height).toBe(1);
+      expect(rule.props.y).toBeCloseTo(bounds.y + bounds.height);
+    } else {
+      expect(rule.props.width).toBe(1);
+      expect(rule.props.x).toBeCloseTo(bounds.x + bounds.width);
+    }
+  });
+
   test('kakejiku under reduced motion: the line stands revealed, with no rod', async () => {
     const view = await render(stageAt(withLine({ entrance: 'kakejiku' }), 0, 100, true));
     expect(view.queryAllByTestId('kakejiku-rod')).toHaveLength(0);
@@ -2773,6 +2820,54 @@ describe('the build 15c line parts on stage (design spec §9.2)', () => {
     expect(view.queryAllByTestId(/^proof-slash-/)).toHaveLength(0);
   });
 
+  test.each(['horizontal', 'vertical'] as const)('under-sink masks the leaving %s line at its bottom rule', async orientation => {
+    const song = withLine({ orientation, exit: 'under-sink' });
+    const view = await render(stageAt(song, 0, 0));
+    expect(view.queryByTestId('under-sink-rule')).toBeNull();
+    await view.rerender(stageAt(song, 1, 4000));
+    expect(textsIn(view.getByTestId('under-sink-clip') as unknown as Node)).toHaveLength(4);
+    const rule = view.getByTestId('under-sink-rule');
+    expect(rule.props.height).toBe(1);
+    const bounds = stageLayout(TEXTS[0]!, song.lines[0]!).bounds;
+    expect(rule.props.y).toBeCloseTo(bounds.y + bounds.height);
+    await act(async () => { jest.advanceTimersByTime(600); });
+    expect(view.queryByTestId('under-sink-rule')).toBeNull();
+  });
+
+  test('notan freezes its previous line phase at the handover into the exit', async () => {
+    const song = withLine({ hold: 'notan', exit: 'under-sink' });
+    const view = await render(stageAt(song, 0, 400));
+    const spy = jest.spyOn(motion, 'glyphTransform');
+    await view.rerender(stageAt(song, 1, 4100));
+    await flushUI();
+    const exits = inputsOf(spy).filter(input => input.exiting);
+    expect(exits.length).toBeGreaterThan(0);
+    for (const input of exits) expect(input.notanAtExitMs).toBe(3700);
+  });
+
+  test('to-dot draws one set of four ink points only during the exit', async () => {
+    const song = withLine({ exit: 'to-dot' });
+    const view = await render(stageAt(song, 0, 0));
+    expect(view.queryByTestId('exit-dots')).toBeNull();
+    await view.rerender(stageAt(song, 1, 4000));
+    const points = view.getByTestId('exit-dots').props;
+    expect(points.points).toHaveLength(4);
+    expect(points.strokeWidth).toBe(2);
+    await act(async () => { jest.advanceTimersByTime(600); });
+    expect(view.queryByTestId('exit-dots')).toBeNull();
+  });
+
+  test('key-last hands the outgoing glyphs their own emphasis', async () => {
+    const song = withLine({ exit: 'key-last', emphasis: [0, 2] });
+    const view = await render(stageAt(song, 0, 0));
+    const spy = jest.spyOn(motion, 'glyphTransform');
+    await view.rerender(stageAt(song, 1, 4000));
+    await flushUI();
+    const exits = inputsOf(spy).filter(i => i.exiting && i.exit === 'key-last');
+    expect(new Set(exits.filter(i => i.emphasized).map(i => i.glyphIndex))).toEqual(new Set([0, 2]));
+    expect(new Set(exits.filter(i => !i.emphasized).map(i => i.glyphIndex))).toEqual(new Set([1, 3]));
+  });
+
   test('condense: the leaving line is squeezed across onto a 2px rule on its block’s centre line', async () => {
     const song = withLine({ exit: 'condense' });
     const view = await render(stageAt(song, 0, 0));
@@ -2837,7 +2932,7 @@ describe('the build 15c line parts on stage (design spec §9.2)', () => {
       line,
       STAGE_VIEWPORT,
       jestMeasure,
-      furinArea(lineArea(STAGE_AREA, line, NUMERAL_METRICS)),
+      furinArea(lineArea(STAGE_AREA, line, NUMERAL_METRICS, STAGE_VIEWPORT.width * SIZE_RATIO.xl)),
       { micro: true },
     ).bounds;
     const swing = view.getByTestId('furin-swing') as unknown as Node;

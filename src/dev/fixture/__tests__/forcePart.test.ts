@@ -29,10 +29,12 @@ describe('forcing a line part onto the fixture (development only)', () => {
   test('lists every part of every slot once, quiet defaults (`auto`, `none`) aside', () => {
     const keys = FORCEABLE_PARTS.map((p) => `${p.slot}:${p.part}`);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys.filter((k) => k.startsWith('entrance:'))).toHaveLength(12);
-    expect(keys.filter((k) => k.startsWith('hold:'))).toHaveLength(6);
-    expect(keys.filter((k) => k.startsWith('exit:'))).toEqual(['exit:proof-delete', 'exit:condense']);
-    expect(keys.filter((k) => k.startsWith('ornament:'))).toHaveLength(7);
+    expect(keys.filter((k) => k.startsWith('entrance:'))).toHaveLength(15);
+    expect(keys).toEqual(expect.arrayContaining(['entrance:unroll', 'entrance:under-lift', 'entrance:kanji-first']));
+    expect(keys.filter((k) => k.startsWith('hold:'))).toHaveLength(7);
+    expect(keys.filter((k) => k.startsWith('exit:'))).toEqual(['exit:proof-delete', 'exit:condense', 'exit:under-sink', 'exit:key-last', 'exit:to-dot']);
+    expect(keys.filter((k) => k.startsWith('ornament:'))).toHaveLength(8);
+    expect(keys).toEqual(expect.arrayContaining(['hold:notan', 'ornament:bouten']));
     expect(keys.filter((k) => k.startsWith('camera:'))).toEqual(['camera:beat-breath']);
     expect(keys).not.toContain('exit:auto');
     expect(keys).not.toContain('ornament:none');

@@ -24,6 +24,7 @@ import { songEndingFromMs } from '../visualizer/link';
 import { interludeShowsClock, planStageVisualizer } from '../visualizer/patterns';
 import type { VisualizerKey, VisualizerStage } from '../visualizer/patterns';
 import { isDrawable } from '../visualizer/registry';
+import { fnv1a } from '../direction/hash';
 import { StageVisualizer } from '../visualizer/StageVisualizer';
 import { advanceMeasure } from './fontMeasure';
 import { createStageFont, FONT_SOURCES, useStageTypefaces } from './fonts';
@@ -45,16 +46,20 @@ import {
   BeatBreathCamera,
   ColophonMark,
   CondenseRule,
+  ExitDots,
   FurinSwing,
   FurinThreadMark,
-  KakejikuReveal,
+  ScrollReveal,
+  UnderLift,
   ProofDeleteMarks,
   SeigaihaMark,
 } from './LineParts';
 import {
+  boutenDots,
   colophonLayout,
   colophonRows,
   furinAngleDeg,
+  glyphCell,
   furinArea,
   furinPivot,
   furinThread,
@@ -64,7 +69,7 @@ import {
   seigaihaLayout,
   withLineParts,
 } from './lineParts';
-import { lineArea, Ornament } from './Ornaments';
+import { BoutenMark, lineArea, Ornament } from './Ornaments';
 import { PlainBody } from './PlainBody';
 import type { PlainBodyProps } from './PlainBody';
 import {
@@ -613,15 +618,17 @@ export function LyricStage({
     // The stage's fit check (fitGuard.ts, assets design §4.3) on every read of
     // the line's direction: the beat period, the song's pattern and the
     // line's display time decide which of its parts may run here.
+    const chars = [...text];
     const direction = fitGuard(songDirection.lines[lineIndex] ?? FALLBACK_DIRECTION, {
-      glyphCount: [...text].filter((c) => c.trim() !== '').length,
+      chars,
+      glyphCount: chars.filter((c) => c.trim() !== '').length,
       periodMs: beatValues.periodMs.value,
       displayMs: lineDisplayMs(lines, lineIndex),
       backPattern: lineUnderBack,
     });
     // The line and its context lines keep clear of the room its ornament takes.
     // A furin line also leaves room above it for the thread it hangs by.
-    const ornamentArea = lineArea(area, direction, numeralFont.getMetrics());
+    const ornamentArea = lineArea(area, direction, numeralFont.getMetrics(), viewport.width * SIZE_RATIO.xl);
     const inner = direction.hold === 'furin' ? furinArea(ornamentArea) : ornamentArea;
     // With the per-glyph geometry of the build 15c line parts, when the
     // direction uses one (lineParts.ts; otherwise the layout as it is).
@@ -640,7 +647,10 @@ export function LyricStage({
     return {
       key: `line:${lineIndex}`,
       index: lineIndex,
-      direction,
+      // The director estimates wrapping from text. Here the font and actual print area are known.
+      direction: direction.entrance === 'unroll' && (vertical || layout.columns !== 1)
+        ? { ...direction, entrance: 'fade' }
+        : direction,
       layout,
       prev: context('prev', lines[lineIndex - 1]),
       next: context('next', lines[lineIndex + 1]),
@@ -773,6 +783,14 @@ export function LyricStage({
     return () => ids.forEach((id) => clearTimeout(id));
   }, [dropAtMs, beatValues]);
 
+  // The drop line lands on the drop's head when that is still ahead of the
+  // line's start; otherwise (and for every other line) the scheduler's landing.
+  const lineLandsAtMs =
+    drop !== null && isDropLine && drop.headMs > lineStartedAtMs
+      ? drop.headMs
+      : (scheduled?.landsAtMs ?? null);
+  const lineAnchorMs = lineLandsAtMs ?? lineStartedAtMs;
+
   // The leaving line: when the displayed scene changes, the previous scene is
   // kept for the length of its exit (derived from its entrance, capped at one
   // beat) so a line change is a handover in one tempo, not an instant swap.
@@ -785,15 +803,18 @@ export function LyricStage({
     startedAtMs: number;
     durationMs: number;
     furinDeg: number;
+    notanAtExitMs: number;
   } | null>(null);
-  const lastSceneRef = useRef<LineScene | null>(null);
+  const lastSceneRef = useRef<{ scene: LineScene; anchorMs: number } | null>(null);
   // When the furin hold of the scene in `lastSceneRef` began (written by an
   // effect further down, after this one has read it for the leaving line).
   const lastFurinRef = useRef<{ key: string; startMs: number } | null>(null);
   useEffect(() => {
-    const prev = lastSceneRef.current;
-    lastSceneRef.current = scene;
-    if (prev === null || (scene !== null && scene.key === prev.key)) return;
+    const last = lastSceneRef.current;
+    lastSceneRef.current = scene === null ? null : { scene, anchorMs: lineAnchorMs };
+    if (last === null) return;
+    const prev = last.scene;
+    if (scene?.key === prev.key) return;
     const duration = exitDurationMs(
       prev.direction.entrance,
       prev.layout.glyphs.length,
@@ -812,22 +833,16 @@ export function LyricStage({
     const startedAtMs = scheduled?.startedAtMs ?? performance.now();
     const furin = lastFurinRef.current;
     const furinDeg = furin !== null && furin.key === prev.key ? furinAngleDeg(startedAtMs - furin.startMs) : 0;
-    setExiting({ scene: prev, startedAtMs, durationMs: duration, furinDeg });
-  }, [scene, beatValues, scheduled, reducedMotion]);
+    setExiting({ scene: prev, startedAtMs, durationMs: duration, furinDeg, notanAtExitMs: startedAtMs - last.anchorMs });
+  }, [scene, lineAnchorMs, beatValues, scheduled, reducedMotion]);
   useEffect(() => {
     if (exiting === null) return undefined;
-    const duration = exitDurationMs(
-      exiting.scene.direction.entrance,
-      exiting.scene.layout.glyphs.length,
-      beatValues.periodMs.value,
-      exiting.scene.direction.exit,
-    );
     const id = setTimeout(
       () => setExiting((current) => (current === exiting ? null : current)),
-      duration + EXIT_SLACK_MS,
+      exiting.durationMs + EXIT_SLACK_MS,
     );
     return () => clearTimeout(id);
-  }, [exiting, beatValues]);
+  }, [exiting]);
 
   // The lyric sheet's body (design spec §7, 2026-11-11): the whole text at
   // once, fading in from PLAIN_BODY_DELAY_MS after the sheet came on (wall
@@ -1053,12 +1068,6 @@ export function LyricStage({
     [fonts, lineFace, lineWeight],
   );
   const lineHeavy = lineWeight === 'bold' || lineFace === 'gothic-heavy';
-  // The drop line lands on the drop's head when that is still ahead of the
-  // line's start; otherwise (and for every other line) the scheduler's landing.
-  const lineLandsAtMs =
-    drop !== null && isDropLine && drop.headMs > lineStartedAtMs
-      ? drop.headMs
-      : (scheduled?.landsAtMs ?? null);
   // The line's end on the stage clock: lines play in real time, so the next
   // line's song-time distance from this one is also its stage-time distance.
   const currentLine = lines !== null && lineIndex >= 0 ? lines[lineIndex] : undefined;
@@ -1128,14 +1137,9 @@ export function LyricStage({
       bounds: exiting.scene.layout.bounds,
       motion: 'close',
       startMs: exiting.startedAtMs,
-      durationMs: exitDurationMs(
-        exiting.scene.direction.entrance,
-        exiting.scene.layout.glyphs.length,
-        beatValues.periodMs.value,
-        exiting.scene.direction.exit,
-      ),
+      durationMs: exiting.durationMs,
     };
-  }, [exiting, beatValues]);
+  }, [exiting]);
   // The marks of the build 15c line parts (LineParts.tsx). The leaving line's
   // named exit: a slash over each glyph (proof-delete). The line on stage's
   // kakejiku entrance: how long its rod rolls, read once per line like the
@@ -1150,11 +1154,27 @@ export function LyricStage({
       measureWith(fonts, direction.font, direction.weight),
     );
   }, [exiting, fonts]);
-  const kakejikuKey = scene !== null && scene.direction.entrance === 'kakejiku' ? scene.key : null;
-  const kakejikuMs = useMemo(
-    () =>
-      kakejikuKey === null ? 0 : entranceDurationMs('kakejiku', 0, beatValues.periodMs.value),
-    [beatValues, kakejikuKey],
+  const dots = useMemo(() => {
+    if (scene === null || fonts === null || scene.direction.ornament !== 'bouten') return [];
+    const { direction, layout } = scene;
+    return boutenDots(layout.glyphs, direction.orientation === 'vertical', measureWith(fonts, direction.font, direction.weight));
+  }, [scene, fonts]);
+  const dotCenters = useMemo(() => {
+    if (exiting === null || fonts === null || exitKind !== 'to-dot') return undefined;
+    const { layout, direction } = exiting.scene;
+    const measure = measureWith(fonts, direction.font, direction.weight);
+    return layout.glyphs.map(glyph => {
+      const cell = glyphCell(glyph, direction.orientation === 'vertical', measure);
+      return { x: cell.x + cell.width / 2, y: cell.y + cell.height / 2 };
+    });
+  }, [exiting, exitKind, fonts]);
+  const entrance = scene?.direction.entrance;
+  const scrollKey = entrance === 'kakejiku' || entrance === 'unroll' ? scene?.key : undefined;
+  const scrollMs = useMemo(
+    () => entrance === 'kakejiku' || entrance === 'unroll'
+      ? entranceDurationMs(entrance, 0, beatValues.periodMs.value)
+      : 0,
+    [beatValues, scrollKey, entrance],
   );
   const holes = useMemo<CutoutHole[]>(() => {
     const list: CutoutHole[] = [];
@@ -1196,7 +1216,6 @@ export function LyricStage({
   const vizLineKey = vizStage === 'synced' && scene !== null ? scene.key : null;
 
   // The second half of the build 15c parts. Each is laid out once per line.
-  const lineAnchorMs = lineLandsAtMs ?? lineStartedAtMs;
   const isLyricLine = scene !== null && scene.key.startsWith('line:');
   // furin: the hold begins when the entrance is over (its length read once
   // per line, like the scroll's); the thread runs from the pivot to the top
@@ -1272,7 +1291,7 @@ export function LyricStage({
   // their shadow) show only where the scroll's rod has passed. Every other
   // line's layers are drawn as they are. A furin line's layers swing as one
   // block, inside the scroll's clip when it has both.
-  const kakejikuStartMs = lineAnchorMs;
+
   const lineSwing = (layers: ReactElement): ReactElement =>
     furinKey !== null && furinLine !== null ? (
       <FurinSwing
@@ -1288,21 +1307,54 @@ export function LyricStage({
       layers
     );
   const lineReveal = (layers: ReactElement): ReactElement =>
-    scene !== null && kakejikuKey !== null ? (
-      <KakejikuReveal
-        key={kakejikuKey}
+    scene !== null && scrollKey !== undefined ? (
+      <ScrollReveal
+        axis={entrance === 'unroll' ? 'x' : 'y'}
+        key={scrollKey}
         bounds={scene.layout.bounds}
         time={time}
-        startMs={kakejikuStartMs}
-        durationMs={kakejikuMs}
+        startMs={lineAnchorMs}
+        durationMs={scrollMs}
         accent={accentNow}
         reducedMotion={reducedMotion}
       >
         {layers}
-      </KakejikuReveal>
+      </ScrollReveal>
+    ) : scene !== null && entrance === 'under-lift' ? (
+      <UnderLift
+        key={scene.key}
+        axis={scene.direction.orientation === 'vertical' ? 'x' : 'y'}
+        bounds={scene.layout.bounds}
+        time={time}
+        startMs={lineAnchorMs}
+        ink={inkNow}
+        reducedMotion={reducedMotion}
+      >
+        {layers}
+      </UnderLift>
     ) : (
       layers
     );
+
+  const leavingGlyphs = exiting !== null ? (
+    <GlyphLayer
+      {...shared}
+      glyphs={exiting.scene.layout.glyphs}
+      fontFor={exitFont}
+      lineStartedAtMs={exiting.startedAtMs}
+      entrance={exiting.scene.direction.entrance}
+      hold={exiting.scene.direction.hold}
+      accent={exiting.scene.direction.accent}
+      heavy={exitHeavy}
+      exiting
+      exit={exitKind}
+      leavingMs={exiting.durationMs}
+      notanAtExitMs={exiting.notanAtExitMs}
+      dotCenters={dotCenters}
+      seed={exiting.scene.index + 1}
+      testIDPrefix="exit-glyph"
+    />
+  ) : null;
 
   return (
     <View
@@ -1335,6 +1387,7 @@ export function LyricStage({
           {vizStage !== null && vizRow !== null ? (
             <StageVisualizer
               key={vizKey}
+              songSeed={fnv1a(vizKey)}
               stage={vizStage}
               songPattern={songPattern}
               row={vizRow}
@@ -1402,20 +1455,22 @@ export function LyricStage({
               origin={exitFurin?.pivot}
               {...({ testID: 'exit-line' } as object)}
             >
-              <GlyphLayer
-                {...shared}
-                glyphs={exiting.scene.layout.glyphs}
-                fontFor={exitFont}
-                lineStartedAtMs={exiting.startedAtMs}
-                entrance={exiting.scene.direction.entrance}
-                hold={exiting.scene.direction.hold}
-                accent={exiting.scene.direction.accent}
-                heavy={exitHeavy}
-                exiting
-                exit={exitKind}
-                seed={exiting.scene.index + 1}
-                testIDPrefix="exit-glyph"
-              />
+              {exitKind === 'under-sink' ? (
+                <UnderLift
+                  bounds={exiting.scene.layout.bounds}
+                  axis="y"
+                  time={time}
+                  startMs={exiting.startedAtMs}
+                  leavingMs={exiting.durationMs}
+                  ink={inkNow}
+                  reducedMotion={reducedMotion}
+                >
+                  {leavingGlyphs}
+                </UnderLift>
+              ) : leavingGlyphs}
+              {dotCenters !== undefined && (
+                <ExitDots centers={dotCenters} time={time} startMs={exiting.startedAtMs} durationMs={exiting.durationMs} ink={inkNow} />
+              )}
             </Group>
           ) : null}
           {exiting !== null && exitSlashes !== null ? (
@@ -1485,6 +1540,7 @@ export function LyricStage({
               ) : null}
               {lineReveal(lineSwing(
                 <>
+              {dots.length > 0 ? <BoutenMark dots={dots} ink={inkNow} /> : null}
               {!reducedMotion ? (
                 // The beat-head glow of the surge (spec §5): blurred twins of
                 // the emphasized glyphs only, under the line, dark outside a

@@ -667,3 +667,52 @@ describe('the recognition drop', () => {
     expect(at({ entrance: 'scatter', exiting: true, elapsedMs: 420, periodMs: 500 }).opacity).toBe(0);
   });
 });
+
+test('unroll opens within two beats and under-lift finishes after the rule and lift', () => {
+  expect(entranceDurationMs('unroll', 8)).toBe(800);
+  expect(entranceDurationMs('unroll', 8, 260)).toBe(520);
+  expect(entranceDurationMs('under-lift', 8)).toBe(600);
+  for (const entrance of ['unroll', 'under-lift', 'kanji-first'] as const) {
+    expect(exitForEntrance(entrance)).toBe('fade');
+  }
+});
+
+test('kanji-first moves two groups together regardless of index or beat', () => {
+  const glyph = (leadingGlyph: boolean, elapsedMs: number, glyphIndex = 0) =>
+    at({ entrance: 'kanji-first', leadingGlyph, elapsedMs, glyphIndex });
+  expect(glyph(true, 0).dy).toBe(-24);
+  expect(glyph(true, 150).dy).toBeLessThan(0);
+  expect(glyph(true, 150)).toEqual(glyph(true, 150, 4));
+  expect(glyph(true, 300)).toEqual(identity);
+  expect(glyph(false, 180)).toMatchObject({ dy: 2, opacity: 0 });
+  expect(glyph(false, 250).opacity).toBeGreaterThan(0);
+  expect(glyph(false, 250).dy).toBeGreaterThan(0);
+  expect(glyph(false, 480)).toEqual(identity);
+  expect(entranceDurationMs('kanji-first', 12, 320)).toBe(480);
+});
+
+describe('second-wave exits', () => {
+  test.each(['under-sink', 'key-last', 'to-dot'] as const)('%s completes within one beat, even after cut', exit => {
+    expect(exitDurationMs('cut', 6, 0, exit)).toBe(480);
+    expect(exitDurationMs('cut', 6, 280, exit)).toBe(280);
+  });
+
+  test('key-last fades only the first three emphasis glyphs in the second half', () => {
+    for (const [order, halfway] of [[-1, 0], [0, 1], [2, 1], [3, 0]] as const) {
+      const at = (elapsedMs: number) => glyphTransform({ ...base, exiting: true, elapsedMs, exit: 'key-last', emphasisOrder: order });
+      expect(at(240)).toEqual({ ...identity, opacity: halfway });
+      expect(at(120).opacity).toBe(halfway ? 1 : 0.5);
+      expect(at(360).opacity).toBe(halfway ? 0.5 : 0);
+    }
+  });
+
+  test('to-dot shrinks and fades the glyph by the last quarter', () => {
+    const at = (elapsedMs: number) => glyphTransform({ ...base, exiting: true, elapsedMs, exit: 'to-dot' });
+    expect(at(0)).toEqual(identity);
+    expect(at(180)).toMatchObject({scale: 0.5, opacity: 0.5});
+    expect(at(360)).toMatchObject({scale: 0, opacity: 0});
+    expect(glyphTransform({
+      ...base, exiting: true, elapsedMs: 180, exit: 'to-dot', dotDx: 14, dotDy: -30,
+    })).toMatchObject({dx: 7, dy: -15});
+  });
+});

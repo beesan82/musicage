@@ -34,6 +34,11 @@ describe('validateSongDirection', () => {
     expect(validateSongDirection(input, TEXTS)).toEqual(input);
   });
 
+  test('accepts the notan hold and bouten ornament', () => {
+    const input = direction([line({ hold: 'notan' }), line({ ornament: 'bouten' }), line()]);
+    expect(validateSongDirection(input, TEXTS)).toEqual(input);
+  });
+
   test('rejects when lines.length differs from lineCount', () => {
     expect(validateSongDirection(direction([line(), line()]), TEXTS)).toBeNull();
   });
@@ -65,6 +70,15 @@ describe('validateSongDirection', () => {
     expect(validateSongDirection(unknown, TEXTS)).toBeNull();
   });
 
+  test('accepts the three stage 2 entrances', () => {
+    const input = direction([
+      line({ entrance: 'unroll', orientation: 'horizontal' }),
+      line({ entrance: 'under-lift' }),
+      line({ entrance: 'kanji-first' }),
+    ]);
+    expect(validateSongDirection(input, ['霜箱！', '雲のびん', '架空のはこ'])).toEqual(input);
+  });
+
   test('placement is optional; when given it must be one of the five', () => {
     const placed = direction([line({ placement: 'top-right' }), line({ placement: 'center' }), line()]);
     const clean = validateSongDirection(placed, TEXTS);
@@ -82,11 +96,13 @@ describe('validateSongDirection', () => {
     expect(validateSongDirection(input, TEXTS)).toEqual(input);
   });
 
-  test('exit is optional; when given it must be auto, proof-delete or condense', () => {
+  test('exit is optional and accepts only the closed vocabulary', () => {
     const named = direction([line({ exit: 'proof-delete' }), line({ exit: 'condense' }), line()]);
     const clean = validateSongDirection(named, TEXTS);
     expect(clean).toEqual(named);
     expect('exit' in clean!.lines[2]!).toBe(false);
+    const waveTwo = direction([line({ exit: 'under-sink' }), line({ exit: 'key-last' }), line({ exit: 'to-dot' })]);
+    expect(validateSongDirection(waveTwo, TEXTS)).toEqual(waveTwo);
     const auto = direction([line({ exit: 'auto' }), line(), line()]);
     expect(validateSongDirection(auto, TEXTS)).toEqual(auto);
     expect(validateSongDirection(direction([line({ exit: 'erase' as never }), line(), line()]), TEXTS)).toBeNull();

@@ -7,7 +7,7 @@ import type { SharedValue } from 'react-native-reanimated';
 
 import type { Entrance, Hold, LineExit, Palette } from '../direction/types';
 import type { PlacedGlyph } from './layout';
-import { derivePulse, entranceDurationMs, glyphTransform, SETTLED_TRANSFORM } from './motion';
+import { derivePulse, entranceDurationMs, glyphTransform, leadsKanjiFirst, SETTLED_TRANSFORM } from './motion';
 import type { GlyphTransform } from './motion';
 import { BODY_FOOT, BODY_TOP } from './surgeColors';
 import type { BeatSharedValues } from './useBeatSharedValues';
@@ -77,6 +77,9 @@ export interface GlyphLayerProps {
    * (design spec §9.2, build 15c). Only read while `exiting`.
    */
   exit?: LineExit;
+  leavingMs?: number;
+  notanAtExitMs?: number;
+  dotCenters?: { x: number; y: number }[];
   beat: BeatSharedValues;
   reducedMotion: boolean;
   /** Per-line seed for the motion's deterministic jitter. */
@@ -158,6 +161,7 @@ export const GlyphLayer = memo(function GlyphLayer({
   body = null,
   accent,
   testIDPrefix = 'glyph',
+  dotCenters,
   ...motion
 }: GlyphLayerProps) {
   const settled = useSettled({
@@ -183,6 +187,8 @@ export const GlyphLayer = memo(function GlyphLayer({
             key={glyph.index}
             glyph={glyph}
             order={order}
+            dotDx={(dotCenters?.[order]?.x ?? glyph.x) - glyph.x}
+            dotDy={(dotCenters?.[order]?.y ?? glyph.y) - glyph.y}
             glyphCount={glyphs.length}
             font={fontFor(glyph.sizePx)}
             ink={palette.ink}
@@ -215,6 +221,8 @@ interface AnimatedGlyphProps extends Pick<
   | 'heavy'
   | 'exiting'
   | 'exit'
+  | 'leavingMs'
+  | 'notanAtExitMs'
   | 'beat'
   | 'reducedMotion'
   | 'seed'
@@ -227,6 +235,8 @@ interface AnimatedGlyphProps extends Pick<
    * per-glyph hash use this instead.
    */
   order: number;
+  dotDx: number;
+  dotDy: number;
   glyphCount: number;
   font: SkFont;
   ink: string;
@@ -331,6 +341,10 @@ function AnimatedGlyph({
   heavy = false,
   exiting = false,
   exit = 'auto',
+  leavingMs,
+  notanAtExitMs,
+  dotDx,
+  dotDy,
   beat,
   reducedMotion,
   seed,
@@ -354,6 +368,7 @@ function AnimatedGlyph({
   const alpha = glyph.alpha ?? 1;
   // The entrance clock: anchored at the landing when the scheduler confirmed
   // the line ahead of a beat head, at the line's start otherwise.
+  const leadingGlyph = entrance === 'kanji-first' && leadsKanjiFirst(glyph.char);
   const anchorMs = lineLandsAtMs ?? lineStartedAtMs;
   const anticipationMs =
     lineLandsAtMs !== null ? Math.max(0, lineLandsAtMs - lineStartedAtMs) : 0;
@@ -375,6 +390,7 @@ function AnimatedGlyph({
         hold,
         elapsedMs: now - anchorMs,
         glyphIndex: order,
+        leadingGlyph,
         glyphCount,
         emphasized,
         timeMs: now,
@@ -392,6 +408,11 @@ function AnimatedGlyph({
         exiting,
         silent: motionInputs.silence.value >= 0.5,
         exit,
+        leavingMs,
+        notanAtExitMs,
+        emphasisOrder,
+        dotDx,
+        dotDy,
         trackX,
         trackY,
         emX,
@@ -407,12 +428,18 @@ function AnimatedGlyph({
       anticipationMs,
       exiting,
       exit,
+      leavingMs,
+      notanAtExitMs,
+      emphasisOrder,
+      dotDx,
+      dotDy,
       trackX,
       trackY,
       emX,
       emY,
       centerDx,
       order,
+      leadingGlyph,
       glyphCount,
       emphasized,
       reducedMotion,
@@ -485,7 +512,8 @@ function AnimatedGlyph({
   ]);
   // The stroke twin's width rides the beat's low band (groove analysis 4.3),
   // under the same low-confidence gate as every beat-derived motion.
-  const strokeInputs = heavy ? { time, lastOnsetAtMs, low, confidence } : null;
+  const beatStroke = heavy && hold !== 'notan';
+  const strokeInputs = beatStroke ? { time, lastOnsetAtMs, low, confidence } : null;
   const strokeWidth = useDerivedValue<number>(() => {
     if (strokeInputs === null) return 0;
     const damp = strokeInputs.confidence.value < 0.5 ? 0.25 : 1;
@@ -496,7 +524,7 @@ function AnimatedGlyph({
       strokeInputs.low.value *
       damp
     );
-  }, [heavy]);
+  }, [beatStroke]);
 
   // The body gradient runs from the glyph's top to its foot in glyph
   // coordinates; a rotated glyph turns it with the Group. The shader takes the
@@ -532,7 +560,7 @@ function AnimatedGlyph({
   const testProps = { testID } as object;
   return (
     <Group transform={transform} origin={{ x: glyph.x, y: glyph.y }} opacity={opacity} {...testProps}>
-      {heavy ? (
+      {beatStroke ? (
         <Text
           x={glyph.x}
           y={glyph.y}

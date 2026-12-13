@@ -6,7 +6,7 @@ import type { SharedValue } from 'react-native-reanimated';
 
 import type { Entrance, Hold } from '../direction/types';
 import type { PlacedGlyph } from './layout';
-import { derivePulse, glyphTransform } from './motion';
+import { derivePulse, glyphTransform, leadsKanjiFirst } from './motion';
 import type { GlyphTransform } from './motion';
 import { GLOW_MAX_GLYPHS, glowAmount, glowOpacity, glowRadiusPx } from './surgeColors';
 import type { BeatSharedValues } from './useBeatSharedValues';
@@ -97,6 +97,7 @@ function GlowGlyph({
 }: GlowGlyphProps) {
   const { bar, confidence, lastOnsetAtMs, nextBeatAtMs, periodMs, low, surge, silence } = beat;
   const { rotateDeg, part } = glyph;
+  const leadingGlyph = entrance === 'kanji-first' && leadsKanjiFirst(glyph.char);
   const anchorMs = lineLandsAtMs ?? lineStartedAtMs;
   const anticipationMs = lineLandsAtMs !== null ? Math.max(0, lineLandsAtMs - lineStartedAtMs) : 0;
 
@@ -108,6 +109,7 @@ function GlowGlyph({
         hold,
         elapsedMs: time.value - anchorMs,
         glyphIndex: order,
+        leadingGlyph,
         glyphCount,
         emphasized: true,
         timeMs: time.value,
@@ -130,7 +132,7 @@ function GlowGlyph({
         emX: part?.emX ?? 0,
         emY: part?.emY ?? 0,
       }),
-    [entrance, hold, anchorMs, anticipationMs, order, glyphCount, seed, feel, glyph.phaseOffset, part],
+    [entrance, hold, anchorMs, anticipationMs, order, leadingGlyph, glyphCount, seed, feel, glyph.phaseOffset, part],
   );
   const transform = useDerivedValue<Transforms3d>(
     () => [

@@ -64,7 +64,8 @@ export type FollowCue =
   /** Sound still going on past the outro, the song on stage unchanged. */
   | 'outro_retry'
   /** No sign of a change, but nothing has been asked for a patrol interval. */
-  | 'patrol';
+  | 'patrol'
+  | 'resume';
 
 export interface SongFollowInput {
   nowMs: number;
@@ -83,6 +84,7 @@ export interface SongFollowInput {
    * (timeout, failure, cancel).
    */
   answers: number;
+  resumed?: boolean;
   recognizing: boolean;
   enabled: boolean;
 }
@@ -109,6 +111,7 @@ export function createSongFollower(): SongFollower {
   let lastMatchAtMs = 0;
   let patrolMs = FOLLOW_PATROL_MS;
   let wasRecognizing = false;
+  let resumeMatch = false;
   let seenAnswers = 0;
 
   const startOver = (nowMs: number) => {
@@ -161,6 +164,10 @@ export function createSongFollower(): SongFollower {
       // interval; unanswered, the interval doubles.
       const matchEnded = wasRecognizing && !recognizing;
       if (recognizing || matchEnded) lastMatchAtMs = nowMs;
+      if (matchEnded && resumeMatch) {
+        nextGuessAtMs = Math.max(nextGuessAtMs, nowMs + FOLLOW_SETTLE_MS);
+        resumeMatch = false;
+      }
       if (matchEnded && enabled && hasResult) {
         patrolMs =
           input.answers !== seenAnswers
@@ -170,6 +177,12 @@ export function createSongFollower(): SongFollower {
       wasRecognizing = recognizing;
       seenAnswers = input.answers;
 
+      if (input.resumed && enabled && !recognizing) {
+        pending = null;
+        lastMatchAtMs = nowMs;
+        resumeMatch = true;
+        return 'resume';
+      }
       if (sureFire) {
         pending = null;
         lastMatchAtMs = nowMs;
@@ -222,6 +235,7 @@ export function createSongFollower(): SongFollower {
       patrolMs = FOLLOW_PATROL_MS;
       wasRecognizing = false;
       seenAnswers = 0;
+      resumeMatch = false;
     },
   };
 }

@@ -156,6 +156,7 @@ export function MusicageApp({
   // new `result` object in the recognition state (also the same song,
   // re-anchored), a timeout or a failure keeps the one it had.
   const followerRef = useRef(createSongFollower());
+  const handledResumeRef = useRef(0);
   const answersRef = useRef({ result, count: 0 });
   if (answersRef.current.result !== result) {
     answersRef.current = { result, count: answersRef.current.count + 1 };
@@ -165,7 +166,10 @@ export function MusicageApp({
   useEffect(() => {
     const { recognition: current, settings: s, ready: loaded, ear: e, result: r, phase: p } =
       autoInputRef.current;
+    const resumed = loaded && e.longResumeCount !== handledResumeRef.current && e.status === 'listening';
+    if (loaded && (!s.autoRecognize || resumed)) handledResumeRef.current = e.longResumeCount;
     const cue = followerRef.current.push({
+      resumed,
       nowMs: performance.now(),
       silence: stage.beat.silence,
       pastOutro: stage.pastOutro,
@@ -178,7 +182,7 @@ export function MusicageApp({
       enabled: loaded && s.autoRecognize && e.kind === 'native' && e.status === 'listening',
     });
     if (cue !== null) current.recognize();
-  }, [stage.beat, stage.pastOutro, stage.afterLyrics, stage.shiftCount]);
+  }, [stage.beat, stage.pastOutro, stage.afterLyrics, stage.shiftCount, phase, ready, settings.autoRecognize, ear.status, ear.longResumeCount]);
 
   // An update before the stored settings load would be overwritten by them.
   const toggleAutoRecognize = useCallback(

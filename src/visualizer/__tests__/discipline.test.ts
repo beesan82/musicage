@@ -7,6 +7,7 @@ import {
   FLASH_LIGHT_MAX_255,
   FOOT_OPACITY_MAX,
   lightBudgetOf,
+  PLATE_BACK_OPACITY_MAX,
   STEADY_LIGHT_MAX_255,
   VIZ_FLOOR_DB,
   VIZ_GAIN,
@@ -14,6 +15,7 @@ import {
   vizGainScale,
   vizReading,
 } from '../discipline';
+import { lanternLook } from '../patterns/lantern';
 import { PATTERN_RENDERERS } from '../registry';
 
 // The smallest and a common current iPhone screen, in points.
@@ -102,9 +104,9 @@ describe('the brightness discipline, checked from each renderer’s worst case',
 
   test.each(SCREENS)('every registered pattern keeps within the caps on $name', ({ width, height }) => {
     const entries = Object.entries(PATTERN_RENDERERS);
-    // Since the pattern-bias fix (2026-12-09) all eight are drawn (`stipple` joined), so all eight are checked.
+    // Keep the full registry in the brightness check.
     expect(entries.map(([key]) => key).sort()).toEqual(
-      ['bars', 'bars-bold', 'landscape', 'ring', 'ripple', 'stipple', 'tatewaku', 'wave'],
+      ['bars', 'bars-bold', 'landscape', 'lantern', 'rain', 'ring', 'ripple', 'stipple', 'tatewaku', 'wave'],
     );
     for (const [, renderer] of entries) {
       const light = lightBudgetOf(renderer!.budget, width, height);
@@ -115,17 +117,30 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     }
   });
 
-  // Rewritten 2026-12-09: `stipple` is drawn now and flashes its swelling dots (§9.1: the three that flash).
-  test('only `bars-bold`, `ripple` and `stipple` flash; `ring`, `tatewaku`, `landscape`, `wave` and `bars` light nothing on a beat', () => {
+  test('only `bars-bold`, `rain`, `ripple` and `stipple` flash; `ring`, `tatewaku`, `landscape`, `wave`, `bars` and `lantern` have no separate beat flash', () => {
     const flashing = Object.entries(PATTERN_RENDERERS)
       .filter(([, renderer]) => renderer!.budget.flashArea > 0 || renderer!.budget.flashInk > 0)
       .map(([key]) => key)
       .sort();
-    expect(flashing).toEqual(['bars-bold', 'ripple', 'stipple']);
+    expect(flashing).toEqual(['bars-bold', 'rain', 'ripple', 'stipple']);
     for (const [, renderer] of Object.entries(PATTERN_RENDERERS)) {
       // The nameplate lights the same elements only (§9.6).
       expect(renderer!.plateBudget.flashArea > 0).toBe(renderer!.budget.flashArea > 0);
     }
+  });
+
+  test.each(['standard', 'plate'] as const)('lantern keeps the entire glow within its tighter cap at %s presence', (presence) => {
+    const renderer = PATTERN_RENDERERS.lantern!;
+    const budget = presence === 'plate' ? renderer.plateBudget : renderer.budget;
+    const light = lightBudgetOf(budget, 375, 667, presence);
+    expect(light.ok).toBe(true);
+    expect(light.steady255).toBeGreaterThan(0);
+    expect(light.steady255).toBeLessThanOrEqual(2);
+    expect(light.flashFraction).toBe(0);
+    expect(light.flash255).toBe(0);
+    const { maxOpacity, maxRadius } = lanternLook(presence);
+    expect(maxOpacity).toBeLessThanOrEqual(presence === 'plate' ? PLATE_BACK_OPACITY_MAX : BACK_OPACITY_MAX);
+    expect(Math.PI * maxRadius ** 2 / (375 * 667)).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
   });
 
   test('`bars` never flashes; `bars-bold` flashes only its low-side ticks, a sliver of the screen', () => {

@@ -29,14 +29,20 @@ import {
   KAKEJIKU_ROD_FADE_MS,
   KAKEJIKU_ROD_HEIGHT,
   KAKEJIKU_ROD_OVERHANG,
-  kakejikuRevealY,
+  scrollRevealEdge,
   kakejikuRodOpacity,
-  kakejikuRodY,
+  scrollRodPosition,
+  underLiftFrame,
+  underSinkFrame,
+  toDotOpacity,
+  UNDER_LIFT_DRAW_MS,
+  UNDER_LIFT_RISE_MS,
+  UNDER_LIFT_FADE_MS,
   PROOF_SLASH_WIDTH,
   proofMarksOpacity,
   proofStrokeProgress,
 } from './lineParts';
-import type { Box, Colophon, FurinThread, ProofSlash, Seigaiha } from './lineParts';
+import type { Box, Colophon, FurinThread, ProofSlash, RevealAxis, Seigaiha } from './lineParts';
 
 // What the build 15c line parts draw besides the glyphs (design spec §9.2):
 // the hanging scroll's reveal and rod, the proof slashes, the rule a line
@@ -67,7 +73,33 @@ const ABOVE_THE_LINE = {
   ry: 0,
 };
 
-export interface KakejikuRevealProps {
+const LEFT_OF_LINE = {
+  rect: { x: -2 * KAKEJIKU_FAR, y: -KAKEJIKU_FAR, width: 2 * KAKEJIKU_FAR, height: 2 * KAKEJIKU_FAR },
+  rx: 0,
+  ry: 0,
+};
+
+function axisTranslation(axis: RevealAxis, distance: number): Transforms3d {
+  'worklet';
+  return axis === 'x' ? [{ translateX: distance }] : [{ translateY: distance }];
+}
+
+function useEntranceClock(time: SharedValue<number>, settleAtMs: number, reducedMotion: boolean) {
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  const moving = !reducedMotion && settleAtMs > performance.now();
+  useEffect(() => {
+    if (!moving) return undefined;
+    const id = setTimeout(bump, Math.max(0, settleAtMs - performance.now()) + SETTLE_SLACK_MS);
+    return () => clearTimeout(id);
+  }, [moving, settleAtMs]);
+  // A clock past the whole entrance: the line stands revealed, the rod gone.
+  const still = useSharedValue(Number.POSITIVE_INFINITY);
+  return { moving, clock: moving ? time : still };
+
+}
+
+export interface ScrollRevealProps {
+  axis: RevealAxis;
   /** The line's block. */
   bounds: Box;
   /** The stage clock (performance.now() basis). */
@@ -95,7 +127,8 @@ export interface KakejikuRevealProps {
  * line then costs nothing per frame), and the tree is the same throughout,
  * so the line's layers are never remounted.
  */
-export function KakejikuReveal({
+export function ScrollReveal({
+  axis,
   bounds,
   time,
   startMs,
@@ -103,78 +136,48 @@ export function KakejikuReveal({
   accent,
   reducedMotion,
   children,
-}: KakejikuRevealProps) {
+}: ScrollRevealProps) {
   const settleAtMs = startMs + durationMs + KAKEJIKU_ROD_FADE_MS;
-  const [, bump] = useReducer((n: number) => n + 1, 0);
-  const moving = !reducedMotion && settleAtMs > performance.now();
-  useEffect(() => {
-    if (!moving) return undefined;
-    const id = setTimeout(bump, Math.max(0, settleAtMs - performance.now()) + SETTLE_SLACK_MS);
-    return () => clearTimeout(id);
-  }, [moving, settleAtMs]);
-  // A clock past the whole entrance: the line stands revealed, the rod gone.
-  const still = useSharedValue(Number.POSITIVE_INFINITY);
-  const clock = moving ? time : still;
-
+  const { moving, clock } = useEntranceClock(time, settleAtMs, reducedMotion);
   const { x: bx, y: by, width: bw, height: bh } = bounds;
-  const frame = useDerivedValue<Transforms3d>(
-    () => [
-      {
-        translateY: kakejikuRevealY(
-          { x: bx, y: by, width: bw, height: bh },
-          clock.value - startMs,
-          durationMs,
-        ),
-      },
-    ],
-    [bx, by, bw, bh, clock, startMs, durationMs],
+  const edge = useDerivedValue(
+    () => scrollRevealEdge(bounds, axis, clock.value - startMs, durationMs),
+    [bounds, axis, clock, startMs, durationMs],
   );
-  const back = useDerivedValue<Transforms3d>(
-    () => [
-      {
-        translateY: -kakejikuRevealY(
-          { x: bx, y: by, width: bw, height: bh },
-          clock.value - startMs,
-          durationMs,
-        ),
-      },
-    ],
-    [bx, by, bw, bh, clock, startMs, durationMs],
-  );
-  const rod = useDerivedValue<Transforms3d>(
-    () => [
-      {
-        translateY: kakejikuRodY({ x: bx, y: by, width: bw, height: bh }, clock.value - startMs, durationMs),
-      },
-    ],
-    [bx, by, bw, bh, clock, startMs, durationMs],
+  const frame = useDerivedValue(() => axisTranslation(axis, edge.value), [axis, edge]);
+  const back = useDerivedValue(() => axisTranslation(axis, -edge.value), [axis, edge]);
+  const rod = useDerivedValue(
+    () => axisTranslation(axis, scrollRodPosition(bounds, axis, clock.value - startMs, durationMs)),
+    [bounds, axis, clock, startMs, durationMs],
   );
   const rodOpacity = useDerivedValue<number>(
     () => kakejikuRodOpacity(clock.value - startMs, durationMs),
     [clock, startMs, durationMs],
   );
 
-  const rodLeft = bx - KAKEJIKU_ROD_OVERHANG;
-  const rodRight = bx + bw + KAKEJIKU_ROD_OVERHANG;
+  const horizontalRoll = axis === 'x';
+  const name = horizontalRoll ? 'unroll' : 'kakejiku';
+  const rodLeft = horizontalRoll ? by : bx - KAKEJIKU_ROD_OVERHANG;
+  const rodRight = horizontalRoll ? by + bh : bx + bw + KAKEJIKU_ROD_OVERHANG;
   return (
     <>
-      <Group transform={frame} {...tid('kakejiku-frame')}>
-        <Group clip={ABOVE_THE_LINE} {...tid('kakejiku-clip')}>
+      <Group transform={frame} {...tid(`${name}-frame`)}>
+        <Group clip={horizontalRoll ? LEFT_OF_LINE : ABOVE_THE_LINE} {...tid(`${name}-clip`)}>
           <Group transform={back}>{children}</Group>
         </Group>
       </Group>
       {moving ? (
         // The rod, in a frame whose y = 0 is its centre line.
-        <Group transform={rod} opacity={rodOpacity} {...tid('kakejiku-rod')}>
+        <Group transform={rod} opacity={rodOpacity} {...tid(`${name}-rod`)}>
           <Rect
-            x={rodLeft}
-            y={-KAKEJIKU_ROD_HEIGHT / 2}
-            width={rodRight - rodLeft}
-            height={KAKEJIKU_ROD_HEIGHT}
+            x={horizontalRoll ? -KAKEJIKU_ROD_HEIGHT / 2 : rodLeft}
+            y={horizontalRoll ? rodLeft : -KAKEJIKU_ROD_HEIGHT / 2}
+            width={horizontalRoll ? KAKEJIKU_ROD_HEIGHT : rodRight - rodLeft}
+            height={horizontalRoll ? rodRight - rodLeft : KAKEJIKU_ROD_HEIGHT}
             color={accent}
-            {...tid('kakejiku-rod-bar')}
+            {...tid(`${name}-rod-bar`)}
           />
-          {[rodLeft - KAKEJIKU_KNOB_WIDTH, rodRight].map((x, i) => (
+          {!horizontalRoll && [rodLeft - KAKEJIKU_KNOB_WIDTH, rodRight].map((x, i) => (
             <Rect
               key={i}
               x={x}
@@ -189,6 +192,71 @@ export function KakejikuReveal({
       ) : null}
     </>
   );
+}
+
+type UnderLiftProps = Omit<ScrollRevealProps, 'durationMs' | 'accent'> & { ink: SharedValue<string>; leavingMs?: number };
+
+export function UnderLift({ bounds, axis, time, startMs, ink, reducedMotion, leavingMs, children }: UnderLiftProps) {
+  const landMs = UNDER_LIFT_DRAW_MS + UNDER_LIFT_RISE_MS;
+  const { moving, clock } = useEntranceClock(time, startMs + (leavingMs ?? (landMs + UNDER_LIFT_FADE_MS)), reducedMotion);
+  const fromRight = axis === 'x';
+  const edge = bounds[axis] + (fromRight ? bounds.width : bounds.height);
+  const state = useDerivedValue(() => leavingMs === undefined
+    ? underLiftFrame(bounds, axis, clock.value - startMs)
+    : underSinkFrame(bounds, axis, clock.value - startMs, leavingMs), [bounds, axis, clock, startMs, leavingMs]);
+  // Release the clip at landing so later holds and shadows are free to cross the rule.
+  const mask = useDerivedValue(() => {
+    const limit = leavingMs === undefined && clock.value - startMs >= landMs ? KAKEJIKU_FAR : edge;
+    return {
+      x: -KAKEJIKU_FAR,
+      y: -KAKEJIKU_FAR,
+      width: fromRight ? KAKEJIKU_FAR + limit : 2 * KAKEJIKU_FAR,
+      height: fromRight ? 2 * KAKEJIKU_FAR : KAKEJIKU_FAR + limit,
+    };
+  }, [clock, startMs, landMs, edge, fromRight, leavingMs]);
+  const visible = useDerivedValue(() => {
+    const elapsed = clock.value - startMs;
+    return leavingMs === undefined ? Number(elapsed > UNDER_LIFT_DRAW_MS) : Number(elapsed < 0.75 * leavingMs);
+  }, [clock, startMs, leavingMs]);
+  const lift = useDerivedValue(() => axisTranslation(axis, state.value.offset), [axis, state]);
+  const ruleScale = useDerivedValue<Transforms3d>(
+    () => fromRight ? [{ scaleY: state.value.ruleScale }] : [{ scaleX: state.value.ruleScale }],
+    [fromRight, state],
+  );
+  const ruleOpacity = useDerivedValue(() => state.value.opacity, [state]);
+  return (
+    <>
+      <Group clip={mask} opacity={visible} {...tid(leavingMs === undefined ? 'under-lift-clip' : 'under-sink-clip')}>
+        <Group transform={lift}>{children}</Group>
+      </Group>
+      {moving && (
+        <Group origin={{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }} transform={ruleScale}>
+          <Rect
+            x={fromRight ? edge : bounds.x}
+            y={fromRight ? bounds.y : edge}
+            width={fromRight ? 1 : bounds.width}
+            height={fromRight ? bounds.height : 1}
+            color={ink}
+            opacity={ruleOpacity}
+            {...tid(leavingMs === undefined ? 'under-lift-rule' : 'under-sink-rule')}
+          />
+        </Group>
+      )}
+    </>
+  );
+}
+
+interface ExitDotsProps {
+  centers: { x: number; y: number }[];
+  time: SharedValue<number>;
+  startMs: number;
+  durationMs: number;
+  ink: SharedValue<string>;
+}
+
+export function ExitDots({ centers, time, startMs, durationMs, ink }: ExitDotsProps) {
+  const opacity = useDerivedValue(() => toDotOpacity(time.value - startMs, durationMs), [time, startMs, durationMs]);
+  return <Points points={centers} mode="points" strokeCap="round" strokeWidth={2} color={ink} opacity={opacity} {...tid('exit-dots')} />;
 }
 
 export interface ProofDeleteMarksProps {

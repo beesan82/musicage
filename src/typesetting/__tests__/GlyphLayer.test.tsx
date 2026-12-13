@@ -99,6 +99,7 @@ type Node = { type: unknown; props: Record<string, any>; queryAll: (p: (n: Node)
 const textsIn = (node: Node) => node.queryAll((n) => n.type === 'skText');
 
 interface LayerOptions {
+  text?: string;
   timeMs?: number;
   lineStartedAtMs?: number;
   lineLandsAtMs?: number | null;
@@ -111,7 +112,7 @@ interface LayerOptions {
 
 async function renderLayer(directionOverrides: Partial<LineDirection>, opts: LayerOptions = {}) {
   const dir: LineDirection = { ...direction, entrance: 'fade', hold: 'still', ...directionOverrides };
-  const layout = layoutLine('夜の底', dir, vp, measure, AREA);
+  const layout = layoutLine(opts.text ?? '夜の底', dir, vp, measure, AREA);
   const view = await render(
     <GlyphLayer
       glyphs={layout.glyphs}
@@ -422,3 +423,10 @@ describe('idle glyph marks: accent and alpha (visual overhaul spec §3e)', () =>
   });
 });
 
+
+test('kanji-first groups microtype kanji and digits ahead of kana and punctuation', async () => {
+  const spy = jest.spyOn(motion, 'glyphTransform');
+  await renderLayer({ entrance: 'kanji-first' }, { timeMs: 100, text: 'あヶ２。森3ろ' });
+  const groups = new Map(spy.mock.calls.map(([input]) => [input.glyphIndex, input.leadingGlyph]));
+  expect(Array.from(groups.values())).toEqual([false, true, true, false, true, true, false]);
+});

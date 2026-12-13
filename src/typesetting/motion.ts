@@ -1,4 +1,5 @@
 import type { Entrance, Hold, LineExit, TempoFeel } from '../direction/types';
+import { glyphKind } from './microType';
 import { BREATHE_TRACKING_EM, condenseGlyphOpacity, condenseScaleX, proofGlyphOpacity } from './lineParts';
 
 export interface GlyphTransform {
@@ -22,6 +23,8 @@ export interface MotionInput {
   glyphIndex: number;
   glyphCount: number;
   emphasized: boolean;
+  /** True for the kanji and digits that enter first in kanji-first. */
+  leadingGlyph?: boolean;
   /** Stage clock "now", on the same basis as `lastOnsetAtMs` / `nextBeatAtMs`. */
   timeMs: number;
   /** When the beat last jumped (an onset the engine locked onto); <= 0 if none yet. */
@@ -65,6 +68,13 @@ export interface MotionInput {
    * `exiting`. Unset or `auto`: the exit derived from `entrance`.
    */
   exit?: LineExit;
+  /** Duration captured at the handover, shared by glyphs and exit marks. */
+  leavingMs?: number;
+  /** Elapsed line time at handover, to preserve its ink through the exit. */
+  notanAtExitMs?: number;
+  emphasisOrder?: number;
+  dotDx?: number;
+  dotDy?: number;
   /**
    * Where the glyph starts a `track-in` / `track-out` entrance, px from home
    * (lineParts.ts `withLineParts`). Unset reads as 0.
@@ -90,6 +100,14 @@ export const TEMPO_FEEL_FACTOR: Record<TempoFeel, number> = {
   drive: 1.6,
 };
 
+const KANJI_FIRST_RAMP_MS = 300;
+const KANJI_FIRST_DELAY_MS = 180;
+
+/** Classified on the JS thread, once for the body and its glow twin. */
+export function leadsKanjiFirst(char: string): boolean {
+  return glyphKind(char) === 'kanji' || /^[0-9０-９]$/.test(char);
+}
+
 export const ENTRANCE_DURATION_MS: Record<Entrance, number> = {
   cut: 0,
   drop: 420,
@@ -106,6 +124,9 @@ export const ENTRANCE_DURATION_MS: Record<Entrance, number> = {
   // (two beats at most on a grid, see entranceDurationMs); the tracking
   // entrances: the whole line at once.
   kakejiku: 800,
+  unroll: 800,
+  'under-lift': 600,
+  'kanji-first': KANJI_FIRST_DELAY_MS + KANJI_FIRST_RAMP_MS,
   'track-in': 600,
   'track-out': 500,
 };
@@ -210,9 +231,9 @@ function easeOut(t: number): number {
 /** How long an entrance runs for the whole line: the duration plus the last glyph's stagger. */
 export function entranceDurationMs(entrance: Entrance, glyphCount: number, periodMs = 0): number {
   'worklet';
-  if (entrance === 'kakejiku') {
+  if (entrance === 'kakejiku' || entrance === 'unroll') {
     // The rod's roll: its fixed length, or two beats when that is shorter.
-    const natural = ENTRANCE_DURATION_MS.kakejiku;
+    const natural = ENTRANCE_DURATION_MS[entrance];
     const cap = KAKEJIKU_MAX_BEATS * periodMs;
     return periodMs > 0 && cap < natural ? cap : natural;
   }
@@ -285,8 +306,7 @@ function spring(t: number): number {
 export type ExitKind = 'fall' | 'rise' | 'scatter' | 'trace' | 'fade' | 'cut' | 'slide';
 
 /**
- * The exit is derived deterministically from how the line entered (the
- * direction vocabulary has no exits of its own): a line that dropped in falls
+ * An auto exit follows how the line entered: a line that dropped in falls
  * away, one that rose leaves upward, scatter disperses, trace erases from the
  * tail, fade just fades, and cut was never really there. A printed line is
  * erased from the tail like trace, a gathered one disperses like scatter, and
@@ -306,8 +326,10 @@ export function exitForEntrance(entrance: Entrance): ExitKind {
     case 'print':
       return 'trace';
     case 'fade':
-    // The build 15c entrances have no exit of their own to mirror: the line
-    // fades unless its direction names an exit.
+    // A rule, delayed emphasis or dots must win an explicit exit slot.
+    case 'unroll':
+    case 'under-lift':
+    case 'kanji-first':
     case 'kakejiku':
     case 'track-in':
     case 'track-out':
@@ -321,7 +343,7 @@ export function exitForEntrance(entrance: Entrance): ExitKind {
 
 const EXIT_TRACE_STAGGER_MS = 45;
 const EXIT_TRACE_RAMP_MS = 110;
-/** proof-delete and condense run this long without a beat grid (design spec §9.2). */
+/** Named exits run this long without a beat grid (design spec §9.2). */
 export const PART_EXIT_MS = 480;
 
 /**
@@ -336,7 +358,7 @@ export function exitDurationMs(
   exit: LineExit = 'auto',
 ): number {
   'worklet';
-  if (exit === 'proof-delete' || exit === 'condense') {
+  if (exit !== 'auto') {
     // A named exit runs whatever the entrance was (a `cut` line too), within
     // one beat like every exit.
     return periodMs > 0 && periodMs < PART_EXIT_MS ? periodMs : PART_EXIT_MS;
@@ -393,6 +415,14 @@ export function dropHeadMs(
   return head - fireAtMs > DROP_MAX_WAIT_MS ? fireAtMs : head;
 }
 
+/** The trough starts halfway across the line and travels in reading order. */
+function notanOpacity(elapsedMs: number, glyphIndex: number, glyphCount: number): number {
+  'worklet';
+  const position = glyphIndex / Math.max(2, glyphCount - 1);
+  const cycle = Math.max(0, elapsedMs) / 6000 - position;
+  return 1 - 0.09 * (1 - Math.cos(2 * Math.PI * cycle));
+}
+
 /**
  * The transform of a leaving glyph; `input.elapsedMs` is the time since the
  * exit began. A negative elapsed (the exit clock is anchored ahead, as the
@@ -404,7 +434,7 @@ function exitTransform(input: MotionInput): GlyphTransform {
   const zero: GlyphTransform = { dx: 0, dy: 0, scale: 1, opacity: 0, rotateDeg: 0 };
   if (input.elapsedMs < 0) return { dx: 0, dy: 0, scale: 1, opacity: 1, rotateDeg: 0 };
   const exit = input.exit ?? 'auto';
-  const duration = exitDurationMs(input.entrance, input.glyphCount, input.periodMs, exit);
+  const duration = input.leavingMs ?? exitDurationMs(input.entrance, input.glyphCount, input.periodMs, exit);
   if (duration <= 0) return zero;
   if (exit === 'proof-delete') {
     // Struck out from the head of the line: the glyph stays put and fades
@@ -427,6 +457,22 @@ function exitTransform(input: MotionInput): GlyphTransform {
     };
   }
   const p = clamp01(input.elapsedMs / duration);
+  if (exit === 'under-sink') return { ...zero, opacity: p < 1 ? 1 : 0 };
+  if (exit === 'key-last') {
+    const order = input.emphasisOrder ?? -1;
+    const late = order >= 0 && order < 3;
+    return { ...zero, opacity: 1 - clamp01(2 * p - (late ? 1 : 0)) };
+  }
+  if (exit === 'to-dot') {
+    const shrink = clamp01(p / 0.75);
+    return {
+      ...zero,
+      dx: (input.dotDx ?? 0) * shrink,
+      dy: (input.dotDy ?? 0) * shrink,
+      scale: 1 - shrink,
+      opacity: 1 - shrink,
+    };
+  }
   const kind = exitForEntrance(input.entrance);
   if (kind === 'fall') {
     return { ...zero, dy: 60 * p * p, opacity: 1 - p };
@@ -482,7 +528,11 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
     return { dx, dy, scale, opacity: input.exiting ? 0 : 1, rotateDeg };
   }
   if (input.exiting) {
-    return exitTransform(input);
+    const leaving = exitTransform(input);
+    if (input.hold === 'notan' && input.notanAtExitMs !== undefined) {
+      leaving.opacity *= notanOpacity(input.notanAtExitMs, input.glyphIndex, input.glyphCount);
+    }
+    return leaving;
   }
 
   const { entrance, elapsedMs, glyphIndex } = input;
@@ -506,6 +556,11 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
     }
     dy = (entrance === 'drop' ? -40 : 24) * (1 - s);
     opacity = clamp01(s);
+  } else if (entrance === 'kanji-first') {
+    const delay = input.leadingGlyph ? 0 : KANJI_FIRST_DELAY_MS;
+    const local = clamp01((elapsedMs - delay) / KANJI_FIRST_RAMP_MS);
+    dy = (input.leadingGlyph ? -24 : 2) * (1 - easeOut(local));
+    opacity = local;
   } else if (entrance === 'scatter') {
     const delay = staggerMs(entrance, glyphIndex, input.glyphCount, input.periodMs);
     const s = spring((elapsedMs - delay) / ENTRANCE_DURATION_MS.scatter);
@@ -553,7 +608,10 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
   // kakejiku: the glyphs neither move nor fade; the stage reveals them under
   // the rod with a clip (LineParts.tsx).
 
-  if (input.hold !== 'still' && entranceDone(entrance, input.glyphCount, elapsedMs, input.periodMs)) {
+  if (input.hold === 'notan') {
+    // Multiply the entrance ink too, so settling never introduces an opacity step.
+    opacity *= notanOpacity(elapsedMs, glyphIndex, input.glyphCount);
+  } else if (input.hold !== 'still' && entranceDone(entrance, input.glyphCount, elapsedMs, input.periodMs)) {
     // Anti-goal: never look synced on a guess. Everything the beat drives is
     // quartered while the engine's confidence is low.
     const damp = input.confidence < 0.5 ? 0.25 : 1;

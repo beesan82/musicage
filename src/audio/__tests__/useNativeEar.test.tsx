@@ -191,6 +191,35 @@ describe('useNativeEar', () => {
     expect(result.current.status).toBe('idle');
   });
 
+  test('a pending start is retried once per return, including after a failed resume', async () => {
+    fakeModule.startListening.mockImplementationOnce(() => new Promise(() => {}));
+    const { result } = await render();
+    await act(async () => { void result.current.start(); });
+    expect(result.current.status).toBe('requesting');
+    await act(async () => appStateListener?.('background'));
+    fakeModule.startListening.mockRejectedValueOnce(new Error('resume failed'));
+    await act(async () => appStateListener?.('active'));
+    expect(result.current.status).toBe('error');
+    await act(async () => appStateListener?.('active'));
+    expect(fakeModule.startListening).toHaveBeenCalledTimes(2);
+    await act(async () => appStateListener?.('background'));
+    await act(async () => appStateListener?.('active'));
+    expect(result.current.status).toBe('listening');
+    expect(fakeModule.startListening).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([[9999, 0], [10000, 1]])('after %i ms away the resume count is %i', async (duration, count) => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    const { result } = await render();
+    await act(() => result.current.start());
+    await act(async () => appStateListener?.('inactive'));
+    clock.mockReturnValue(1001);
+    await act(async () => appStateListener?.('background'));
+    clock.mockReturnValue(1000 + duration);
+    await act(async () => appStateListener?.('active'));
+    expect(result.current.longResumeCount).toBe(count);
+  });
+
   test('unmount removes native subscriptions and stops listening', async () => {
     const { result, unmount } = await render();
     await act(() => result.current.start());

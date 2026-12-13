@@ -6,6 +6,7 @@ import {
   paletteFamilyFor,
   paletteFamilyKeyFor,
   rgbaOf,
+  sectionExitPalette,
 } from '../palettes';
 import { DEFAULT_PALETTE } from '../types';
 
@@ -154,4 +155,9 @@ describe('paletteFamilyKeyFor', () => {
   test('returns null for a palette outside the families', () => {
     expect(paletteFamilyKeyFor({ background: '#000000', ink: '#EEEEEE', accent: '#FF0000' })).toBeNull();
   });
+});
+
+test('the stronger rule exit keeps its palette slot and leaves the other slot free for a different shape', () => {
+  expect(sectionExitPalette([['condense', 4], ['under-sink', 3], ['to-dot', 2]], 2)).toEqual(['condense', 'to-dot']);
+  expect(sectionExitPalette([['condense', 3], ['under-sink', 4], ['key-last', 2]], 2)).toEqual(['under-sink', 'key-last']);
 });

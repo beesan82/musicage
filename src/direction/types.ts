@@ -17,13 +17,17 @@ export type Entrance =
   // the letter-spacing closing in, the letter-spacing opening out.
   | 'kakejiku'
   | 'track-in'
-  | 'track-out';
+  | 'track-out'
+  | 'unroll'
+  | 'under-lift'
+  | 'kanji-first';
 /**
  * How the line leaves (design spec §9.2, build 15c). Absent or `auto`: the
  * exit follows from the entrance, as before. `proof-delete`: struck out glyph
  * by glyph like a proof correction. `condense`: folded into one vertical rule.
  */
-export type LineExit = 'auto' | 'proof-delete' | 'condense';
+export const NAMED_EXITS = ['proof-delete', 'condense', 'under-sink', 'key-last', 'to-dot'] as const;
+export type LineExit = 'auto' | (typeof NAMED_EXITS)[number];
 /**
  * Where the line's block sits in its area (design spec §4, 2026-11-11
  * evening). Absent: the classic placement (vertical top-aligned in the centre
@@ -38,7 +42,8 @@ export type Hold =
   | 'breathe'
   // Design spec §9.2 (build 15c): the block hangs from a thread and sways
   // like the paper strip of a wind chime.
-  | 'furin';
+  | 'furin'
+  | 'notan';
 export type Ornament =
   | 'none'
   | 'rule'
@@ -49,7 +54,8 @@ export type Ornament =
   // Design spec §9.2 (build 15c): a colophon in the corner opposite the
   // line, the seigaiha wave pattern in the corner farthest from it.
   | 'colophon'
-  | 'seigaiha';
+  | 'seigaiha'
+  | 'bouten';
 /**
  * A reading set beside its base glyphs (design spec §9.2 item 8). `start` and
  * `end` are code-point indices into the line's trimmed text, `start`

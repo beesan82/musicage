@@ -10,10 +10,14 @@ import type { VisualizerBudget, VisualizerPresence } from './discipline';
 import type { PatternState } from './patternState';
 import { DEFAULT_PATTERN } from './patterns';
 import type { Box, VisualizerKey } from './patterns';
+import { lanternBudget } from './patterns/lantern';
+import { LanternPattern } from './patterns/LanternPattern';
 import { landscapeBudget } from './patterns/landscape';
 import { LandscapePattern } from './patterns/LandscapePattern';
 import { ringBudget } from './patterns/ring';
 import { RingPattern } from './patterns/RingPattern';
+import { rainBudget } from './patterns/rain';
+import { RainPattern } from './patterns/RainPattern';
 import { rippleBudget } from './patterns/ripple';
 import { RipplePattern } from './patterns/RipplePattern';
 import { stippleBudget } from './patterns/stipple';
@@ -34,6 +38,7 @@ import { WavePattern } from './patterns/WavePattern';
 // be drawn as `bars` (planStageVisualizer; on the nameplate as its stand-in).
 
 export interface PatternRendererProps {
+  songSeed: number;
   /** The band at the foot of the print area, where a foot pattern draws. */
   row: { x: number; width: number; baseline: number };
   /** The print area, where a back pattern draws. */
@@ -133,6 +138,8 @@ export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRe
     plateBudget: meterBudget('bars-bold', 'plate'),
   },
   wave: { Component: WavePattern, budget: waveBudget(), plateBudget: waveBudget(undefined, 'plate') },
+  rain: { Component: RainPattern, budget: rainBudget(), plateBudget: rainBudget('plate') },
+  lantern: { Component: LanternPattern, budget: lanternBudget(), plateBudget: lanternBudget('plate') },
   ripple: { Component: RipplePattern, budget: rippleBudget(), plateBudget: rippleBudget('plate') },
   stipple: { Component: StipplePattern, budget: stippleBudget(), plateBudget: stippleBudget('plate') },
   tatewaku: {

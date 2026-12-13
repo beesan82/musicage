@@ -1,3 +1,4 @@
+import { keyLastFits, TO_DOT_MAX_LENGTH } from '../direction/lineTraits';
 import type { LineDirection } from '../direction/types';
 import type { LyricLine } from '../recognition/types';
 import { entranceDurationMs, exitDurationMs } from './motion';
@@ -14,7 +15,7 @@ import { entranceDurationMs, exitDurationMs } from './motion';
 //   line of more than PROOF_FAST_MAX_GLYPHS glyphs: the strikes would crowd.
 // - An ornament with area (`seigaiha`, `grid`) under a back pattern: two
 //   drawings would fill the print area at once.
-// - A line with rubies takes neither `colophon` nor `seigaiha` (§9.3 rule 5).
+// - Rubies exclude colophon and seigaiha (§9.3 rule 5), and occupy the bouten position.
 // - The 92% gate: when the entrance and the exit together run longer than
 //   FIT_SHARE of the line's display time, the named exit goes first, then the
 //   entrance falls to `fade`, then to `cut` (§9.3 rule 4: "short lines lean
@@ -25,6 +26,8 @@ export const PROOF_FAST_MAX_GLYPHS = 10;
 export const FIT_SHARE = 0.92;
 
 export interface FitContext {
+  /** Code points of the trimmed line, including internal spaces. */
+  chars: readonly string[];
   /** The line's glyphs (spaces not counted). */
   glyphCount: number;
   /** The beat period, ms; 0 without a beat grid. */
@@ -70,11 +73,18 @@ export function fitGuard(direction: LineDirection, ctx: FitContext): LineDirecti
     change({ exit: 'auto' });
   }
 
+  if ((d.exit === 'key-last' && !keyLastFits(ctx.chars, d.emphasis)) ||
+      (d.exit === 'to-dot' && ctx.chars.length > TO_DOT_MAX_LENGTH)) {
+    change({ exit: 'auto' });
+  }
+
   if (ctx.backPattern && (d.ornament === 'seigaiha' || d.ornament === 'grid')) change({ ornament: 'none' });
 
-  if (d.ruby !== undefined && d.ruby.length > 0 && (d.ornament === 'colophon' || d.ornament === 'seigaiha')) {
+  if (d.ruby !== undefined && d.ruby.length > 0 && (d.ornament === 'colophon' || d.ornament === 'seigaiha' || d.ornament === 'bouten')) {
     change({ ornament: 'none' });
   }
+
+  if (d.entrance === 'under-lift' && d.ornament !== 'none') change({ entrance: 'fade' });
 
   if (ctx.displayMs !== null) {
     const limit = FIT_SHARE * ctx.displayMs;

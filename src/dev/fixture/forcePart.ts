@@ -1,3 +1,4 @@
+import { NAMED_EXITS } from '../../direction/types';
 import { ENTRANCE_POOL } from '../../direction/ruleBasedDirector';
 import type {
   Camera,
@@ -30,8 +31,7 @@ export type ForcedPart =
   | { slot: 'ornament'; part: Exclude<Ornament, 'none'> }
   | { slot: 'camera'; part: Exclude<Camera, 'none'> };
 
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin'];
-const EXITS: readonly Exclude<LineExit, 'auto'>[] = ['proof-delete', 'condense'];
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan'];
 const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = [
   'rule',
   'frame',
@@ -40,6 +40,7 @@ const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = [
   'numeral',
   'colophon',
   'seigaiha',
+  'bouten',
 ];
 const CORNERS: ReadonlySet<Placement> = new Set<Placement>(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
 
@@ -47,7 +48,7 @@ const CORNERS: ReadonlySet<Placement> = new Set<Placement>(['top-left', 'top-rig
 export const FORCEABLE_PARTS: readonly ForcedPart[] = [
   ...ENTRANCE_POOL.map((part): ForcedPart => ({ slot: 'entrance', part })),
   ...HOLDS.map((part): ForcedPart => ({ slot: 'hold', part })),
-  ...EXITS.map((part): ForcedPart => ({ slot: 'exit', part })),
+  ...NAMED_EXITS.map((part): ForcedPart => ({ slot: 'exit', part })),
   ...ORNAMENTS.map((part): ForcedPart => ({ slot: 'ornament', part })),
   { slot: 'camera', part: 'beat-breath' },
 ];

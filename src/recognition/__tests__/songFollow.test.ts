@@ -410,3 +410,14 @@ describe('the patrol: a song change that gives no sign (continuous playback)', (
     expect(follower.push(at(60_020, { answers: 1, shiftCount: 1 }))).toBe('shift');
   });
 });
+
+test('resume checks defer guesses and restart patrol from the end of matching', () => {
+  const follower = createSongFollower();
+  follower.push(at(0));
+  expect(follower.push(at(60000, { resumed: true }))).toBe('resume');
+  follower.push(at(60001, { recognizing: true }));
+  expect(follower.push(at(70000, { answers: 1 }))).toBeNull();
+  expect(follower.push(at(70001, { answers: 1, shiftCount: 1 }))).toBeNull();
+  expect(follower.push(at(70000 + FOLLOW_PATROL_MS - 1, { answers: 1, shiftCount: 1 }))).toBeNull();
+  expect(follower.push(at(70000 + FOLLOW_PATROL_MS, { answers: 1, shiftCount: 1 }))).toBe('patrol');
+});

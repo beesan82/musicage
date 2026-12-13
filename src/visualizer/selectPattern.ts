@@ -41,8 +41,11 @@ import type { VisualizerKey } from './patterns';
  *    without `bars`; a song not heard enough within OBSERVE_LIMIT_MS gets the
  *    seed's pick of the last row (not remembered) instead of keeping `bars`.
  *    No threshold changed.
+ * 5: share the slow, quiet row with rain; other rows retain their choices.
+ * 6: split the slow, quiet row by balance; lantern takes the rain slot
+ *    for bass-led songs here, leaving earlier rows and the fallback alone.
  */
-export const PATTERN_RULES_VERSION = 4;
+export const PATTERN_RULES_VERSION = 6;
 
 /** Sound the stage hears before it chooses, ms. */
 export const OBSERVE_AUDIBLE_MS = 8000;
@@ -198,7 +201,11 @@ export const PATTERN_TABLE: readonly {
   { when: (c) => c.balance === 'low' && c.stability === 'steady', candidates: ['ripple', 'bars-bold'] },
   { when: (c) => c.balance === 'high', candidates: ['stipple', 'ring'] },
   { when: (c) => c.stability === 'loose', candidates: ['wave', 'tatewaku'] },
-  { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['tatewaku', 'wave'] },
+  {
+    when: (c) => c.tempo === 'slow' && c.energy === 'low' && c.balance === 'low',
+    candidates: ['tatewaku', 'wave', 'lantern'],
+  },
+  { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['tatewaku', 'wave', 'rain'] },
   // No `bars` (rules version 4): it is the stand-in before the choice, not a choice.
   { when: () => true, candidates: ['ring', 'ripple', 'wave', 'bars-bold'] },
 ];

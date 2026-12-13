@@ -31,6 +31,8 @@ import { LandscapePattern } from '../LandscapePattern';
 import { RING_BASE, RING_RULES, RING_STROKE } from '../ring';
 import { RingPattern } from '../RingPattern';
 import { RIPPLE_MAX_RINGS, RIPPLE_STILL_OPACITY, RIPPLE_STILL_RADII } from '../ripple';
+import { RainPattern } from '../RainPattern';
+import { rainPoint } from '../rain';
 import { RipplePattern } from '../RipplePattern';
 import {
   STIPPLE_COLS,
@@ -82,6 +84,7 @@ function renderPattern(Pattern: ComponentType<PatternRendererProps>, extra: Part
   return render(
     <WithState
       Pattern={Pattern}
+      songSeed={17}
       row={ROW}
       area={AREA}
       clearance={null}
@@ -147,6 +150,19 @@ describe('the 15b renderers under the Skia mock', () => {
     }
     const flash = view.getByTestId('viz-line-band-rule-ripple-flash') as unknown as Node;
     expect(value(flash, 'opacity')).toBe(0);
+  });
+
+  test.each(['standard', 'plate'] as const)('rain keeps two still landing sites at %s presence', async (presence) => {
+    const view = await renderPattern(RainPattern, { reducedMotion: true, presence });
+    const still = view.getAllByTestId(/^viz-line-band-rule-rain-still-/) as unknown as Node[];
+    expect(still).toHaveLength(2);
+    still.forEach((ring, i) => {
+      const point = rainPoint(17, i, AREA);
+      expect(value(ring, 'cx')).toBe(point.x);
+      expect(value(ring, 'cy')).toBe(point.y);
+      expect(value(ring, 'strokeWidth')).toBe(presence === 'plate' ? 2 : 1);
+      expect(value(ring, 'opacity')).toBe((presence === 'plate' ? PLATE_BACK_OPACITY_MAX : BACK_OPACITY_MAX) / 4);
+    });
   });
 
   test('`ripple` under reduced motion: two still rings at the lamp, faint', async () => {
