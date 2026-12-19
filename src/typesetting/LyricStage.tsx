@@ -965,7 +965,16 @@ export function LyricStage({
   const idleExitByFace = useMemo(() => (idleExit === null ? null : splitByFace(idleExit)), [idleExit]);
   // While the caption traces in it is drawn glyph by glyph from the head.
   const captionTraceFromMs = dropPlay?.captionTracing === true && drop !== null ? drop.headMs : null;
-  const caption = idle?.caption ?? null;
+  const caption = idle?.caption ?? (
+    interludeKeepsArea && area !== null && trackTitle !== null && trackArtist !== null
+      ? {
+          text: captionText({ title: trackTitle, artist: trackArtist }),
+          x: area.left,
+          y: area.captionBaseline,
+          sizePx: viewport.width * SIZE_RATIO.xs,
+        }
+      : null
+  );
   const captionTrace = useMemo(
     () =>
       caption !== null && captionTraceFromMs !== null && fonts !== null
@@ -1742,22 +1751,24 @@ export function LyricStage({
                   />
                 ))}
               </Group>
-              {idle.caption !== null ? (
-                <Rect
-                  x={idle.caption.x}
-                  y={
-                    idle.caption.y +
-                    idleSecondary(idle.caption.sizePx).getMetrics().ascent -
-                    CAPTION_RULE_GAP -
-                    CAPTION_RULE_HEIGHT
-                  }
-                  width={CAPTION_RULE_WIDTH}
-                  height={CAPTION_RULE_HEIGHT}
-                  color={accentNow}
-                  {...({ testID: 'idle-caption-rule' } as object)}
-                />
-              ) : null}
-              {idle.caption !== null && captionTrace !== null && captionTraceFromMs !== null ? (
+            </>
+          ) : null}
+          {caption !== null ? (
+            <>
+              <Rect
+                x={caption.x}
+                y={
+                  caption.y +
+                  idleSecondary(caption.sizePx).getMetrics().ascent -
+                  CAPTION_RULE_GAP -
+                  CAPTION_RULE_HEIGHT
+                }
+                width={CAPTION_RULE_WIDTH}
+                height={CAPTION_RULE_HEIGHT}
+                color={accentNow}
+                {...({ testID: 'idle-caption-rule' } as object)}
+              />
+              {captionTrace !== null && captionTraceFromMs !== null ? (
                 // The caption leads the first line after a drop: traced in
                 // from the head, glyph by glyph, then it stands as plain text.
                 <Group opacity={CAPTION_OPACITY}>
@@ -1774,17 +1785,17 @@ export function LyricStage({
                     testIDPrefix="idle-caption-glyph"
                   />
                 </Group>
-              ) : idle.caption !== null ? (
+              ) : (
                 <Text
-                  x={idle.caption.x}
-                  y={idle.caption.y}
-                  text={idle.caption.text}
-                  font={idleSecondary(idle.caption.sizePx)}
+                  x={caption.x}
+                  y={caption.y}
+                  text={caption.text}
+                  font={idleSecondary(caption.sizePx)}
                   color={inkNow}
                   opacity={CAPTION_OPACITY}
                   {...({ testID: 'idle-caption' } as object)}
                 />
-              ) : null}
+              )}
             </>
           ) : null}
         </Canvas>

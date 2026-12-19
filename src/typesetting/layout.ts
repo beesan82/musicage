@@ -7,13 +7,14 @@ import type { MicroGlyph } from './microType';
 //   <Text x y> puts it. `ascent` from GlyphMeasure is negative (above the baseline).
 // - The usable area is the print area (`printArea`, visual overhaul spec §3d) the
 //   caller passes in, less any room the line's ornament needs (Ornaments.tsx `lineArea`).
-// - Vertical: each glyph takes a square cell of its own `sizePx` and the cells stack
-//   downward from the top of the usable area. Column 1 is centred on the usable
+// - Vertical: each glyph takes a cell of its own `sizePx`, taller if its rotated
+//   advance exceeds the size. The cells stack downward from the top of the usable
+//   area. Column 1 is centred on the usable
 //   area's centre x; each further column sits `sizePx · 1.4` to the left. An upright glyph's
 //   origin is its left edge (column centre minus half its advance) on the baseline
 //   `ascent` below the cell top. A glyph with `rotateDeg: 90` is drawn by the renderer
 //   rotated 90° clockwise about its own origin, so its advance runs downward and its
-//   ascent points right: the origin sits at the cell top (centred on the advance) and
+//   ascent points right: the advance is centred within the cell's height and the origin
 //   is shifted so the ascent-plus-descent box straddles the column centre.
 // - Vertical punctuation (、。，．) stays upright (`rotateDeg: 0`) but its origin is
 //   shifted by (+0.5·sizePx, −0.5·sizePx) from the upright placement, so the mark
@@ -284,7 +285,7 @@ function layoutAtSize(
   const usableWidth = area.right - area.left;
   const vertical = direction.orientation === 'vertical';
   const slots = vertical
-    ? wrap(cells, (c) => c.sizePx, usableHeight)
+    ? wrap(cells, verticalCellHeight, usableHeight)
     : wrap(cells, (c) => c.advance, usableWidth);
   const columns = Math.max(...slots.map((s) => s.line)) + 1;
 
@@ -294,9 +295,10 @@ function layoutAtSize(
     for (const { cell, line, offset } of slots) {
       const centerX = (area.left + area.right) / 2 - line * sizePx * COLUMN_GAP;
       const cellTop = top + offset;
-      const { x, y, rotateDeg } = verticalOrigin(cell.char, cell, cell.sizePx, centerX, cellTop);
+      const height = verticalCellHeight(cell);
+      const { x, y, rotateDeg } = verticalOrigin(cell.char, cell, cell.sizePx, centerX, cellTop + (height - cell.sizePx) / 2);
       glyphs.push(place(cell, x, y, rotateDeg, line));
-      boxes.push({ x: centerX - cell.sizePx / 2, y: cellTop, width: cell.sizePx, height: cell.sizePx });
+      boxes.push({ x: centerX - cell.sizePx / 2, y: cellTop, width: cell.sizePx, height });
     }
   } else {
     const first = cells.find((c) => !c.space)!;
@@ -311,6 +313,11 @@ function layoutAtSize(
     }
   }
   return { glyphs, sizePx, bounds: union(boxes), columns };
+}
+
+/** The advance runs down the column for a rotated glyph. */
+function verticalCellHeight(cell: Cell): number {
+  return ROTATED_IN_VERTICAL.test(cell.char) ? Math.max(cell.sizePx, cell.advance) : cell.sizePx;
 }
 
 /**

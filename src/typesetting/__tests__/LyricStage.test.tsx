@@ -862,11 +862,15 @@ test('renders a still stage with reducedMotion', async () => {
   expect(getAllByTestId(/^glyph-/)).toHaveLength(4);
 });
 
-test('keeps the previous line as an exiting layer on a line change, then drops it', async () => {
+test.each([1280, 4000])('keeps the exiting line briefly after a %i ms line, then drops it', async (interval) => {
+  const texts = ['Haze', '霧の窓'];
+  const lines = [{ startMs: 0, text: texts[0]! }, { startMs: interval, text: texts[1]! }];
   const dropDirection: SongDirection = {
     ...direction,
     lines: direction.lines.map((line) => ({
       ...line,
+      orientation: 'horizontal' as const,
+      placement: 'center' as const,
       entrance: 'drop' as const,
       hold: 'still' as const,
     })),
@@ -876,7 +880,7 @@ test('keeps the previous line as an exiting layer on a line change, then drops i
       beatValues={beatValues}
       source={{
         kind: 'synced',
-        lines: toLines(TEXTS),
+        lines,
         direction: dropDirection,
         scheduled: { index, startedAtMs, isEmpty: false },
         track: null,
@@ -889,9 +893,8 @@ test('keeps the previous line as an exiting layer on a line change, then drops i
   expect(view.getAllByTestId(/^glyph-/)).toHaveLength(4);
   expect(view.queryAllByTestId(/^exit-glyph-/)).toHaveLength(0);
 
-  await view.rerender(inProvider(stageAt(1, 4000)));
-  // The new line ('走れ！', 3 glyphs) is current; the old line ('夜の底で',
-  // 4 glyphs) is on its way out underneath.
+  await view.rerender(inProvider(stageAt(1, interval)));
+  // Both lines share a placement. The outgoing English line is drawn under the incoming Japanese line.
   expect(view.getAllByTestId(/^glyph-/)).toHaveLength(3);
   expect(view.getAllByTestId(/^exit-glyph-/)).toHaveLength(4);
 
@@ -2561,6 +2564,20 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     });
     return { Back, life };
   };
+
+  test.each([-1, 1])('shows track information under a back pattern with no active line (index %i)', async (index) => {
+    const texts = ['霧がほどける', '', '青い窓を開ける'];
+    const source = { ...interludeOf(texts, index, 'ripple', true), track };
+    const view = await render(at(source));
+
+    expect(view.queryByTestId('idle-shadow')).toBeNull();
+    expect(view.getByTestId('pattern-line-band-rule-ripple')).toBeTruthy();
+    expect(view.getByTestId('idle-caption').props.text).toBe('架空の人 — 架空の歌');
+    expect(view.getByTestId('idle-caption-rule')).toBeTruthy();
+
+    await view.rerender(at({ ...withPattern(synced(texts, 2), 'ripple'), track }));
+    expect(view.queryByTestId('idle-caption')).toBeNull();
+  });
 
   test('between the synced song’s lines a back pattern stays, the same renderer, and the clock is not shown', async () => {
     const { Back, life } = counted();

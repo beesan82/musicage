@@ -42,6 +42,11 @@ test('keeps the previous object when the line is unchanged', () => {
   expect(scheduleLine(LINES, 1000, noBeat, 5000, prev0)).toBe(prev0);
 });
 
+test('a long gap between nonempty lines keeps the previous lyric active', () => {
+  const lines = [{ startMs: 0, text: '霧の窓' }, { startMs: 18_760, text: '灯がともる' }];
+  expect(scheduleLine(lines, 18_000, noBeat, 18_000, prev0)).toBe(prev0);
+});
+
 test('empty text line yields isEmpty true', () => {
   const s = scheduleLine(LINES, 2500, noBeat, 5000, prev0);
   expect(s).toEqual({ index: 1, startedAtMs: 5000, isEmpty: true });

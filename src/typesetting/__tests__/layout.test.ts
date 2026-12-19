@@ -57,6 +57,19 @@ test('vertical: a rotated glyph origin is centred on the column and starts at it
   expect(a.y).toBeCloseTo(TOP + M);
 });
 
+test('vertical: wide Latin ink has room within a mixed-script line', () => {
+  // Dela Gothic One's W has a 1.096em advance and ink from 0.040em to 1.056em.
+  const wideLatin: GlyphMeasure = (char, size) => ({
+    ...measure(char, size),
+    advance: size * (char === 'W' ? 1.096 : char === ' ' ? 0.2 : 1),
+  });
+  const l = layoutLine('霧 WW', { ...base, font: 'gothic-heavy' }, vp, wideLatin, AREA, { micro: true });
+  const [, first, second] = l.glyphs;
+  expect(first!.rotateDeg).toBe(90);
+  expect(second!.y + second!.sizePx * 0.04).toBeGreaterThanOrEqual(first!.y + first!.sizePx * 1.056);
+  expect(l.bounds.y + l.bounds.height).toBeGreaterThanOrEqual(second!.y + second!.sizePx * 1.096);
+});
+
 test('vertical: 、。，． stay upright and move to the upper right of their cell', () => {
   const l = layoutLine('雨、鼓動', base, vp, measure, AREA);
   const comma = l.glyphs[1]!;
