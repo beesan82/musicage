@@ -12,6 +12,10 @@ import { scrollRevealEdge, scrollRodPosition, toDotOpacity, underLiftFrame, unde
 import { vizReading } from '../visualizer/discipline';
 import { lanternEnvelope, lanternLight } from '../visualizer/patterns/lantern';
 import { landscapeContour, landscapeRockOpacity } from '../visualizer/patterns/landscape';
+import { shadowOpacity } from '../visualizer/patterns/shadow';
+import { suminagashiDrift } from '../visualizer/patterns/suminagashi';
+import { moireOffset } from '../visualizer/patterns/moire';
+import { squeezeBandAt, squeezeGaps, squeezePositions } from '../visualizer/patterns/squeeze';
 import { rainShape } from '../visualizer/patterns/rain';
 import { rippleFlashOpacity, rippleOpacity } from '../visualizer/patterns/ripple';
 import {
@@ -152,6 +156,15 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
     ['lanternEnvelope', () => onUiRuntime(lanternEnvelope)(0.2, lanternInput, 16),
       () => lanternEnvelope(0.2, lanternInput, 16)],
     ['rainShape', () => onUiRuntime(rainShape)(250), () => rainShape(250)],
+    ['moireOffset', () => onUiRuntime(moireOffset)(3000, 3250, 500), () => moireOffset(3000, 3250, 500)],
+    ['shadowOpacity', () => onUiRuntime(shadowOpacity)(0.7, 0.46), () => shadowOpacity(0.7, 0.46)],
+    ['suminagashiDrift', () => onUiRuntime(suminagashiDrift)(0.7, 5000), () => suminagashiDrift(0.7, 5000)],
+    ['suminagashiDrift (still)', () => onUiRuntime(suminagashiDrift)(0.7), () => suminagashiDrift(0.7)],
+    ['moireOffset (still)', () => onUiRuntime(moireOffset)(), () => moireOffset()],
+    ['squeezeBandAt', () => onUiRuntime(squeezeBandAt)(1200, 1500, 500), () => squeezeBandAt(1200, 1500, 500)],
+    ['squeezeGaps', () => onUiRuntime(squeezeGaps)(640), () => squeezeGaps(640)],
+    ['squeezePositions', () => onUiRuntime(squeezePositions)(640, 0.5), () => squeezePositions(640, 0.5)],
+    ['squeezePositions (still)', () => onUiRuntime(squeezePositions)(640), () => squeezePositions(640)],
     // `stipple` (2026-12-09): StipplePattern's frame (no reach, no kime, as without a link) and its rows' mappers.
     [
       'stippleFrame (a beat, no link)',

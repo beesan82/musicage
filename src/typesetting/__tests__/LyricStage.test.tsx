@@ -521,7 +521,7 @@ describe('context lines beside the line on stage (visual overhaul spec §3c.3)',
   });
 
   test('beside a vertical column block: prev to its upper right, next to its lower left', async () => {
-    const songDirection = withLines({ orientation: 'vertical' });
+    const songDirection = withLines({ orientation: 'vertical', layout: 'plain' });
     const { bounds } = stageLayout(texts[1]!, songDirection.lines[1]!);
     const view = await renderStage({ source: synced(texts, 1, songDirection), beat, nowMonotonicMs: 100 });
     const prev = boxOf(view.getByTestId('context-prev') as unknown as Node);
@@ -716,17 +716,30 @@ describe('ornaments are printed marks, and everything keeps to the print area (v
     expect(outer.color.value).toBe(songDirection.palette.ink);
   });
 
-  test.each(['horizontal', 'vertical'] as const)('bouten prints ink dots inside the %s print area', async (orientation) => {
-    const song = withLines({ font: 'mincho', orientation, ornament: 'bouten', emphasis: [0, 2], placement: 'top-right' });
+  test.each([
+    ['horizontal', 'plain', [0, 2]],
+    ['vertical', 'plain', [0, 2]],
+    ['vertical', 'half-vertical', [0, 11]],
+  ] as const)('bouten prints ink dots inside the %s print area (%s)', async (orientation, layout, emphasis) => {
+    const song = withLines({
+      font: 'mincho', orientation, layout, ornament: 'bouten', emphasis: [...emphasis], placement: 'top-right',
+    });
+    if (layout === 'half-vertical') {
+      const glyphs = stageLayout(texts[1]!, song.lines[1]!).glyphs;
+      expect(glyphs.find(glyph => glyph.index === emphasis[0])?.orientation).toBe('horizontal');
+      expect(glyphs.find(glyph => glyph.index === emphasis[1])?.orientation).toBe('vertical');
+    }
     const view = await stageWith(song);
     const group = props(view, 'ornament-bouten');
     expect(group.color.value).toBe(song.palette.ink);
     expect(group.opacity).toBe(0.8);
     expect(view.queryByTestId('bouten-1')).toBeNull();
-    for (const index of [0, 2]) {
+    for (const index of emphasis) {
       const { cx, cy, r } = props(view, `bouten-${index}`);
       expect(cy - r).toBeGreaterThanOrEqual(STAGE_AREA.top);
+      expect(cx - r).toBeGreaterThanOrEqual(STAGE_AREA.left);
       expect(cx + r).toBeLessThanOrEqual(STAGE_AREA.right);
+      expect(cy + r).toBeLessThanOrEqual(STAGE_AREA.bottom);
     }
   });
 
@@ -2768,6 +2781,29 @@ describe('the build 15c line parts on stage (design spec §9.2)', () => {
       expect(rule.props.width).toBe(1);
       expect(rule.props.x).toBeCloseTo(bounds.x + bounds.width);
     }
+  });
+
+  test.each(['vertical', 'horizontal'] as const)('under-grow only draws on fitting lines (%s)', async orientation => {
+    const song = withLine({ entrance: 'cut', orientation, hold: 'under-grow' });
+    const view = await render(stageAt(song, 0, 100));
+    expect(view.queryAllByTestId('under-grow-rule')).toHaveLength(orientation === 'horizontal' ? 1 : 0);
+    await view.rerender(stageAt(withLine({ ...song.lines[0], ornament: 'rule' }), 0, 100));
+    expect(view.queryByTestId('under-grow-rule')).toBeNull();
+  });
+
+  test('under-lift keeps one rule through growth and hands it to under-sink', async () => {
+    const now = jest.spyOn(performance, 'now').mockReturnValue(100);
+    const song = withLine({ orientation: 'horizontal', entrance: 'under-lift', hold: 'under-grow', exit: 'under-sink' });
+    const view = await render(stageAt(song, 0, 100));
+    expect(view.getAllByTestId('under-lift-rule')).toHaveLength(1);
+    expect(view.queryByTestId('under-grow-rule')).toBeNull();
+    now.mockReturnValue(2000);
+    await act(async () => { jest.advanceTimersByTime(1900); });
+    expect(view.getAllByTestId('under-lift-rule')).toHaveLength(1);
+    now.mockReturnValue(4100);
+    await view.rerender(stageAt(song, 1, 4100));
+    expect(view.getAllByTestId('under-sink-rule')).toHaveLength(1);
+    now.mockRestore();
   });
 
   test('kakejiku under reduced motion: the line stands revealed, with no rod', async () => {

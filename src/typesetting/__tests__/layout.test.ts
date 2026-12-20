@@ -1,6 +1,8 @@
+import { colophonLayout, proofSlashes, seigaihaLayout, withLineParts } from '../lineParts';
 import type { LineDirection } from '../../direction/types';
 import { layoutLine, printArea, ROTATED_IN_VERTICAL, SIZE_RATIO } from '../layout';
 import type { GlyphMeasure } from '../layout';
+import { glowAmount, glowRadiusPx } from '../surgeColors';
 
 const vp = { width: 390, height: 844, insetTop: 59, insetBottom: 34 };
 const measure: GlyphMeasure = (_ch, size) => ({ advance: size, ascent: -size * 0.88, descent: size * 0.12 });
@@ -288,5 +290,142 @@ describe('placement (design spec §4, 2026-11-11 evening)', () => {
         }
       }
     }
+  });
+});
+
+describe('key-split', () => {
+  const text = '霧の鋼の灯';
+  const split: LineDirection = { ...base, layout: 'key-split', emphasis: [2, 4], placement: 'center' };
+
+  test.each(['vertical', 'horizontal'] as const)('%s aligns the single large glyph and measures the full block', (orientation) => {
+    const layout = layoutLine(text, { ...split, orientation }, vp, measure, AREA, { micro: true });
+    expect(layout.columns).toBe(1);
+    const flank = vp.width * SIZE_RATIO.s;
+    const xl = vp.width * SIZE_RATIO.xl;
+    expect(layout.glyphs.map(g => g.sizePx)).toEqual([flank, flank, xl, flank, flank]);
+    expect(layout.glyphs.filter(g => g.emphasized).map(g => g.index)).toEqual([2]);
+    for (const g of layout.glyphs) {
+      if (orientation === 'vertical') expect(g.x + g.sizePx / 2).toBeCloseTo(195);
+      else expect(g.y).toBeCloseTo(layout.glyphs[2]!.y);
+    }
+    const { x, y, width, height } = layout.bounds;
+    expect(width).toBeCloseTo(orientation === 'vertical' ? xl : xl + 2 * flank + 2 * flank * 0.9);
+    expect(height).toBeCloseTo(orientation === 'vertical' ? xl + 2 * flank + 2 * flank * 0.9 : xl);
+    expect(x).toBeGreaterThanOrEqual(AREA.left);
+    expect(y).toBeGreaterThanOrEqual(AREA.top);
+    expect(x + width).toBeLessThanOrEqual(AREA.right);
+    expect(y + height).toBeLessThanOrEqual(AREA.bottom);
+  });
+
+  test('the measured font box, including a shifted vertical mark, is inside the cutout bounds', () => {
+    const layout = layoutLine('あ鋼、灯', { ...split, emphasis: [1] }, vp, measure, AREA);
+    for (const g of layout.glyphs) {
+      const { advance, ascent, descent } = measure(g.char, g.sizePx);
+      expect(layout.bounds.x).toBeLessThanOrEqual(g.x + 1e-6);
+      expect(layout.bounds.x + layout.bounds.width).toBeGreaterThanOrEqual(g.x + advance - 1e-6);
+      expect(layout.bounds.y).toBeLessThanOrEqual(g.y + ascent + 1e-6);
+      expect(layout.bounds.y + layout.bounds.height).toBeGreaterThanOrEqual(g.y + descent - 1e-6);
+    }
+  });
+
+  test('omitted layout, plain, and an ineligible half-vertical layout give the same result', () => {
+    for (const orientation of ['horizontal', 'vertical'] as const) {
+      for (const micro of [false, true]) {
+        const plain = { ...base, orientation, emphasis: [2, 4], placement: 'center' as const };
+        const old = layoutLine(text, plain, vp, measure, AREA, { micro });
+        expect(layoutLine(text, { ...plain, layout: 'plain' }, vp, measure, AREA, { micro })).toEqual(old);
+        expect(layoutLine(text, { ...plain, layout: 'half-vertical' }, vp, measure, AREA, { micro })).toEqual(old);
+      }
+    }
+  });
+
+  test('falls back to the same plain layout when the measured line wraps or its cross-axis overflows', () => {
+    const d = { ...split, orientation: 'horizontal' as const };
+    const options = { micro: true };
+    for (const area of [{ ...AREA, right: AREA.left + 100 }, { ...AREA, bottom: AREA.top + 50 }]) {
+      expect(layoutLine(text, d, vp, measure, area, options)).toEqual(
+        layoutLine(text, { ...d, layout: 'plain' }, vp, measure, area, options),
+      );
+    }
+  });
+
+  test('the full-strength glow twin fits within the existing xl emphasized glyph envelope', () => {
+    const large = layoutLine(text, { ...split, size: 'l' }, vp, measure, AREA);
+    const xl = layoutLine(text, { ...base, size: 'xl', emphasis: [2] }, vp, measure, AREA);
+    const key = large.glyphs.find(g => g.emphasized)!;
+    const existing = xl.glyphs.find(g => g.emphasized)!;
+    const blur = glowRadiusPx(glowAmount(1, 1, 1));
+    // The twin uses the same scaled font and fixed 8px blur as the original.
+    // One blur radius on each side gives a nominal width of 390 * .16 + 2 * 8 = 78.4 px.
+    const glowSpan = (size: number) => measure(key.char, size).advance + 2 * blur;
+    expect(blur).toBe(8);
+    expect(glowSpan(key.sizePx)).toBeCloseTo(78.4);
+    expect(glowSpan(key.sizePx)).toBeLessThanOrEqual(glowSpan(existing.sizePx));
+  });
+});
+
+
+describe('half-vertical', () => {
+  const direction = { ...base, layout: 'half-vertical', hold: 'breathe', placement: 'top-right' } as const;
+  const text = '青い雲、Aな舟影';
+
+  test('folds at the separator, with one baseline, upright cells, and independently spaced runs', () => {
+    const layout = layoutLine(text, direction, vp, measure, AREA);
+    const { glyphs, bounds } = withLineParts(layout, direction, AREA);
+    expect(glyphs.map(g => g.char).join('')).toBe(text);
+    expect(glyphs.slice(0, 4).map(g => g.y)).toEqual(Array(4).fill(glyphs[0]!.y));
+    expect(glyphs[4]!.rotateDeg).toBe(90);
+    expect(glyphs[5]!.x).toBeCloseTo(glyphs[3]!.x);
+    expect(glyphs[5]!.y).toBeGreaterThan(glyphs[4]!.y);
+    expect(glyphs[0]!.part).toMatchObject({ emX: expect.closeTo(-1.5 * M), emY: 0 });
+    expect(glyphs[4]!.part).toMatchObject({ emX: 0, emY: expect.closeTo(-1.5 * M) });
+    expect(bounds.width).toBeCloseTo(4 * M);
+    expect(bounds.height).toBeCloseTo(5.3 * M);
+    const [slash] = proofSlashes(glyphs, true, measure);
+    expect(slash!.from.y).toBeGreaterThan(bounds.y);
+    expect(slash!.from.y).toBeLessThan(glyphs[0]!.y);
+  });
+
+  test('preserves text indices and contains the measured ink of a mixed run', () => {
+    const fitted = layoutLine('青い雲 A。「舟影」', direction, vp, measure, AREA, { micro: true });
+    expect(fitted.glyphs.map(g => g.index)).toEqual([0, 1, 2, 4, 5, 6, 7, 8, 9]);
+    expect(fitted.glyphs.map(g => g.orientation)).toContain('horizontal');
+    expect(fitted.glyphs.map(g => g.orientation)).toContain('vertical');
+    const { x, y, width, height } = fitted.bounds;
+    for (const g of fitted.glyphs) {
+      const metrics = measure(g.char, g.sizePx);
+      const turned = g.rotateDeg === 90;
+      const left = turned ? g.x - metrics.descent : g.x;
+      const right = turned ? g.x - metrics.ascent : g.x + metrics.advance;
+      const top = turned ? g.y : g.y + metrics.ascent;
+      const bottom = turned ? g.y + metrics.advance : g.y + metrics.descent;
+      expect(left).toBeGreaterThanOrEqual(x - 1e-6);
+      expect(right).toBeLessThanOrEqual(x + width + 1e-6);
+      expect(top).toBeGreaterThanOrEqual(y - 1e-6);
+      expect(bottom).toBeLessThanOrEqual(y + height + 1e-6);
+    }
+  });
+
+  test('uses the plain layout if the fold is missing or does not fit', () => {
+    for (const [line, area] of [
+      ['あいうえおかきく', AREA],
+      [text, { ...AREA, right: AREA.left + 3 * M }],
+      [text, { ...AREA, bottom: AREA.top + 4 * M }],
+    ] as const) {
+      expect(layoutLine(line, direction, vp, measure, area)).toEqual(
+        layoutLine(line, { ...direction, layout: 'plain' }, vp, measure, area),
+      );
+    }
+  });
+
+  test('corner ornaments check the entire rectangle, including the empty lower left', () => {
+    const area = { ...AREA, right: AREA.left + 130, bottom: AREA.top + 170 };
+    const { bounds } = layoutLine(text, direction, vp, measure, area);
+    const empty = { ...bounds, width: 0, height: 0 };
+    const colophon = (box: typeof bounds) => colophonLayout(['架空'], box, area, direction.placement, 16, measure);
+    expect(colophon(empty)).not.toBeNull();
+    expect(colophon(bounds)).toBeNull();
+    expect(seigaihaLayout(empty, area, direction.placement)).not.toBeNull();
+    expect(seigaihaLayout(bounds, area, direction.placement)).toBeNull();
   });
 });

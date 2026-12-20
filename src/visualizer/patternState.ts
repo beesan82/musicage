@@ -100,6 +100,8 @@ export interface PatternState {
   ripple: RippleState;
   rain: RippleState & { nextIndex: SharedValue<number> };
   lantern: { clock: SharedValue<number>; envelope: SharedValue<number> };
+  suminagashiClock: SharedValue<number>;
+  shadowEnvelope: SharedValue<number>;
   landscape: LandscapeState;
   ring: RingState;
   tatewaku: TatewakuState;
@@ -126,6 +128,8 @@ export function usePatternState(): PatternState {
   const rainIndex = useSharedValue(0);
   const lanternClock = useSharedValue(0);
   const lanternEnvelope = useSharedValue(0);
+  const suminagashiClock = useSharedValue(0);
+  const shadowEnvelope = useSharedValue(0);
   const rippleClock = useSharedValue(0);
   const rippleRings = useSharedValue<number[]>(emptyRings());
   const rippleOnset = useSharedValue(0);
@@ -177,6 +181,8 @@ export function usePatternState(): PatternState {
         nextIndex: rainIndex,
       },
       lantern: { clock: lanternClock, envelope: lanternEnvelope },
+      suminagashiClock,
+      shadowEnvelope,
       ripple: {
         clock: rippleClock,
         rings: rippleRings,
@@ -234,6 +240,8 @@ export function usePatternState(): PatternState {
       landKime,
       lanternClock,
       lanternEnvelope,
+      suminagashiClock,
+      shadowEnvelope,
       rainClock, rainRings, rainOnset, rainKick, rainKime, rainIndex,
       rippleKime,
       ringKime,

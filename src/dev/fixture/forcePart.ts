@@ -29,9 +29,10 @@ export type ForcedPart =
   | { slot: 'hold'; part: Hold }
   | { slot: 'exit'; part: Exclude<LineExit, 'auto'> }
   | { slot: 'ornament'; part: Exclude<Ornament, 'none'> }
+  | { slot: 'layout'; part: 'key-split' | 'half-vertical' }
   | { slot: 'camera'; part: Exclude<Camera, 'none'> };
 
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan'];
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan', 'under-grow'];
 const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = [
   'rule',
   'frame',
@@ -50,6 +51,8 @@ export const FORCEABLE_PARTS: readonly ForcedPart[] = [
   ...HOLDS.map((part): ForcedPart => ({ slot: 'hold', part })),
   ...NAMED_EXITS.map((part): ForcedPart => ({ slot: 'exit', part })),
   ...ORNAMENTS.map((part): ForcedPart => ({ slot: 'ornament', part })),
+  { slot: 'layout', part: 'key-split' },
+  { slot: 'layout', part: 'half-vertical' },
   { slot: 'camera', part: 'beat-breath' },
 ];
 
@@ -58,6 +61,7 @@ const SLOT_MARK: Record<ForcedPart['slot'], string> = {
   hold: 'H',
   exit: 'X',
   ornament: 'O',
+  layout: 'L',
   camera: 'C',
 };
 
@@ -91,6 +95,8 @@ function apply(line: LineDirection, forced: ForcedPart): LineDirection {
       if ((forced.part === 'colophon' || forced.part === 'seigaiha') && next.ruby !== undefined) delete next.ruby;
       return next;
     }
+    case 'layout':
+      return { ...line, layout: forced.part };
     case 'camera':
       return { ...line, camera: forced.part };
   }

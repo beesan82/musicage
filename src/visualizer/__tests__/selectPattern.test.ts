@@ -149,14 +149,18 @@ describe('every row and every pattern is reachable from realistic summaries (des
 
   test('each row of the table is the first match for some realistic summary', () => {
     const rows = new Set(grid.map((s) => PATTERN_TABLE.findIndex((row) => row.when(quantize(s)))));
-    expect([...rows].sort()).toEqual(PATTERN_TABLE.map((_, i) => i));
+    expect([...rows].sort((a, b) => a - b)).toEqual(PATTERN_TABLE.map((_, i) => i));
   });
 
-  test('each pattern but `bars` is chosen for some realistic summary and seed; `bars` for none (rules v6)', () => {
+  test('each pattern but `bars` is chosen for some realistic summary and seed; `bars` for none (rules v7)', () => {
     const chosen = new Set<string>();
     for (const s of grid) for (const seed of SEEDS) chosen.add(choosePattern(s, seed));
     expect(chosen.has('rain')).toBe(true);
     expect(chosen.has('lantern')).toBe(true);
+    expect(chosen.has('squeeze')).toBe(true);
+    expect(chosen.has('moire')).toBe(true);
+    expect(chosen.has('suminagashi')).toBe(true);
+    expect(chosen.has('shadow')).toBe(true);
     expect([...chosen].sort()).toEqual(VISUALIZER_KEYS.filter((k) => k !== 'bars').sort());
   });
 
@@ -255,8 +259,8 @@ describe('every possible combination of classes (rules v4, the bias fix of 2026-
     expect(new Set(SEEDS.map(fallbackPattern))).toEqual(new Set(last));
   });
 
-  test('the rules are version 6', () => {
-    expect(PATTERN_RULES_VERSION).toBe(6);
+  test('the rules are version 7', () => {
+    expect(PATTERN_RULES_VERSION).toBe(7);
   });
 });
 
@@ -270,7 +274,7 @@ describe('the table (design spec §9.1), first matching row', () => {
     // Rewritten for build 15b step 2: `tatewaku` in `curtain`'s place (rules version 3).
     ['a loose beat', LOOSE, ['wave', 'tatewaku']],
     // Rules version 4: no `bars` in the last row.
-    ['everything else', PLAIN, ['ring', 'ripple', 'wave', 'bars-bold']],
+    ['everything else', PLAIN, ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze']],
   ] as const)('%s', (_name, s, candidates) => {
     expect(patternCandidates(quantize(s))).toEqual(candidates);
   });
@@ -284,9 +288,30 @@ describe('the table (design spec §9.1), first matching row', () => {
     expect(patternCandidates(quantize({ ...FAST_LOUD_STEADY, bpm: 120 }))).not.toContain('landscape');
   });
 
+  test('moire shares only the quiet, balanced, steady mid-tempo row', () => {
+    const calm = { ...SLOW_QUIET, bpm: 110, bpmSpread: 0.01, confidence: 0.8 };
+    expect(patternCandidates(quantize(calm))).toEqual(['ring', 'ripple', 'wave', 'bars-bold', 'squeeze', 'moire']);
+    for (const seed of ['架空の人/架空の歌', '架空の組/架空の小品']) {
+      expect(choosePattern(calm, seed)).toBe(choosePattern({ ...calm }, seed));
+    }
+    expect(patternCandidates(quantize({ ...calm, confidence: 0.45 }))).toEqual(
+      ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze'],
+    );
+  });
+
   test('slow and quiet: a slow, quiet song with a steady beat gets the tatewaku row', () => {
     const steadySlow = { ...SLOW_QUIET, bpmSpread: 0.01, confidence: 0.8 };
     expect(patternCandidates(quantize(steadySlow))).toEqual(['tatewaku', 'wave', 'rain']);
+  });
+
+  test('a slow, quiet, bass-led song with a loose beat shares its row with suminagashi', () => {
+    const heavy = { ...SLOW_QUIET, low: ear(-49), mid: ear(-55), high: ear(-66), confidence: 0.2 };
+    expect(patternCandidates(quantize(heavy))).toEqual(['wave', 'tatewaku', 'suminagashi']);
+    expect(patternCandidates(quantize({ ...heavy, energy: ear(-52) }))).toEqual(['wave', 'tatewaku']);
+    expect(patternCandidates(quantize({ ...heavy, low: heavy.mid }))).toEqual(['wave', 'tatewaku']);
+    expect(new Set(Array.from({ length: 24 }, (_, i) => choosePattern(heavy, `架空の人/架空の歌${i}`)))).toEqual(
+      new Set(['wave', 'tatewaku', 'suminagashi']),
+    );
   });
 
   test('a slow, quiet and bass-led song with a fair beat shares the quiet row with lantern', () => {
@@ -295,12 +320,32 @@ describe('the table (design spec §9.1), first matching row', () => {
     expect(patternCandidates(quantize({ ...warm, confidence: 0.8, bpmSpread: 0.01 }))).toEqual(['ripple', 'bars-bold']);
   });
 
-  test('`curtain` and `bars` are in no row; `tatewaku` and `ring` are in three (rules v6)', () => {
+  test('shadow shares the fallback candidates only for bass-led, moderately energetic mid-tempo songs with a fair beat', () => {
+    const open = {
+      ...SLOW_QUIET, bpm: 110, energy: ear(-52), low: ear(-49), mid: ear(-55), high: ear(-66),
+      confidence: 0.45, bpmSpread: 0.05,
+    };
+    expect(patternCandidates(quantize(open))).toEqual(['ring', 'ripple', 'wave', 'bars-bold', 'squeeze', 'shadow']);
+    expect(patternCandidates(quantize({ ...open, bpm: 80, energy: ear(-62) }))).toContain('lantern');
+    expect(patternCandidates(quantize({ ...open, bpm: 140, confidence: 0.8, bpmSpread: 0.01 }))).toContain('landscape');
+    for (const other of [
+      { ...open, bpm: 140 }, { ...open, bpm: 80 }, { ...open, energy: ear(-62) },
+      { ...open, energy: ear(-44) }, { ...open, low: open.mid },
+      { ...open, confidence: 0.2 }, { ...open, confidence: 0.8, bpmSpread: 0.01 },
+    ]) {
+      expect(patternCandidates(quantize(other))).not.toContain('shadow');
+    }
+    for (const seed of ['架空の人/架空の歌', '架空の組/架空の小品']) {
+      expect(choosePattern(open, seed)).toBe(choosePattern({ ...open }, seed));
+    }
+  });
+
+  test('`curtain` and `bars` are in no row; `tatewaku` is in four and `ring` in five (rules v7)', () => {
     const rowsWith = (key: string) => PATTERN_TABLE.filter((row) => (row.candidates as readonly string[]).includes(key)).length;
     expect(rowsWith('curtain')).toBe(0);
     expect(rowsWith('bars')).toBe(0);
-    expect(rowsWith('tatewaku')).toBe(3);
-    expect(rowsWith('ring')).toBe(3);
+    expect(rowsWith('tatewaku')).toBe(4);
+    expect(rowsWith('ring')).toBe(5);
   });
 
   test('every candidate is a known pattern', () => {

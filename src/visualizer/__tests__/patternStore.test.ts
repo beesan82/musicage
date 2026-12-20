@@ -39,11 +39,12 @@ describe('the stored patterns hold the keys and the rules’ version only (desig
     expect(JSON.parse(text)).toEqual({ version: V, patterns: { 'shazam-1': 'ripple', 'shazam-2': 'bars-bold' } });
   });
 
-  // Adding lantern invalidates choices stored under version 5 as well.
-  test('the selection rules are version 6 after splitting the quiet row', () => {
-    expect(V).toBe(6);
+  test('the selection rules are version 7 after adding squeeze to the last row', () => {
+    expect(V).toBe(7);
     expect(parsePatternEntries('{"version":4,"patterns":{"a":"wave"}}')).toEqual({});
     expect(parsePatternEntries('{"version":5,"patterns":{"a":"rain"}}')).toEqual({});
+    expect(parsePatternEntries('{"version":6,"patterns":{"a":"lantern"}}')).toEqual({});
+    expect(parsePatternEntries(`{"version":${V},"patterns":{"a":"squeeze"}}`)).toEqual({ a: 'squeeze' });
     expect(parsePatternEntries(`{"version":${V},"patterns":{"a":"lantern"}}`)).toEqual({ a: 'lantern' });
   });
 
@@ -61,8 +62,10 @@ describe('the stored patterns hold the keys and the rules’ version only (desig
     expect(parsePatternEntries('{"version":"2","patterns":{"a":"wave"}}')).toEqual({});
     expect(parsePatternEntries(`{"version":${V},"patterns":{"a":"wave"}}`)).toEqual({ a: 'wave' });
     // Explicit versions round-trip, and only under their own version.
-    expect(parsePatternEntries(serializePatternEntries({ a: 'ring' }, 7), 7)).toEqual({ a: 'ring' });
-    expect(parsePatternEntries(serializePatternEntries({ a: 'ring' }, 7))).toEqual({});
+    const otherVersion = V + 1;
+    const otherFile = serializePatternEntries({ a: 'ring' }, otherVersion);
+    expect(parsePatternEntries(otherFile, otherVersion)).toEqual({ a: 'ring' });
+    expect(parsePatternEntries(otherFile)).toEqual({});
   });
 
   test('after the rules change, a remembered song is observed again and stored under the new version', async () => {

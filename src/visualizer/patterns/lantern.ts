@@ -54,16 +54,20 @@ export function lanternEnvelope(current: number, input: LanternInput, dtMs: numb
 }
 
 /** Upper bound each annulus by its inner alpha, assuming white on black. */
-export function lanternBudget(presence: VisualizerPresence = 'standard'): VisualizerBudget {
-  const { maxRadius, maxOpacity } = lanternLook(presence);
+export function lanternWeightedArea(radius: number): number {
   let weightedArea = 0;
   for (let i = 1; i < STOPS.length; i += 1) {
     const inner = STOPS[i - 1]!;
     const outer = STOPS[i]!;
     weightedArea += (outer.position ** 2 - inner.position ** 2) * inner.alpha;
   }
+  return Math.PI * radius ** 2 * weightedArea;
+}
+
+export function lanternBudget(presence: VisualizerPresence = 'standard'): VisualizerBudget {
+  const { maxRadius, maxOpacity } = lanternLook(presence);
   return {
-    steadyInk: Math.PI * maxRadius ** 2 * maxOpacity * weightedArea,
+    steadyInk: lanternWeightedArea(maxRadius) * maxOpacity,
     flashArea: 0,
     flashInk: 0,
   };

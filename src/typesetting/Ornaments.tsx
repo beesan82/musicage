@@ -83,16 +83,21 @@ export function ornamentReach(
 /** The print area less an ornament's reach: where the line and its context lines go. */
 export function lineArea(
   area: PrintArea,
-  direction: Pick<LineDirection, 'ornament' | 'orientation'>,
+  direction: Pick<LineDirection, 'ornament' | 'orientation' | 'layout'>,
   numeral: { ascent: number; descent: number },
   maxGlyphPx: number,
 ): PrintArea {
   const reach = ornamentReach(direction.ornament, direction.orientation, numeral, maxGlyphPx);
+  // A mixed line puts dots above its horizontal run and beside its vertical run.
+  const topReach = direction.ornament === 'bouten' &&
+    direction.orientation === 'vertical' && direction.layout === 'half-vertical'
+    ? reach.right
+    : reach.top;
   return {
     ...area,
     left: area.left + reach.left,
     right: area.right - reach.right,
-    top: area.top + reach.top,
+    top: area.top + topReach,
     bottom: area.bottom - reach.bottom,
   };
 }

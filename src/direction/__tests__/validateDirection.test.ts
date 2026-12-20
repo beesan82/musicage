@@ -290,3 +290,12 @@ describe('validateSongDirection', () => {
     });
   });
 });
+
+test('preserves the three layout values and rejects unknown values', () => {
+  const input = direction([line({ layout: 'plain' }), line({ layout: 'key-split' }), line({ layout: 'half-vertical' })]);
+  expect(validateSongDirection(input, TEXTS)).toEqual(input);
+  for (const layout of ['split', '', null, 1]) {
+    const invalid = { ...input, lines: [{ ...input.lines[0], layout }, ...input.lines.slice(1)] };
+    expect(validateSongDirection(invalid, TEXTS)).toBeNull();
+  }
+});

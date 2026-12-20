@@ -14,12 +14,20 @@ import { lanternBudget } from './patterns/lantern';
 import { LanternPattern } from './patterns/LanternPattern';
 import { landscapeBudget } from './patterns/landscape';
 import { LandscapePattern } from './patterns/LandscapePattern';
+import { moireBudget } from './patterns/moire';
+import { MoirePattern } from './patterns/MoirePattern';
 import { ringBudget } from './patterns/ring';
 import { RingPattern } from './patterns/RingPattern';
 import { rainBudget } from './patterns/rain';
 import { RainPattern } from './patterns/RainPattern';
 import { rippleBudget } from './patterns/ripple';
 import { RipplePattern } from './patterns/RipplePattern';
+import { shadowBudget } from './patterns/shadow';
+import { ShadowPattern } from './patterns/ShadowPattern';
+import { squeezeBudget } from './patterns/squeeze';
+import { SqueezePattern } from './patterns/SqueezePattern';
+import { suminagashiBudget } from './patterns/suminagashi';
+import { SuminagashiPattern } from './patterns/SuminagashiPattern';
 import { stippleBudget } from './patterns/stipple';
 import { StipplePattern } from './patterns/StipplePattern';
 import { tatewakuBudget } from './patterns/tatewaku';
@@ -45,6 +53,8 @@ export interface PatternRendererProps {
   area: PrintArea | null;
   /** Where a back pattern on the synced stage must not draw (the line and its clearance). */
   clearance: Box | null;
+  /** The type block casting the shadow, including the nameplate title. */
+  typeBounds?: Box | null;
   /**
    * The opacity StageVisualizer already puts on the pattern's group (0.6 for
    * a back pattern on the synced stage). Told, not to be applied again: a
@@ -141,6 +151,14 @@ export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRe
   rain: { Component: RainPattern, budget: rainBudget(), plateBudget: rainBudget('plate') },
   lantern: { Component: LanternPattern, budget: lanternBudget(), plateBudget: lanternBudget('plate') },
   ripple: { Component: RipplePattern, budget: rippleBudget(), plateBudget: rippleBudget('plate') },
+  suminagashi: {
+    Component: SuminagashiPattern,
+    budget: suminagashiBudget(),
+    plateBudget: suminagashiBudget('plate'),
+  },
+  moire: { Component: MoirePattern, budget: moireBudget(), plateBudget: moireBudget('plate') },
+  shadow: { Component: ShadowPattern, budget: shadowBudget(), plateBudget: shadowBudget('plate') },
+  squeeze: { Component: SqueezePattern, budget: squeezeBudget(), plateBudget: squeezeBudget('plate') },
   stipple: { Component: StipplePattern, budget: stippleBudget(), plateBudget: stippleBudget('plate') },
   tatewaku: {
     Component: TatewakuPattern,

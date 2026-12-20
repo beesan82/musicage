@@ -43,9 +43,13 @@ export const VISUALIZER_KEYS = [
   'rain',
   'lantern',
   'stipple',
+  'squeeze',
   'tatewaku',
   'ring',
   'landscape',
+  'moire',
+  'suminagashi',
+  'shadow',
 ] as const;
 
 export type VisualizerKey = (typeof VISUALIZER_KEYS)[number];
@@ -61,9 +65,13 @@ export const VISUALIZER_PLACE: Readonly<Record<VisualizerKey, VisualizerPlace>> 
   rain: 'back',
   lantern: 'back',
   stipple: 'back',
+  squeeze: 'back',
   tatewaku: 'back',
   ring: 'back',
   landscape: 'back',
+  moire: 'back',
+  suminagashi: 'back',
+  shadow: 'back',
 };
 
 /** The clock's pattern, and every song's until its own is chosen. */

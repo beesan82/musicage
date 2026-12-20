@@ -44,8 +44,13 @@ import type { VisualizerKey } from './patterns';
  * 5: share the slow, quiet row with rain; other rows retain their choices.
  * 6: split the slow, quiet row by balance; lantern takes the rain slot
  *    for bass-led songs here, leaving earlier rows and the fallback alone.
+ * 7: add squeeze as an equal candidate in the last row (2026-12-20).
+ *    Session 2 adds moire for quiet, steady, balanced mid-tempo songs.
+ *    Session 3 adds suminagashi for slow, quiet, bass-led songs with a loose beat.
+ *    Session 4 adds shadow for moderately energetic, bass-led mid-tempo songs with a fair beat.
+ *    Background-pattern sessions 2–4 share version 7; do not bump it again.
  */
-export const PATTERN_RULES_VERSION = 6;
+export const PATTERN_RULES_VERSION = 7;
 
 /** Sound the stage hears before it chooses, ms. */
 export const OBSERVE_AUDIBLE_MS = 8000;
@@ -182,6 +187,8 @@ export function quantize(summary: AcousticSummary): AcousticClass {
   return { tempo, energy, balance, stability };
 }
 
+const FALLBACK_CANDIDATES = ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze'] as const;
+
 /**
  * The first table (§9.1), top to bottom; the first row that matches gives the
  * candidates. The last row matches everything, so every summary has a row.
@@ -200,14 +207,26 @@ export const PATTERN_TABLE: readonly {
   { when: (c) => c.tempo === 'fast' && c.stability === 'steady', candidates: ['landscape', 'ring'] },
   { when: (c) => c.balance === 'low' && c.stability === 'steady', candidates: ['ripple', 'bars-bold'] },
   { when: (c) => c.balance === 'high', candidates: ['stipple', 'ring'] },
+  {
+    when: (c) => c.tempo === 'slow' && c.energy === 'low' && c.balance === 'low' && c.stability === 'loose',
+    candidates: ['wave', 'tatewaku', 'suminagashi'],
+  },
   { when: (c) => c.stability === 'loose', candidates: ['wave', 'tatewaku'] },
   {
     when: (c) => c.tempo === 'slow' && c.energy === 'low' && c.balance === 'low',
     candidates: ['tatewaku', 'wave', 'lantern'],
   },
   { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['tatewaku', 'wave', 'rain'] },
+  {
+    when: (c) => c.tempo === 'mid' && c.energy === 'low' && c.balance === 'even' && c.stability === 'steady',
+    candidates: [...FALLBACK_CANDIDATES, 'moire'],
+  },
+  {
+    when: (c) => c.tempo === 'mid' && c.energy === 'mid' && c.balance === 'low' && c.stability === 'fair',
+    candidates: [...FALLBACK_CANDIDATES, 'shadow'],
+  },
   // No `bars` (rules version 4): it is the stand-in before the choice, not a choice.
-  { when: () => true, candidates: ['ring', 'ripple', 'wave', 'bars-bold'] },
+  { when: () => true, candidates: FALLBACK_CANDIDATES },
 ];
 
 const pick = (candidates: readonly VisualizerKey[], seed: string): VisualizerKey =>

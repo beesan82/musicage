@@ -19,9 +19,9 @@ const STAGES: VisualizerStage[] = ['clock', 'nameplate', 'sheet', 'synced', 'int
 const all = () => true;
 
 describe('the patterns of the first set (design spec §9.1)', () => {
-  test('ten keys, `bars` first; foot and back as the spec’s table', () => {
+  test('twelve keys, `bars` first; foot and back as the spec’s table', () => {
     // Rewritten for build 15b step 2: `tatewaku` stands where `curtain` stood (design spec §9.1).
-    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'rain', 'lantern', 'stipple', 'tatewaku', 'ring', 'landscape']);
+    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow']);
     expect(DEFAULT_PATTERN).toBe('bars');
     const foot = VISUALIZER_KEYS.filter((k) => VISUALIZER_PLACE[k] === 'foot');
     expect(foot).toEqual(['bars', 'bars-bold', 'wave']);
@@ -170,7 +170,7 @@ describe('the nameplate’s stronger stage (design spec §9.6, 2026-12-05)', () 
   });
 
   // Every key but `stipple` drawn: the registry before 2026-12-09.
-  const withoutStipple = only(['bars', 'bars-bold', 'wave', 'ripple', 'tatewaku', 'ring', 'landscape']);
+  const withoutStipple = only(['bars', 'bars-bold', 'wave', 'ripple', 'tatewaku', 'ring', 'landscape', 'moire']);
 
   test('on the nameplate a pattern without a renderer is drawn as its stand-in; the request is kept', () => {
     expect(planStageVisualizer('nameplate', 'stipple', withoutStipple)).toMatchObject({
@@ -241,7 +241,7 @@ describe('the synced song between its lines (§9.4 decision 5, 2026-12-03)', () 
     expect(interludeShowsClock('bars', all)).toBe(true);
     expect(interludeShowsClock('bars-bold', all)).toBe(true);
     expect(interludeShowsClock('wave', all)).toBe(true);
-    for (const key of ['ripple', 'rain', 'lantern', 'stipple', 'tatewaku', 'ring', 'landscape'] as const) {
+    for (const key of ['ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow'] as const) {
       expect(interludeShowsClock(key, all)).toBe(false);
     }
     // A back pattern not drawn yet is drawn as `bars`, a foot pattern: the clock shows.

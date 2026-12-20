@@ -50,6 +50,7 @@ import {
   FurinSwing,
   FurinThreadMark,
   ScrollReveal,
+  UnderGrow,
   UnderLift,
   ProofDeleteMarks,
   SeigaihaMark,
@@ -59,6 +60,8 @@ import {
   colophonLayout,
   colophonRows,
   furinAngleDeg,
+  underGrowScale,
+  underLiftFrame,
   glyphCell,
   furinArea,
   furinPivot,
@@ -791,6 +794,13 @@ export function LyricStage({
       : (scheduled?.landsAtMs ?? null);
   const lineAnchorMs = lineLandsAtMs ?? lineStartedAtMs;
 
+  const underGrow = scene !== null && scene.direction.hold === 'under-grow';
+  const underGrowStartMs = useMemo(
+    () => scene === null || !underGrow ? null : lineAnchorMs +
+      entranceDurationMs(scene.direction.entrance, scene.layout.glyphs.length, beatValues.periodMs.value),
+    [beatValues, lineAnchorMs, scene, underGrow],
+  );
+
   // The leaving line: when the displayed scene changes, the previous scene is
   // kept for the length of its exit (derived from its entrance, capped at one
   // beat) so a line change is a handover in one tempo, not an instant swap.
@@ -804,14 +814,15 @@ export function LyricStage({
     durationMs: number;
     furinDeg: number;
     notanAtExitMs: number;
+    ruleAtExit?: number;
   } | null>(null);
-  const lastSceneRef = useRef<{ scene: LineScene; anchorMs: number } | null>(null);
+  const lastSceneRef = useRef<{ scene: LineScene; anchorMs: number; underGrowStartMs: number | null } | null>(null);
   // When the furin hold of the scene in `lastSceneRef` began (written by an
   // effect further down, after this one has read it for the leaving line).
   const lastFurinRef = useRef<{ key: string; startMs: number } | null>(null);
   useEffect(() => {
     const last = lastSceneRef.current;
-    lastSceneRef.current = scene === null ? null : { scene, anchorMs: lineAnchorMs };
+    lastSceneRef.current = scene === null ? null : { scene, anchorMs: lineAnchorMs, underGrowStartMs };
     if (last === null) return;
     const prev = last.scene;
     if (scene?.key === prev.key) return;
@@ -833,8 +844,15 @@ export function LyricStage({
     const startedAtMs = scheduled?.startedAtMs ?? performance.now();
     const furin = lastFurinRef.current;
     const furinDeg = furin !== null && furin.key === prev.key ? furinAngleDeg(startedAtMs - furin.startMs) : 0;
-    setExiting({ scene: prev, startedAtMs, durationMs: duration, furinDeg, notanAtExitMs: startedAtMs - last.anchorMs });
-  }, [scene, lineAnchorMs, beatValues, scheduled, reducedMotion]);
+    const elapsed = startedAtMs - last.anchorMs;
+    const ruleAtExit = last.underGrowStartMs === null || prev.direction.exit !== 'under-sink' ? undefined
+      : prev.direction.entrance === 'under-lift'
+        ? underLiftFrame(prev.layout.bounds, 'y', elapsed, true).ruleScale
+        : startedAtMs >= last.underGrowStartMs
+          ? underGrowScale(startedAtMs - last.underGrowStartMs)
+          : undefined;
+    setExiting({ scene: prev, startedAtMs, durationMs: duration, furinDeg, notanAtExitMs: elapsed, ruleAtExit });
+  }, [scene, lineAnchorMs, underGrowStartMs, beatValues, scheduled, reducedMotion]);
   useEffect(() => {
     if (exiting === null) return undefined;
     const id = setTimeout(
@@ -1293,7 +1311,9 @@ export function LyricStage({
   );
   // beat-breath: the camera over the type and its marks, about the lamp's
   // centre (where the lamp is headed: the line's own centre).
-  const cameraActive = isLyricLine && scene.direction.camera === 'beat-breath';
+  // The camera would scale the growing rule even after it reached full width.
+  const cameraActive = isLyricLine && scene.direction.camera === 'beat-breath' &&
+    !underGrow && exiting?.ruleAtExit === undefined;
   const cameraOrigin = useMemo(() => ({ x: focusX * width, y: focusY * height }), [focusX, focusY, height, width]);
 
   // kakejiku: the line on stage's own layers (its glow and its glyphs under
@@ -1332,11 +1352,12 @@ export function LyricStage({
     ) : scene !== null && entrance === 'under-lift' ? (
       <UnderLift
         key={scene.key}
+        grows={underGrow}
         axis={scene.direction.orientation === 'vertical' ? 'x' : 'y'}
         bounds={scene.layout.bounds}
         time={time}
         startMs={lineAnchorMs}
-        ink={inkNow}
+        ink={underGrow ? palette.ink : inkNow}
         reducedMotion={reducedMotion}
       >
         {layers}
@@ -1402,6 +1423,7 @@ export function LyricStage({
               row={vizRow}
               area={area}
               lineBounds={vizStage === 'synced' ? (scene?.layout.bounds ?? null) : null}
+              titleBounds={vizStage === 'nameplate' ? (scene?.layout.bounds ?? null) : null}
               holes={holes}
               lineKey={vizLineKey}
               kimeAtMs={vizKimeAtMs}
@@ -1471,7 +1493,8 @@ export function LyricStage({
                   time={time}
                   startMs={exiting.startedAtMs}
                   leavingMs={exiting.durationMs}
-                  ink={inkNow}
+                  ruleAtExit={exiting.ruleAtExit}
+                  ink={exiting.ruleAtExit === undefined ? inkNow : palette.ink}
                   reducedMotion={reducedMotion}
                 >
                   {leavingGlyphs}
@@ -1544,6 +1567,15 @@ export function LyricStage({
                   time={time}
                   startMs={lineAnchorMs}
                   ink={inkNow}
+                  reducedMotion={reducedMotion}
+                />
+              ) : null}
+              {underGrowStartMs !== null && entrance !== 'under-lift' ? (
+                <UnderGrow
+                  bounds={scene.layout.bounds}
+                  time={time}
+                  startMs={underGrowStartMs}
+                  ink={palette.ink}
                   reducedMotion={reducedMotion}
                 />
               ) : null}

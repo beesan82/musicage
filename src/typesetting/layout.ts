@@ -1,3 +1,4 @@
+import { halfVerticalIndex, keySplitIndex } from '../direction/lineTraits';
 import type { LineDirection, Placement, Size } from '../direction/types';
 import { microTypeset, PLAIN_GLYPH } from './microType';
 import type { MicroGlyph } from './microType';
@@ -77,6 +78,8 @@ export interface PlacedGlyph {
    * glyphs by it. Unset reads as 0.
    */
   line?: number;
+  /** The run's own orientation when a line mixes horizontal and vertical setting. */
+  orientation?: LineDirection['orientation'];
   /**
    * What the build 15c line parts need to know about this glyph (lineParts.ts
    * `withLineParts`): unset on every glyph that takes no part in them.
@@ -164,9 +167,19 @@ export function printArea(viewport: Viewport, captionAscent: number): PrintArea 
 
 const COLUMN_GAP = 1.4;
 const ROW_GAP = 1.3;
+const FOLD_GAP_EM = 0.3;
 const MAX_WRAPPED_LINES = 2;
 const SIZE_ORDER: Size[] = ['xs', 's', 'm', 'l', 'xl'];
 const EPSILON = 1e-6;
+
+/** Key-split (JIZURA tyKeySplit, reimplemented): two steps up, one step down. */
+export function keySplitSizes(size: Size): { key: Size; flank: Size } {
+  const step = SIZE_ORDER.indexOf(size);
+  return {
+    key: SIZE_ORDER[Math.min(step + 2, SIZE_ORDER.length - 1)]!,
+    flank: SIZE_ORDER[Math.max(0, step - 1)]!,
+  };
+}
 
 interface Cell {
   char: string;
@@ -220,11 +233,28 @@ export function layoutLine(
   const emphasis = new Set(direction.emphasis);
   const micro = options.micro === true ? microTypeset(chars, (i) => emphasis.has(i)) : null;
   let step = SIZE_ORDER.indexOf(direction.size);
+  const fold = direction.layout === 'half-vertical' ? halfVerticalIndex(chars, direction) : -1;
+  if (fold >= 0) {
+    const mixed = layoutAtSize(chars, direction, viewport, measure, area, step, micro, -1, fold);
+    const placed = placeBlock(mixed, direction.placement ?? 'center', area);
+    if (placed.columns === 2 && fitsArea(placed.bounds, area)) return placed;
+  }
+  const keyIndex = direction.layout === 'key-split' ? keySplitIndex(chars, direction) : -1;
+  if (keyIndex >= 0) {
+    const split = layoutAtSize(chars, direction, viewport, measure, area, step, micro, keyIndex);
+    const placed = placeBlock(split, direction.placement ?? 'center', area);
+    if (placed.columns === 1 && fitsArea(placed.bounds, area)) return placed;
+  }
   for (;;) {
     const layout = layoutAtSize(chars, direction, viewport, measure, area, step, micro);
     if (layout.columns <= MAX_WRAPPED_LINES || step === 0) return placeBlock(layout, direction.placement, area);
     step -= 1;
   }
+}
+
+function fitsArea({ x, y, width, height }: Box, area: PrintArea): boolean {
+  return x >= area.left - EPSILON && y >= area.top - EPSILON &&
+    x + width <= area.right + EPSILON && y + height <= area.bottom + EPSILON;
 }
 
 /**
@@ -259,14 +289,19 @@ function layoutAtSize(
   area: PrintArea,
   step: number,
   micro: MicroGlyph[] | null,
+  keyIndex = -1,
+  fold = -1,
 ): LineLayout {
   const sizePx = viewport.width * SIZE_RATIO[SIZE_ORDER[step]!];
   const emphasisPx = viewport.width * SIZE_RATIO[SIZE_ORDER[Math.min(step + 1, SIZE_ORDER.length - 1)]!];
   const emphasis = new Set(direction.emphasis);
+  const splitSizes = keyIndex >= 0 ? keySplitSizes(direction.size) : null;
   const cells = chars.map((char, index): Cell => {
-    const emphasized = emphasis.has(index);
+    const emphasized = splitSizes ? index === keyIndex : emphasis.has(index);
     const { scale, track, leadEm } = micro?.[index] ?? PLAIN_GLYPH;
-    const cellPx = emphasized ? emphasisPx : sizePx * scale;
+    const cellPx = splitSizes
+      ? viewport.width * SIZE_RATIO[emphasized ? splitSizes.key : splitSizes.flank]
+      : emphasized ? emphasisPx : sizePx * scale;
     return {
       char,
       index,
@@ -278,12 +313,51 @@ function layoutAtSize(
       ...measure(char, cellPx),
     };
   });
+  if (fold >= 0) return foldRuns(cells, fold, sizePx, measure, area);
+  return layoutCells(cells, direction.orientation === 'vertical', sizePx, measure, area, splitSizes !== null);
+}
+
+function foldRuns(cells: Cell[], fold: number, sizePx: number, measure: GlyphMeasure, area: PrintArea): LineLayout {
+  const head = layoutCells(cells.slice(0, fold), false, sizePx, measure, area, true);
+  const last = head.glyphs[head.glyphs.length - 1];
+  if (head.columns !== 1 || last === undefined) return { glyphs: [], sizePx, bounds: ZERO_BOUNDS, columns: 0 };
+
+  const centerX = last.x + cells[last.index]!.advance / 2;
+  // Leave room for the tail's first glyph to move towards the row during breathe.
+  const seamY = head.bounds.y + head.bounds.height + sizePx * FOLD_GAP_EM;
+  const halfWidth = (area.right - area.left) / 2;
+  const tail = layoutCells(cells.slice(fold), true, sizePx, measure, {
+    ...area, left: centerX - halfWidth, right: centerX + halfWidth, top: seamY,
+    bottom: seamY + (area.bottom - area.top),
+  }, true);
+  if (tail.columns !== 1) return { glyphs: [], sizePx, bounds: ZERO_BOUNDS, columns: 0 };
+
+  // Vertical punctuation can rise above its cell. Keep all tail ink below the row.
+  const dy = Math.max(0, seamY - tail.bounds.y);
+  return {
+    sizePx,
+    columns: 2,
+    glyphs: [
+      ...head.glyphs.map(g => ({ ...g, orientation: 'horizontal' as const })),
+      ...tail.glyphs.map(g => ({ ...g, orientation: 'vertical' as const, line: 1, y: g.y + dy })),
+    ],
+    bounds: union([head.bounds, { ...tail.bounds, y: tail.bounds.y + dy }]),
+  };
+}
+
+function layoutCells(
+  cells: Cell[],
+  vertical: boolean,
+  sizePx: number,
+  measure: GlyphMeasure,
+  area: PrintArea,
+  includeInk: boolean,
+): LineLayout {
   if (!cells.some((c) => !c.space)) return { glyphs: [], sizePx, bounds: ZERO_BOUNDS, columns: 0 };
 
   const top = area.top;
   const usableHeight = area.bottom - area.top;
   const usableWidth = area.right - area.left;
-  const vertical = direction.orientation === 'vertical';
   const slots = vertical
     ? wrap(cells, verticalCellHeight, usableHeight)
     : wrap(cells, (c) => c.advance, usableWidth);
@@ -299,6 +373,13 @@ function layoutAtSize(
       const { x, y, rotateDeg } = verticalOrigin(cell.char, cell, cell.sizePx, centerX, cellTop + (height - cell.sizePx) / 2);
       glyphs.push(place(cell, x, y, rotateDeg, line));
       boxes.push({ x: centerX - cell.sizePx / 2, y: cellTop, width: cell.sizePx, height });
+      // Shifted punctuation and rotated font boxes can extend past their cells.
+      if (includeInk) {
+        const fontHeight = cell.descent - cell.ascent;
+        boxes.push(rotateDeg === 90
+          ? { x: x - cell.descent, y, width: fontHeight, height: cell.advance }
+          : { x, y: y + cell.ascent, width: cell.advance, height: fontHeight });
+      }
     }
   } else {
     const first = cells.find((c) => !c.space)!;

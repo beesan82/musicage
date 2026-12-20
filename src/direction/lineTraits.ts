@@ -1,7 +1,7 @@
-import { glyphKind } from '../typesetting/microType';
+import { glyphKind, isParticle } from '../typesetting/microType';
 import { kimeLines } from './kime';
 import { shapesOf } from './shapes';
-import type { RepeatMode } from './types';
+import type { LineDirection, RepeatMode } from './types';
 
 // What the rules know about each shown line, in one type (assets design §4.7):
 // the line's text and how it repeats, whether it is a kime line, the section
@@ -17,6 +17,10 @@ import type { RepeatMode } from './types';
 export const LONG_LINE_GLYPHS = 12;
 /** Lyrics without a blank line are cut into sections of this many shown lines. */
 export const SECTION_MAX_LINES = 8;
+
+export function underGrowFits(line: Pick<LineDirection, 'orientation' | 'ornament'>): boolean {
+  return line.orientation === 'horizontal' && line.ornament === 'none';
+}
 
 const ASCII_ALNUM = /[A-Za-z0-9]/;
 const EXCLAIM = /[！!]/;
@@ -57,6 +61,51 @@ export interface LineTraits {
 /** Indices refer to the trimmed text, as in layoutLine. */
 export function keyLastFits(chars: readonly string[], emphasis: readonly number[]): boolean {
   return chars.length >= 4 && emphasis.some(index => /\p{Script=Han}/u.test(chars[index] ?? ''));
+}
+
+/** The first emphasized Han character in reading order, or -1 if the line cannot split. */
+export function keySplitIndex(
+  chars: readonly string[],
+  { size, emphasis }: Pick<LineDirection, 'size' | 'emphasis'>,
+): number {
+  if (chars.length < 3 || chars.length > 9 || size === 'xl') return -1;
+  return chars.findIndex((char, i) => emphasis.includes(i) && /\p{Script=Han}/u.test(char));
+}
+
+const FOLD_PUNCTUATION = /^[、。，．,.！？!?；;：:…]$/u;
+
+/** Split after a separator or particle. Of equally central breaks, take the earlier one. */
+export function halfVerticalBreak(chars: readonly string[]): number {
+  const first = chars.findIndex(char => char.trim() !== '');
+  let last = chars.length - 1;
+  while (last > first && chars[last]?.trim() === '') last -= 1;
+
+  let separator = -1;
+  let particle = -1;
+  const middle = chars.length / 2;
+  const closer = (cut: number, previous: number) =>
+    previous < 0 || Math.abs(cut - middle) < Math.abs(previous - middle);
+
+  for (let i = first; i >= 0 && i < last; i++) {
+    const char = chars[i]!;
+    const cut = i + 1;
+    if (FOLD_PUNCTUATION.test(char) || char.trim() === '') {
+      if (closer(cut, separator)) separator = cut;
+    } else if (i > first && glyphKind(chars[i - 1]!) === 'kanji' && isParticle(chars, i)) {
+      if (closer(cut, particle)) particle = cut;
+    }
+  }
+  return separator >= 0 ? separator : particle;
+}
+
+type HalfVerticalDirection = Pick<LineDirection, 'orientation' | 'entrance' | 'exit' | 'hold'>;
+
+/** A fitting fold index, or -1. The director also checks the line's role and section quota. */
+export function halfVerticalIndex(chars: readonly string[], direction: HalfVerticalDirection): number {
+  if (chars.length < 8 || chars.length > 14 || direction.orientation !== 'vertical' ||
+      direction.entrance === 'track-in' || direction.entrance === 'track-out' || direction.exit === 'condense' ||
+      direction.hold === 'furin' || direction.hold === 'under-grow') return -1;
+  return halfVerticalBreak(chars);
 }
 
 export const TO_DOT_MAX_LENGTH = 6;

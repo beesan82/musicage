@@ -2,7 +2,7 @@ import { glyphKind } from '../../typesetting/microType';
 import { countBundle, kindsTable } from '../../dev/fixture/partCounts';
 import { SONG_BUNDLE, bundleSeed } from '../../dev/fixture/songBundle';
 import { kimeLines } from '../kime';
-import { lineTraitsOf } from '../lineTraits';
+import { halfVerticalIndex, lineTraitsOf } from '../lineTraits';
 import { directSongByRules, ENTRANCE_POOL, isStrongEntrance } from '../ruleBasedDirector';
 import type { Hold, LineExit, Ornament } from '../types';
 import { validateSongDirection } from '../validateDirection';
@@ -25,7 +25,7 @@ const MAX_SHARE = 0.4;
  */
 const NEVER_CHOSEN = new Set(['entrance:scatter']);
 
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan'];
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan', 'under-grow'];
 const EXITS: readonly Exclude<LineExit, 'auto'>[] = ['proof-delete', 'condense', 'under-sink', 'key-last', 'to-dot'];
 const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = ['rule', 'frame', 'grid', 'circle', 'numeral', 'colophon', 'seigaiha', 'bouten'];
 
@@ -36,6 +36,8 @@ const ALL_PARTS = [
   ...EXITS.map((p) => `exit:${p}`),
   ...ORNAMENTS.map((p) => `ornament:${p}`),
   'camera:beat-breath',
+  'layout:key-split',
+  'layout:half-vertical',
 ];
 
 const directed = SONG_BUNDLE.map((song) => {
@@ -101,6 +103,7 @@ describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
     for (const { shown } of directed) {
       for (const { line } of shown) {
         chosen.add(`entrance:${line.entrance}`);
+        if (line.layout !== undefined) chosen.add(`layout:${line.layout}`);
         chosen.add(`hold:${line.hold}`);
         if (line.exit !== undefined) chosen.add(`exit:${line.exit}`);
         chosen.add(`ornament:${line.ornament}`);
@@ -110,6 +113,75 @@ describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
     const missing = ALL_PARTS.filter((p) => !chosen.has(p) && !NEVER_CHOSEN.has(p));
     expect(missing).toEqual([]);
     for (const p of NEVER_CHOSEN) expect(chosen.has(p)).toBe(false);
+  });
+
+  test('key-split appears in every eligible song, stays on kime lines, and covers at most 40%', () => {
+    for (const { mode, shown } of directed) {
+      const eligible = shown.filter(({ line, t, kime }) =>
+        kime && !t.kimeFollows && !(mode === 'replay' && t.repeated) &&
+        t.length >= 3 && t.length <= 9 && line.size !== 'xl' &&
+        line.emphasis.some(i => /\p{Script=Han}/u.test(t.chars[i] ?? '')),
+      );
+      const selected = shown.filter(({ line }) => line.layout === 'key-split');
+      expect(selected.every(entry => eligible.includes(entry))).toBe(true);
+      expect(selected.length / shown.length).toBeLessThanOrEqual(MAX_SHARE);
+      if (eligible.length > 0) expect(selected.length).toBeGreaterThan(0);
+    }
+  });
+
+  test('half-vertical is chosen once per eligible section, on an ordinary line', () => {
+    for (const { mode, shown } of directed) {
+      const growing = new Set(shown.filter(({ line }) => line.hold === 'under-grow').map(({ t }) => t.section));
+      const eligible = new Set(shown
+        .filter(({ line, t, kime }) => !growing.has(t.section) &&
+          !kime && !(mode === 'replay' && t.repeated) && halfVerticalIndex(t.chars, line) > 0)
+        .map(({ t }) => t.section));
+      const sections = new Set<number>();
+      for (const { line, t, kime } of shown) {
+        if (line.layout !== 'half-vertical') continue;
+        expect(kime).toBe(false);
+        expect(mode === 'replay' && t.repeated).toBe(false);
+        expect(halfVerticalIndex(t.chars, line)).toBeGreaterThan(0);
+        expect(sections.has(t.section)).toBe(false);
+        sections.add(t.section);
+      }
+      expect(sections).toEqual(eligible);
+    }
+  });
+
+  test('under-grow fits only bare horizontal lines and excludes half-vertical from its section', () => {
+    let selected = 0;
+    for (const { shown } of directed) {
+      const grown = shown.filter(({ line }) => line.hold === 'under-grow');
+      selected += grown.filter(({ replay }) => !replay).length;
+      const sections = new Set(grown.map(({ t }) => t.section));
+      for (const { line, t, kime, replay } of shown) {
+        if (line.hold === 'under-grow') {
+          expect(line.orientation).toBe('horizontal');
+          expect(line.ornament).toBe('none');
+        }
+        if (!sections.has(t.section)) continue;
+        expect(line.layout).not.toBe('half-vertical');
+        if (!kime && !replay && (line.orientation !== 'horizontal' || line.ornament !== 'none')) {
+          expect(line.hold).toBe('still');
+        }
+      }
+    }
+    expect(selected).toBeGreaterThan(0);
+  });
+
+  test('a fitting fold is suppressed when another line in its section takes under-grow', () => {
+    const texts = [
+      '紙の月を置く',
+      '',
+      'blue moth', 'soft lamp', 'ink jar', 'dry paint', '白砂の庭、霧の門', 'white tile', 'small bell',
+    ];
+    const direction = directSongByRules(texts, 'mixed-section-1');
+    const fold = direction.lines[6]!;
+    expect(direction.lines.slice(2).some(line => line.hold === 'under-grow')).toBe(true);
+    expect(halfVerticalIndex([...texts[6]!], fold)).toBeGreaterThan(0);
+    expect(fold.hold).toBe('still');
+    expect(fold.layout).not.toBe('half-vertical');
   });
 
   test('the three stage-two entrances appear on fitting lines', () => {
@@ -235,6 +307,15 @@ describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
     const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
     if (env?.PART_COUNTS === '1') {
       console.log(table);
+      console.log(directed.map(({ song, shown }) =>
+        `${song.key}: ${shown.filter(({ line }) => line.hold === 'under-grow').length}/${shown.length}`,
+      ).join(', '));
+      console.log(directed.map(({ song, shown }) =>
+        `${song.key}: ${shown.filter(({ line }) => line.layout === 'key-split').length}/${shown.length}`,
+      ).join(', '));
+      console.log(directed.map(({ song, shown }) =>
+        `${song.key}: ${shown.filter(({ line }) => line.layout === 'half-vertical').length}/${shown.length}`,
+      ).join(', '));
     }
   });
 });

@@ -6,6 +6,7 @@ import type {
   Hold,
   LineDirection,
   LineExit,
+  LineLayoutMode,
   Ornament,
   Palette,
   Placement,
@@ -28,6 +29,7 @@ const FONTS: readonly FontKey[] = [
 const WEIGHTS: readonly FontWeight[] = ['light', 'regular', 'bold'];
 const SIZES: readonly Size[] = ['xs', 's', 'm', 'l', 'xl'];
 const ORIENTATIONS = ['vertical', 'horizontal'] as const;
+const LAYOUTS: readonly LineLayoutMode[] = ['plain', 'key-split', 'half-vertical'];
 const ENTRANCES: readonly Entrance[] = [
   'cut',
   'drop',
@@ -47,7 +49,7 @@ const ENTRANCES: readonly Entrance[] = [
 ];
 const EXITS: readonly LineExit[] = ['auto', ...NAMED_EXITS];
 const PLACEMENTS: readonly Placement[] = ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan'];
+const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan', 'under-grow'];
 const ORNAMENTS: readonly Ornament[] = [
   'none',
   'rule',
@@ -104,12 +106,13 @@ export function cleanRuby(raw: unknown, length: number): RubySpan[] {
 
 function parseLine(raw: unknown, text: string): LineDirection | null {
   if (!isRecord(raw)) return null;
-  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament, placement, exit, ruby, camera } =
+  const { font, weight, size, orientation, entrance, hold, emphasis, accent, ornament, placement, exit, ruby, camera, layout } =
     raw;
   // The placement is optional; when given it must be one of the closed set.
   if (placement !== undefined && !isOneOf(PLACEMENTS, placement)) return null;
   // So is the exit (design spec §9.2, build 15c).
   if (exit !== undefined && !isOneOf(EXITS, exit)) return null;
+  if (layout !== undefined && !isOneOf(LAYOUTS, layout)) return null;
   // And the camera.
   if (camera !== undefined && !isOneOf(CAMERAS, camera)) return null;
   if (
@@ -141,6 +144,7 @@ function parseLine(raw: unknown, text: string): LineDirection | null {
     accent,
     ornament,
   };
+  if (layout !== undefined) line.layout = layout;
   if (placement !== undefined) line.placement = placement;
   if (exit !== undefined) line.exit = exit;
   if (camera !== undefined) line.camera = camera;

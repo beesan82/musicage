@@ -611,7 +611,7 @@ export function glyphTransform(input: MotionInput): GlyphTransform {
   if (input.hold === 'notan') {
     // Multiply the entrance ink too, so settling never introduces an opacity step.
     opacity *= notanOpacity(elapsedMs, glyphIndex, input.glyphCount);
-  } else if (input.hold !== 'still' && entranceDone(entrance, input.glyphCount, elapsedMs, input.periodMs)) {
+  } else if (input.hold !== 'still' && input.hold !== 'under-grow' && entranceDone(entrance, input.glyphCount, elapsedMs, input.periodMs)) {
     // Anti-goal: never look synced on a guess. Everything the beat drives is
     // quartered while the engine's confidence is low.
     const damp = input.confidence < 0.5 ? 0.25 : 1;

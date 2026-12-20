@@ -1,6 +1,6 @@
 import type { FontKey } from '../typesetting/fonts';
 import { fnv1a } from './hash';
-import { keyLastFits, lineTraitsOf, TO_DOT_MAX_LENGTH } from './lineTraits';
+import { halfVerticalIndex, keyLastFits, keySplitIndex, lineTraitsOf, TO_DOT_MAX_LENGTH, underGrowFits } from './lineTraits';
 import type { LineTraits } from './lineTraits';
 import { paletteFamilyFor, returningMark, sectionExitPalette } from './palettes';
 import { shapesOf } from './shapes';
@@ -66,7 +66,7 @@ const STRONG_ENTRANCES: ReadonlySet<Entrance> = new Set<Entrance>(['drop', 'gath
 /** A kime line's entrances (§9.3 rule 2). `scatter` is strong but no kime's: the rules never use it. */
 const KIME_ENTRANCES: readonly Entrance[] = ['drop', 'gather', 'kakejiku', 'unroll', 'print'];
 /** The holds a section may settle on (`shake` is strong, a kime line's own). */
-const SECTION_HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'breathe', 'furin', 'notan'];
+const SECTION_HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'breathe', 'furin', 'notan', 'under-grow'];
 const PLACEMENT_POOL: readonly Placement[] = ['top-right', 'bottom-left', 'center', 'top-left', 'bottom-right'];
 const CORNERS: ReadonlySet<Placement> = new Set<Placement>(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
 const EXIT_POOL: readonly LineExit[] = ['auto', ...NAMED_EXITS];
@@ -113,6 +113,7 @@ const NOVELTY_REACH = 6;
 const AFFINITY = 1.25;
 /** §9.3 rule 4: the seeded wobble on every weight, 0.85 to 1. */
 const JITTER_MIN = 0.85;
+const KEY_SPLIT_MAX_SHARE = 0.4;
 
 /** A deterministic weight in [JITTER_MIN, 1] for `key`. */
 function jitter(key: string): number {
@@ -528,7 +529,6 @@ function ornamentWeight(o: Ornament, line: Line, song: Song, placement: Placemen
 interface SectionPalette {
   entrances: Entrance[];
   exits: LineExit[];
-  hold: Hold;
   ornaments: Ornament[];
   placements: Placement[];
   camera: Camera;
@@ -538,7 +538,6 @@ interface SectionPalette {
 /** What has been shown so far, slot by slot (latest last). */
 interface History {
   entrance: Entrance[];
-  hold: Hold[];
   exit: LineExit[];
   ornament: Ornament[];
   placement: Placement[];
@@ -566,7 +565,6 @@ function sectionPalette(
   members: readonly Line[],
   song: Song,
   usedEntrances: Set<Entrance>,
-  previousHold: Hold | null,
 ): SectionPalette {
   const key = `${song.seed}:section${section}`;
   // The ordinary lines decide the palette; a section of kime lines only still
@@ -587,16 +585,6 @@ function sectionPalette(
 
   const exits = sectionExitPalette(sectionScores(EXIT_POOL, deciding, exitWeight, `${key}:exit`), SECTION_PALETTE.exit);
 
-  // One hold for the section, never the previous section's. `furin` only
-  // when every line of the section takes it (it is not for kime lines).
-  const holdScores = sectionScores(SECTION_HOLDS, deciding, (h, l) => holdWeight(h, l, song), `${key}:hold`).map(
-    ([h, w]): [Hold, number] => [
-      h,
-      h === previousHold || ((h === 'furin' || h === 'notan') && !members.every(l => holdWeight(h, l, song) > 0)) ? 0 : w,
-    ],
-  );
-  const hold = heaviest(holdScores) ?? 'still';
-
   const ornaments = heaviestN(
     sectionScores(SECTION_ORNAMENTS, deciding, (o, l) => ornamentWeight(o, l, song, null), `${key}:ornament`),
     SECTION_PALETTE.ornament,
@@ -610,7 +598,7 @@ function sectionPalette(
   // line; the run of repeated lines breathes on the beat.
   const camera: Camera = members.every((l) => l.t.repeatSection) ? 'beat-breath' : 'none';
 
-  return { entrances, exits, hold, ornaments, placements, camera, colophons: 0 };
+  return { entrances, exits, ornaments, placements, camera, colophons: 0 };
 }
 
 /** Deterministic fallback direction used when no authored/AI direction exists. */
@@ -626,16 +614,26 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
   const bySection = new Map<number, Line[]>();
   for (const line of all) if (line) bySection.set(line.t.section, [...(bySection.get(line.t.section) ?? []), line]);
 
+  // Rank this strong layout across the song before the other slots are chosen.
+  // A replay copies its first direction, so keep repeated texts out in that mode.
+  const layoutCandidates = all.flatMap((line) => {
+    if (line === null) return [];
+    const { t, type } = line;
+    if (!t.kime || t.kimeFollows || (mode === 'replay' && t.repeated) || keySplitIndex(t.chars, type) < 0) return [];
+    const weight = (t.returning ? AFFINITY : 1) * jitter(`${seed}:${t.index}:layout:key-split`);
+    return [[t.index, weight] as const];
+  });
+  const shownCount = all.filter((line) => line !== null).length;
+  const keySplits = new Set(heaviestN(layoutCandidates, Math.floor(shownCount * KEY_SPLIT_MAX_SHARE)));
+
   const usedEntrances = new Set<Entrance>();
-  const history: History = { entrance: [], hold: [], exit: [], ornament: [], placement: [] };
+  const history: History = { entrance: [], exit: [], ornament: [], placement: [] };
   const palettes = new Map<number, SectionPalette>();
   const firstAt = new Map<string, number>();
-  let previousHold: Hold | null = null;
   const result: LineDirection[] = [];
 
   const remember = (d: LineDirection) => {
     history.entrance.push(d.entrance);
-    history.hold.push(d.hold);
     history.exit.push(d.exit ?? 'auto');
     history.ornament.push(d.ornament);
     history.placement.push(d.placement ?? 'center');
@@ -674,9 +672,8 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
 
     let palette = palettes.get(t.section);
     if (palette === undefined) {
-      palette = sectionPalette(t.section, bySection.get(t.section) ?? [line], song, usedEntrances, previousHold);
+      palette = sectionPalette(t.section, bySection.get(t.section) ?? [line], song, usedEntrances);
       palettes.set(t.section, palette);
-      previousHold = palette.hold;
     }
 
     const recent = history.entrance.slice(-ENTRANCE_MEMORY);
@@ -733,9 +730,8 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
         // The section's hold, or a cry's shake when it may move strongly.
         // Under `replay` a repeated line does not shake: its replays could
         // come right after it, and two shakes in a row are not allowed.
-        const sectionHold = palette.hold === 'furin' ? 'breathe' : palette.hold;
         const mayShake = strongAllowed && t.exclaim && !(mode === 'replay' && t.repeated);
-        hold = mayShake && jitter(`${lineKey}:shake`) > jitter(`${lineKey}:hold`) ? 'shake' : sectionHold;
+        hold = mayShake && jitter(`${lineKey}:shake`) > jitter(`${lineKey}:hold`) ? 'shake' : 'still';
         const kimeOrnaments: [Ornament, number][] = [
           ['none', NONE_WEIGHT * jitter(`${lineKey}:ornament:none`)],
           ['rule', (type.size === 'xl' ? 1.5 : 0) * jitter(`${lineKey}:ornament:rule`)],
@@ -787,7 +783,7 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
         ) ?? calmFallback(placement, ornament);
       usedEntrances.add(entrance);
 
-      hold = palette.hold;
+      hold = 'still';
     }
 
     // Kime lines can leave their section's palette for an emphasized ending.
@@ -807,11 +803,53 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
       ornament,
       placement,
     };
+    if (keySplits.has(i)) direction.layout = 'key-split';
     if (exit !== 'auto') direction.exit = exit;
     if (palette.camera !== 'none') direction.camera = palette.camera;
     result.push(direction);
     remember(direction);
   });
+
+  // Holds can read the entrances and ornaments that actually landed.
+  let previousHold: Hold | null = null;
+  for (const [section, members] of bySection) {
+    const fresh = members.filter(({ t }) => !(mode === 'replay' && t.returning));
+    const ordinary = fresh.filter(({ t }) => !t.kime);
+    const deciding = ordinary.length > 0 ? ordinary : fresh;
+    const scores = sectionScores(SECTION_HOLDS, deciding, (part, line) => {
+      if (part === previousHold) return 0;
+      if (part !== 'under-grow') {
+        return holdWeight(part, line, song);
+      }
+      const direction = result[line.t.index]!;
+      if (direction.hold !== 'still' || !underGrowFits(direction)) return 0;
+      return direction.entrance === 'under-lift' ? AFFINITY : 1;
+    }, `${seed}:section${section}:hold`).filter(([part]) =>
+      (part !== 'furin' && part !== 'notan') || members.every(line => holdWeight(part, line, song) > 0),
+    );
+    const hold = heaviest(scores) ?? 'still';
+    // Replay-only sections do not choose a palette.
+    if (fresh.length > 0) previousHold = hold;
+    for (const { t } of members) {
+      const direction = result[t.index]!;
+      if (mode === 'replay' && t.returning) {
+        direction.hold = result[firstAt.get(t.text)!]!.hold;
+      } else if (direction.hold === 'still') {
+        direction.hold = hold === 'under-grow' && !underGrowFits(direction) ? 'still' : hold;
+      }
+    }
+    if (hold === 'under-grow' || members.some(({ t }) => result[t.index]!.hold === 'under-grow')) continue;
+
+    // A replay must keep its first layout and cannot spend another section’s fold.
+    const candidates = members.flatMap(({ t }) => {
+      if (t.kime || (mode === 'replay' && t.repeated)) return [];
+      const direction = result[t.index]!;
+      if (halfVerticalIndex(t.chars, direction) < 0) return [];
+      return [[t.index, jitter(`${seed}:${t.index}:layout:half-vertical`)] as const];
+    });
+    const chosen = heaviest(candidates);
+    if (chosen !== undefined) result[chosen]!.layout = 'half-vertical';
+  }
 
   // Colour and material come from the family the lyrics point to (visual overhaul spec §3a.3).
   const family = paletteFamilyFor(lines, seed);

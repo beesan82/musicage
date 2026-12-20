@@ -16,6 +16,7 @@ import {
   vizReading,
 } from '../discipline';
 import { lanternLook } from '../patterns/lantern';
+import { shadowLook } from '../patterns/shadow';
 import { PATTERN_RENDERERS } from '../registry';
 
 // The smallest and a common current iPhone screen, in points.
@@ -106,7 +107,7 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     const entries = Object.entries(PATTERN_RENDERERS);
     // Keep the full registry in the brightness check.
     expect(entries.map(([key]) => key).sort()).toEqual(
-      ['bars', 'bars-bold', 'landscape', 'lantern', 'rain', 'ring', 'ripple', 'stipple', 'tatewaku', 'wave'],
+      ['bars', 'bars-bold', 'landscape', 'lantern', 'moire', 'rain', 'ring', 'ripple', 'shadow', 'squeeze', 'stipple', 'suminagashi', 'tatewaku', 'wave'],
     );
     for (const [, renderer] of entries) {
       const light = lightBudgetOf(renderer!.budget, width, height);
@@ -117,7 +118,7 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     }
   });
 
-  test('only `bars-bold`, `rain`, `ripple` and `stipple` flash; `ring`, `tatewaku`, `landscape`, `wave`, `bars` and `lantern` have no separate beat flash', () => {
+  test('only `bars-bold`, `rain`, `ripple` and `stipple` have a separate beat flash', () => {
     const flashing = Object.entries(PATTERN_RENDERERS)
       .filter(([, renderer]) => renderer!.budget.flashArea > 0 || renderer!.budget.flashInk > 0)
       .map(([key]) => key)
@@ -127,6 +128,43 @@ describe('the brightness discipline, checked from each renderer’s worst case',
       // The nameplate lights the same elements only (§9.6).
       expect(renderer!.plateBudget.flashArea > 0).toBe(renderer!.budget.flashArea > 0);
     }
+  });
+
+  test.each([
+    ['moire', 'standard'], ['moire', 'plate'],
+    ['suminagashi', 'standard'], ['suminagashi', 'plate'],
+  ] as const)('%s keeps all its strokes below +2/255 at %s presence', (key, presence) => {
+    const renderer = PATTERN_RENDERERS[key]!;
+    const budget = presence === 'plate' ? renderer.plateBudget : renderer.budget;
+    const light = lightBudgetOf(budget, 375, 667, presence);
+    expect(light.ok).toBe(true);
+    expect(light.steady255).toBeGreaterThan(0);
+    expect(light.steady255).toBeLessThanOrEqual(2);
+    expect(light.flashFraction).toBe(0);
+    expect(light.flash255).toBe(0);
+  });
+
+  describe.each(['standard', 'plate'] as const)('shadow at %s presence', (presence) => {
+    test.each(SCREENS)('keeps the entire horizon within +2/255 on $name', ({ width, height }) => {
+      const renderer = PATTERN_RENDERERS.shadow!;
+      const budget = presence === 'plate' ? renderer.plateBudget : renderer.budget;
+      const light = lightBudgetOf(budget, width, height, presence);
+      expect(light.ok).toBe(true);
+      expect(light.steady255).toBeGreaterThan(0);
+      expect(light.steady255).toBeLessThanOrEqual(2);
+      expect(light.flashFraction).toBe(0);
+      expect(light.flash255).toBe(0);
+      const { maxOpacity, shadowOpacity } = shadowLook(presence);
+      const cap = presence === 'plate' ? PLATE_BACK_OPACITY_MAX : BACK_OPACITY_MAX;
+      expect(maxOpacity).toBeLessThanOrEqual(cap);
+      expect(shadowOpacity).toBeLessThanOrEqual(cap);
+    });
+  });
+
+  test('squeeze budgets twelve full-length rules without a beat flash', () => {
+    const { budget, plateBudget } = PATTERN_RENDERERS.squeeze!;
+    expect(budget).toEqual({ steadyInk: 430 * 12 * 1 * 0.45, flashArea: 0, flashInk: 0 });
+    expect(plateBudget).toEqual({ steadyInk: 430 * 12 * 2 * 0.55, flashArea: 0, flashInk: 0 });
   });
 
   test.each(['standard', 'plate'] as const)('lantern keeps the entire glow within its tighter cap at %s presence', (presence) => {

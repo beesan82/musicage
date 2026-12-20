@@ -53,6 +53,7 @@ import {
   KAKEJIKU_ROD_FADE_MS,
   kakejikuProgress,
   scrollRevealEdge,
+  underGrowRule,
   underLiftFrame,
   underSinkFrame,
   toDotOpacity,
@@ -890,5 +891,31 @@ test.each(['horizontal', 'vertical'] as const)('bouten sits outside each emphasi
       expect(dot.cy + dot.r).toBeLessThanOrEqual(cell.y);
       expect(dot.cx).toBeCloseTo(cell.x + cell.width / 2);
     }
+  }
+});
+
+
+test('under-grow expands a centered 1px rule for exactly 1200 ms, then holds it', () => {
+  const bounds = { x: 20, y: 30, width: 100, height: 40 };
+  expect(underGrowRule(bounds, -100)).toEqual({ x: 40, y: 70, width: 60, height: 1 });
+  for (const [ms, width] of [[0, 60], [600, 80], [1200, 100], [9000, 100]] as const) {
+    const rule = underGrowRule(bounds, ms);
+    expect(rule.width).toBeCloseTo(width);
+    expect(rule.x + rule.width / 2).toBeCloseTo(70);
+  }
+});
+
+
+test('the same rule goes from lift to grow to sink at a continuous width and opacity', () => {
+  const bounds = { x: 20, y: 30, width: 100, height: 40 };
+  const lift = (ms: number) => underLiftFrame(bounds, 'y', ms, true);
+  expect(lift(200).ruleScale).toBe(0.6);
+  expect(lift(600)).toMatchObject({ offset: 0, ruleScale: 0.6, opacity: 0.6 });
+  expect(lift(1200)).toMatchObject({ offset: 0, ruleScale: 0.8, opacity: 0.6 });
+  expect(lift(Infinity)).toMatchObject({ offset: 0, ruleScale: 1, opacity: 0.6 });
+  for (const elapsed of [1200, 2000]) {
+    const holding = lift(elapsed);
+    expect(underSinkFrame(bounds, 'y', 0, 400, holding.ruleScale)).toEqual(holding);
+    expect(underSinkFrame(bounds, 'y', 400, 400, holding.ruleScale).ruleScale).toBe(0);
   }
 });

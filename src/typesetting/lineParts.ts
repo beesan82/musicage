@@ -131,11 +131,12 @@ export function withLineParts(
     const n = counts.get(row) ?? 1;
     const perEm = (k - (n - 1) / 2) * em;
     const track = startEm === 0 ? 0 : perEm * startEm + shift;
+    const glyphVertical = glyph.orientation === undefined ? vertical : glyph.orientation === 'vertical';
     const part: GlyphPart = {
-      trackX: vertical ? 0 : track,
-      trackY: vertical ? track : 0,
-      emX: vertical ? 0 : perEm,
-      emY: vertical ? perEm : 0,
+      trackX: glyphVertical ? 0 : track,
+      trackY: glyphVertical ? track : 0,
+      emX: glyphVertical ? 0 : perEm,
+      emY: glyphVertical ? perEm : 0,
       centerDx: centerX - glyph.x,
     };
     return { ...glyph, part };
@@ -213,24 +214,48 @@ export const UNDER_LIFT_DRAW_MS = 200;
 export const UNDER_LIFT_RISE_MS = 400;
 export const UNDER_LIFT_FADE_MS = 200;
 
-/** The line rises from just beyond the rule after the rule reaches its full length. */
-export function underLiftFrame(bounds: Box, axis: RevealAxis, elapsedMs: number) {
+export const UNDER_GROW_MS = 1200;
+const UNDER_GROW_START = 0.6;
+export const UNDER_RULE_OPACITY = 0.6;
+
+export function underGrowScale(elapsedMs: number): number {
+  'worklet';
+  return UNDER_GROW_START + (1 - UNDER_GROW_START) * clamp01(elapsedMs / UNDER_GROW_MS);
+}
+
+/** The 1px underline's width depends only on elapsed hold time and the block width. */
+export function underGrowRule(bounds: Box, elapsedMs: number): Box {
+  'worklet';
+  const width = bounds.width * underGrowScale(elapsedMs);
+  return { x: bounds.x + (bounds.width - width) / 2, y: bounds.y + bounds.height, width, height: 1 };
+}
+
+/** The line rises after the rule is drawn. A growing rule stays at 60% until landing. */
+export function underLiftFrame(bounds: Box, axis: RevealAxis, elapsedMs: number, grows?: boolean) {
   'worklet';
   const span = axis === 'x' ? bounds.width : bounds.height;
   const doneAt = UNDER_LIFT_DRAW_MS + UNDER_LIFT_RISE_MS;
+  const draw = clamp01(elapsedMs / UNDER_LIFT_DRAW_MS);
+  const growth = grows ? underGrowScale(elapsedMs - doneAt) : 1;
   return {
     offset: span * (1 - easeOut(clamp01((elapsedMs - UNDER_LIFT_DRAW_MS) / UNDER_LIFT_RISE_MS))),
-    ruleScale: clamp01(elapsedMs / UNDER_LIFT_DRAW_MS),
-    opacity: 0.6 * (1 - clamp01((elapsedMs - doneAt) / UNDER_LIFT_FADE_MS)),
+    ruleScale: draw * growth,
+    opacity: UNDER_RULE_OPACITY * (grows ? 1 : 1 - clamp01((elapsedMs - doneAt) / UNDER_LIFT_FADE_MS)),
   };
 }
 
 /** Reverse the lift's travel in the middle half; draw and close the rule in the outer quarters. */
-export function underSinkFrame(bounds: Box, axis: RevealAxis, elapsedMs: number, durationMs: number) {
+export function underSinkFrame(bounds: Box, axis: RevealAxis, elapsedMs: number, durationMs: number, ruleAtExit?: number) {
   'worklet';
   const p = durationMs > 0 ? clamp01(elapsedMs / durationMs) : 1;
   const reversed = underLiftFrame(bounds, axis, (1 - p) * (UNDER_LIFT_DRAW_MS + UNDER_LIFT_RISE_MS + UNDER_LIFT_FADE_MS));
-  return { offset: reversed.offset, ruleScale: Math.min(4 * p, reversed.ruleScale), opacity: 0.6 };
+  return {
+    offset: reversed.offset,
+    ruleScale: ruleAtExit === undefined
+      ? Math.min(4 * p, reversed.ruleScale)
+      : ruleAtExit * reversed.ruleScale,
+    opacity: UNDER_RULE_OPACITY,
+  };
 }
 
 /** Ink takes over as the shrinking letter reaches its dot, then fades away. */
@@ -325,7 +350,8 @@ export function proofMarksOpacity(elapsedMs: number, durationMs: number): number
 export function glyphCell(glyph: PlacedGlyph, vertical: boolean, measure: GlyphMeasure): Box {
   const { advance, ascent, descent } = measure(glyph.char, glyph.sizePx);
   const size = glyph.sizePx;
-  if (!vertical) return { x: glyph.x, y: glyph.y + ascent, width: advance, height: descent - ascent };
+  const glyphVertical = glyph.orientation === undefined ? vertical : glyph.orientation === 'vertical';
+  if (!glyphVertical) return { x: glyph.x, y: glyph.y + ascent, width: advance, height: descent - ascent };
   if (glyph.rotateDeg === 90 || ROTATED_IN_VERTICAL.test(glyph.char)) {
     const centerX = glyph.x + (-ascent - descent) / 2;
     return { x: centerX - size / 2, y: glyph.y - (size - advance) / 2, width: size, height: size };
@@ -349,11 +375,12 @@ export interface BoutenDot {
 export function boutenDots(glyphs: readonly PlacedGlyph[], vertical: boolean, measure: GlyphMeasure): BoutenDot[] {
   return glyphs.filter(glyph => glyph.emphasized).map(glyph => {
     const cell = glyphCell(glyph, vertical, measure);
+    const glyphVertical = glyph.orientation === undefined ? vertical : glyph.orientation === 'vertical';
     const diameter = glyph.sizePx * BOUTEN_DIAMETER_EM;
     return {
       index: glyph.index,
-      cx: vertical ? cell.x + cell.width + diameter : cell.x + cell.width / 2,
-      cy: vertical ? cell.y + cell.height / 2 : cell.y - diameter,
+      cx: glyphVertical ? cell.x + cell.width + diameter : cell.x + cell.width / 2,
+      cy: glyphVertical ? cell.y + cell.height / 2 : cell.y - diameter,
       r: diameter / 2,
     };
   });

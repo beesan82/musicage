@@ -80,7 +80,7 @@ const isJapanese = (kind: Kind) => kind === 'kanji' || isKana(kind) || kind === 
  * cannot be the middle of a hiragana word. で must also not run on into
  * hiragana, where it is more often a verb's okurigana (撫でる).
  */
-function isParticle(chars: string[], i: number): boolean {
+export function isParticle(chars: readonly string[], i: number): boolean {
   const char = chars[i]!;
   if (!PARTICLES.has(char) || i === 0) return false;
   const prev = chars[i - 1]!;

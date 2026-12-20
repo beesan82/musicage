@@ -32,6 +32,9 @@ import {
   scrollRevealEdge,
   kakejikuRodOpacity,
   scrollRodPosition,
+  underGrowRule,
+  UNDER_GROW_MS,
+  UNDER_RULE_OPACITY,
   underLiftFrame,
   underSinkFrame,
   toDotOpacity,
@@ -194,16 +197,39 @@ export function ScrollReveal({
   );
 }
 
-type UnderLiftProps = Omit<ScrollRevealProps, 'durationMs' | 'accent'> & { ink: SharedValue<string>; leavingMs?: number };
+type UnderGrowProps = Pick<ScrollRevealProps, 'bounds' | 'time' | 'startMs' | 'reducedMotion'> & {
+  ink: string;
+};
 
-export function UnderLift({ bounds, axis, time, startMs, ink, reducedMotion, leavingMs, children }: UnderLiftProps) {
+export function UnderGrow({ bounds, time, startMs, ink, reducedMotion }: UnderGrowProps) {
+  const { clock } = useEntranceClock(time, startMs + UNDER_GROW_MS, reducedMotion);
+  const rect = useDerivedValue(() => underGrowRule(bounds, clock.value - startMs), [bounds, clock, startMs]);
+  const opacity = useDerivedValue(
+    () => clock.value >= startMs ? UNDER_RULE_OPACITY : 0,
+    [clock, startMs],
+  );
+  return <Rect rect={rect} color={ink} opacity={opacity} {...tid('under-grow-rule')} />;
+}
+
+type UnderLiftProps = Omit<ScrollRevealProps, 'durationMs' | 'accent'> & {
+  ink: SharedValue<string> | string;
+  grows?: boolean;
+  leavingMs?: number;
+  ruleAtExit?: number;
+};
+
+export function UnderLift({
+  bounds, axis, time, startMs, ink, reducedMotion, grows, leavingMs, ruleAtExit, children,
+}: UnderLiftProps) {
   const landMs = UNDER_LIFT_DRAW_MS + UNDER_LIFT_RISE_MS;
-  const { moving, clock } = useEntranceClock(time, startMs + (leavingMs ?? (landMs + UNDER_LIFT_FADE_MS)), reducedMotion);
+  const settleAt = startMs + (leavingMs ?? (landMs + (grows ? UNDER_GROW_MS : UNDER_LIFT_FADE_MS)));
+  const { moving, clock } = useEntranceClock(time, settleAt, reducedMotion);
   const fromRight = axis === 'x';
   const edge = bounds[axis] + (fromRight ? bounds.width : bounds.height);
   const state = useDerivedValue(() => leavingMs === undefined
-    ? underLiftFrame(bounds, axis, clock.value - startMs)
-    : underSinkFrame(bounds, axis, clock.value - startMs, leavingMs), [bounds, axis, clock, startMs, leavingMs]);
+    ? underLiftFrame(bounds, axis, clock.value - startMs, grows)
+    : underSinkFrame(bounds, axis, clock.value - startMs, leavingMs, ruleAtExit),
+  [bounds, axis, clock, startMs, grows, leavingMs, ruleAtExit]);
   // Release the clip at landing so later holds and shadows are free to cross the rule.
   const mask = useDerivedValue(() => {
     const limit = leavingMs === undefined && clock.value - startMs >= landMs ? KAKEJIKU_FAR : edge;
@@ -229,7 +255,7 @@ export function UnderLift({ bounds, axis, time, startMs, ink, reducedMotion, lea
       <Group clip={mask} opacity={visible} {...tid(leavingMs === undefined ? 'under-lift-clip' : 'under-sink-clip')}>
         <Group transform={lift}>{children}</Group>
       </Group>
-      {moving && (
+      {(moving || grows) && (
         <Group origin={{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }} transform={ruleScale}>
           <Rect
             x={fromRight ? edge : bounds.x}

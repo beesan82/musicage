@@ -1,4 +1,4 @@
-import { keyLastFits, TO_DOT_MAX_LENGTH } from '../direction/lineTraits';
+import { keyLastFits, TO_DOT_MAX_LENGTH, underGrowFits } from '../direction/lineTraits';
 import type { LineDirection } from '../direction/types';
 import type { LyricLine } from '../recognition/types';
 import { entranceDurationMs, exitDurationMs } from './motion';
@@ -84,6 +84,7 @@ export function fitGuard(direction: LineDirection, ctx: FitContext): LineDirecti
     change({ ornament: 'none' });
   }
 
+  if (d.hold === 'under-grow' && !underGrowFits(d)) change({ hold: 'still' });
   if (d.entrance === 'under-lift' && d.ornament !== 'none') change({ entrance: 'fade' });
 
   if (ctx.displayMs !== null) {

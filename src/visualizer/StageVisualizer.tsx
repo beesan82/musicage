@@ -31,6 +31,8 @@ export interface StageVisualizerProps {
   area: PrintArea | null;
   /** The line on stage's bounds (the synced stage only): a back pattern keeps clear of them. */
   lineBounds: Box | null;
+  /** The nameplate title's bounds, used for projection on the floor. */
+  titleBounds?: Box | null;
   /**
    * The cut-out's holes on the synced stage (cutout.ts): the arriving line's,
    * opening with its entrance, and the leaving line's, closing with its exit.
@@ -101,6 +103,7 @@ export function StageVisualizer({
   row,
   area,
   lineBounds,
+  titleBounds = null,
   holes = NO_HOLES,
   focus,
   viewport,
@@ -141,10 +144,14 @@ export function StageVisualizer({
   const stageRef = useRef<VisualizerStage>(stage);
   const leavingRef = useRef<{ key: VisualizerKey; atMs: number } | null>(null);
   if (shownRef.current.key !== plan.key) {
-    // Only the song's pattern arriving on the same stage is a crossfade.
-    const fade = !reducedMotion && stageRef.current === stage;
+    const previous = shownRef.current.key;
+    // The two horizon patterns share the same space, including during handover.
+    const sharedHorizon =
+      (previous === 'landscape' && plan.key === 'shadow') ||
+      (previous === 'shadow' && plan.key === 'landscape');
+    const fade = !reducedMotion && stageRef.current === stage && !sharedHorizon;
     const now = performance.now();
-    leavingRef.current = fade ? { key: shownRef.current.key, atMs: now } : null;
+    leavingRef.current = fade ? { key: previous, atMs: now } : null;
     shownRef.current = { key: plan.key, sinceMs: fade ? now : null };
   }
   stageRef.current = stage;
@@ -223,6 +230,7 @@ export function StageVisualizer({
     row,
     area,
     clearance,
+    typeBounds: stage === 'nameplate' ? titleBounds : lineBounds,
     focus,
     viewport,
     state,

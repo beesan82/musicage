@@ -41,6 +41,17 @@ describe('fitGuard', () => {
     expect(fitGuard(framed, ROOMY)).toEqual({ ...framed, entrance: 'fade' });
   });
 
+  test('under-grow holds its place across display times and beat periods if the line fits', () => {
+    const line: LineDirection = { ...BASE, orientation: 'horizontal', entrance: 'cut', hold: 'under-grow' };
+    for (const displayMs of [300, 1200, 5000]) {
+      for (const periodMs of [0, 350, 700]) {
+        expect(fitGuard(line, { ...ROOMY, displayMs, periodMs })).toBe(line);
+      }
+    }
+    expect(fitGuard({ ...line, orientation: 'vertical' }, ROOMY).hold).toBe('still');
+    expect(fitGuard({ ...line, ornament: 'rule' }, ROOMY).hold).toBe('still');
+  });
+
   test('proof-delete gives way on a beat faster than 400 ms for a line of more than 10 glyphs', () => {
     const d: LineDirection = { ...BASE, exit: 'proof-delete' };
     expect(fitGuard(d, { ...ROOMY, periodMs: 350, glyphCount: 11 }).exit).toBe('auto');

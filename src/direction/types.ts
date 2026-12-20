@@ -43,7 +43,8 @@ export type Hold =
   // Design spec §9.2 (build 15c): the block hangs from a thread and sways
   // like the paper strip of a wind chime.
   | 'furin'
-  | 'notan';
+  | 'notan'
+  | 'under-grow';
 export type Ornament =
   | 'none'
   | 'rule'
@@ -77,11 +78,15 @@ export type Camera = 'none' | 'beat-breath';
 export type Texture = 'paper' | 'grain' | 'void' | 'scan';
 export type TempoFeel = 'still' | 'sway' | 'march' | 'drive';
 
+export type LineLayoutMode = 'plain' | 'key-split' | 'half-vertical';
+
 export interface LineDirection {
   font: FontKey;
   weight: FontWeight;
   size: Size;
   orientation: 'vertical' | 'horizontal';
+  /** Absent reads as plain. */
+  layout?: LineLayoutMode;
   entrance: Entrance;
   hold: Hold;
   emphasis: number[];

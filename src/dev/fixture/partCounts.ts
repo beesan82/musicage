@@ -7,8 +7,8 @@ import type { BundleSong } from './songBundle';
 // counts can be taken of the rules before 15d-1 (the director at an older
 // commit) and after.
 
-export type CountedSlot = 'entrance' | 'exit' | 'hold' | 'ornament';
-export const COUNTED_SLOTS: readonly CountedSlot[] = ['entrance', 'exit', 'hold', 'ornament'];
+export type CountedSlot = 'entrance' | 'exit' | 'hold' | 'ornament' | 'layout';
+export const COUNTED_SLOTS: readonly CountedSlot[] = ['entrance', 'exit', 'hold', 'ornament', 'layout'];
 
 /** The part a line wears in a slot; the quiet defaults read `auto` and `none`. */
 export function partOf(line: LineDirection, slot: CountedSlot): string {
@@ -21,6 +21,8 @@ export function partOf(line: LineDirection, slot: CountedSlot): string {
       return line.hold;
     case 'ornament':
       return line.ornament;
+    case 'layout':
+      return line.layout ?? 'plain';
   }
 }
 
@@ -35,7 +37,7 @@ export interface SongCount {
 }
 
 export function countSong(song: BundleSong, direction: SongDirection): SongCount {
-  const tally = { entrance: new Map(), exit: new Map(), hold: new Map(), ornament: new Map() } as Record<
+  const tally = { entrance: new Map(), exit: new Map(), hold: new Map(), ornament: new Map(), layout: new Map() } as Record<
     CountedSlot,
     Map<string, number>
   >;
@@ -67,8 +69,8 @@ export function kindsTable(counts: readonly SongCount[]): string {
   );
   const mean = (s: CountedSlot) => (counts.reduce((a, c) => a + c.kinds[s], 0) / Math.max(1, counts.length)).toFixed(2);
   return [
-    '| 曲 | repeatMode | 表示行 | 入り方 | 退場 | 保持 | 装飾 |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| 曲 | repeatMode | 表示行 | 入り方 | 退場 | 保持 | 装飾 | 配置 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...rows,
     `| 平均 | | | ${COUNTED_SLOTS.map(mean).join(' | ')} |`,
   ].join('\n');

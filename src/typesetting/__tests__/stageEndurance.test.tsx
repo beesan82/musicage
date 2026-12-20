@@ -490,3 +490,179 @@ test('the lantern keeps a weak, steady halo on the nameplate with reduced motion
   expect(radius()).toBeCloseTo(stillRadius);
   expect(skiaRejections(view)).toEqual([]);
 });
+
+test.each([false, true])('the nameplate draws twelve squeeze rules with reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  values.nextBeatAtMs.value = START + 500;
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の罫', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'squeeze',
+  }, reducedMotion));
+  const rules = () => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    const nodes = container.queryAll((n) => n.type === 'skRect' && /-squeeze-rule-\d+$/.test(String(n.props.testID)));
+    expect(nodes).toHaveLength(12);
+    return nodes.map(({ props: { y, width, height, opacity } }) => ({
+      y: Number(isSharedValue(y) ? y.value : y), width, height, opacity,
+    }));
+  };
+
+  await flushUI();
+  const first = rules();
+  await pass(250, values);
+  const midway = rules();
+  expect(midway.map(({ width, height, opacity }) => [width, height, opacity]))
+    .toEqual(first.map(({ width }) => [width, 2, 0.55]));
+  if (reducedMotion) {
+    expect(midway).toEqual(first);
+    const gap = first[1]!.y - first[0]!.y;
+    for (let i = 1; i < first.length; i++) expect(first[i]!.y - first[i - 1]!.y).toBeCloseTo(gap);
+  } else {
+    expect(midway.map(({ y }) => y)).not.toEqual(first.map(({ y }) => y));
+  }
+  await view.unmount();
+});
+
+test.each([false, true])('the nameplate draws two moire fields with reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の縞', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'moire',
+  }, reducedMotion));
+  const rings = () => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    const nodes = container.queryAll((n) => n.type === 'skCircle' && /-moire-ring-\d+-\d+$/.test(String(n.props.testID)));
+    expect(nodes).toHaveLength(20);
+    return nodes.map(({ props: { cx, cy, r, strokeWidth, opacity } }) => ({
+      x: Number(isSharedValue(cx) ? cx.value : cx), cy, r, strokeWidth, opacity,
+    }));
+  };
+
+  await flushUI();
+  const first = rings();
+  await pass(500, values);
+  const later = rings();
+  expect(later.map(({ cy, r, strokeWidth, opacity }) => [cy, r, strokeWidth, opacity]))
+    .toEqual(first.map(({ cy, r }) => [cy, r, 1.25, 0.17]));
+  expect(later.slice(0, 10)).toEqual(first.slice(0, 10));
+  if (reducedMotion) {
+    expect(later).toEqual(first);
+  } else {
+    expect(later[10]!.x).not.toBe(first[10]!.x);
+    expect(Math.abs(later[10]!.x - first[10]!.x)).toBeLessThanOrEqual(1.8);
+  }
+  await view.unmount();
+});
+
+test.each([false, true])('the nameplate draws suminagashi with reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の水面', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'suminagashi',
+  }, reducedMotion));
+  const nodes = (pattern: RegExp) => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    return container.queryAll((node) => pattern.test(String(node.props.testID)));
+  };
+  const transforms = () => {
+    const fields = nodes(/-suminagashi-field-\d+$/);
+    expect(fields).toHaveLength(3);
+    return fields.map(({ props: { transform } }) => isSharedValue(transform) ? transform.value : transform);
+  };
+  const strands = () => {
+    const paths = nodes(/-suminagashi-field-\d+-strand-\d+$/);
+    expect(paths).toHaveLength(12);
+    return paths.map(({ props: { path, strokeWidth, opacity, style } }) => {
+      expect(typeof path).toBe('string');
+      expect([strokeWidth, opacity, style]).toEqual([1.2, 0.27, 'stroke']);
+      return path;
+    });
+  };
+
+  await flushUI();
+  const first = transforms();
+  const paths = strands();
+  await pass(500, values);
+  const later = transforms();
+  expect(strands()).toEqual(paths);
+  if (reducedMotion) expect(later).toEqual(first);
+  else expect(later).not.toEqual(first);
+
+  values.silence.value = 1;
+  await pass(500, values);
+  expect(transforms()).toEqual(later);
+  expect(skiaRejections(view)).toEqual([]);
+  await view.unmount();
+});
+
+test.each([false, true])('the nameplate projects the title shadow with reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  values.energy.value = 0;
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の残照', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'shadow',
+  }, reducedMotion));
+  const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+  const props = (part: string) => {
+    const matches = container.queryAll((n) => String(n.props.testID).endsWith(`-shadow-${part}`));
+    expect(matches).toHaveLength(1);
+    return matches[0]!.props;
+  };
+  const light = () => {
+    const { opacity } = props('horizon');
+    const value = isSharedValue(opacity) ? opacity.value : opacity;
+    if (typeof value !== 'number') throw new TypeError('Expected a numeric horizon opacity');
+    return value;
+  };
+
+  await flushUI();
+  const path = props('projection').path;
+  expect(path).toMatch(/^M .+ Z$/);
+  expect(props('projection').opacity).toBe(0.55);
+  const rest = light();
+  expect(rest).toBeCloseTo(0.46 * LANTERN_REST_LIGHT);
+
+  values.energy.value = 1;
+  await pass(800, values);
+  expect(props('projection').path).toBe(path);
+  if (reducedMotion) expect(light()).toBe(rest);
+  else {
+    expect(light()).toBeGreaterThan(rest);
+    expect(light()).toBeLessThan(0.46);
+  }
+  expect(skiaRejections(view)).toEqual([]);
+});
+
+test.each([
+  ['landscape', 'shadow'],
+  ['shadow', 'landscape'],
+] as const)('the nameplate switches from %s to %s without overlapping horizons', async (before, after) => {
+  const values = gridValues();
+  const source = {
+    kind: 'unsynced',
+    track: { title: '架空の地平', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+  } as const;
+  const view = await render(stage(values, { ...source, pattern: before }));
+  const horizons = () => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    return container.queryAll((n) => /-(shadow|landscape)-horizon$/.test(String(n.props.testID)));
+  };
+  expect(horizons()).toHaveLength(1);
+  await view.rerender(stage(values, { ...source, pattern: after }));
+  await pass(600, values);
+  expect(horizons().map((n) => n.props.testID)).toEqual([expect.stringMatching(new RegExp(`-${after}-horizon$`))]);
+});
