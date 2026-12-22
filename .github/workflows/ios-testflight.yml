@@ -1,0 +1,152 @@
+name: iOS TestFlight (GitHub Actions)
+
+# Codemagicの月間枠が上限の間の代替経路（2026-12-21、佐事承認）。
+# 署名はApp Store Connect APIキーによる自動署名（-allowProvisioningUpdates）。
+# 目線ロボット gaze-robot-ios の ios-testflight.yml で実証済みの方式。
+# 必要なSecrets（このリポジトリに登録すること。値は目線ロボットと同じでよい）:
+#   ASC_KEY_ID     … App Store Connect APIキーのKey ID（Admin権限で発行したもの。
+#                    App Manager/Developer権限だとExport IPAのcloud signingで落ちる）
+#   ASC_ISSUER_ID  … Issuer ID
+#   ASC_KEY_P8     … .p8ファイルの中身（PEM全体）
+# 起動: feat/buildNN ブランチへのpush、または workflow_dispatch。
+# ビルド番号は既定26（workflow_dispatchの入力で上書き可）。
+# Codemagicの ios-testflight と同じ手順: npm ci → アイコン生成 →
+# expo prebuild → ビルド番号設定 → archive → export → altoolアップロード。
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "TestFlight build number"
+        required: false
+        default: "26"
+  push:
+    branches:
+      - "feat/build26"
+
+jobs:
+  testflight:
+    # CodemagicはXcode 27.0でビルドしていたため、Xcode 27系ランナーに合わせる
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      APP_STORE_APPLE_ID: "6830215960"
+      TEAM_ID: "8RVKPLQ4D9"
+      BUNDLE_ID: "com.musicage.app"
+      BUILD_NUMBER: ${{ inputs.build_number || '26' }}
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=0
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v is not set in this repository"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Generate the app icon
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 scripts/generate_icon.py
+
+      - name: Generate the iOS project (Expo prebuild; also installs Pods)
+        run: npx expo prebuild --platform ios
+
+      - name: Write ASC API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+
+      - name: Set build number
+        run: |
+          cd ios
+          agvtool new-version -all "$BUILD_NUMBER"
+
+      - name: Archive (automatic signing via ASC API key)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          xcodebuild archive \
+            -workspace ios/MUSICAGE.xcworkspace \
+            -scheme MUSICAGE \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/MUSICAGE.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$TEAM_ID"
+
+      - name: Export IPA
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath build/MUSICAGE.xcarchive \
+            -exportPath build/ipa \
+            -exportOptionsPlist build/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          IPA=$(ls build/ipa/*.ipa | head -1)
+          echo "Uploading $IPA (build $BUILD_NUMBER)"
+          # altoolには --api-key-path が無い。探索先へ置いてから実行する
+          # （目線ロボット ビルド#3で実測）。
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          cp "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+             "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$IPA" \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Clean up key
+        if: always()
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          rm -rf "$RUNNER_TEMP/asc"
+          rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
