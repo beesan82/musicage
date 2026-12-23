@@ -1,15 +1,18 @@
 name: iOS TestFlight (GitHub Actions)
 
-# Codemagicの月間枠が上限の間の代替経路（2026-12-21、佐事承認）。
+# Codemagicの月間枠が上限の間の代替経路（2026-12-21、佐事承認。
+# 2026-12-23に次ビルド以降もそのまま使える形へ一般化）。
 # 署名はApp Store Connect APIキーによる自動署名（-allowProvisioningUpdates）。
 # 目線ロボット gaze-robot-ios の ios-testflight.yml で実証済みの方式。
-# 必要なSecrets（このリポジトリに登録すること。値は目線ロボットと同じでよい）:
+# 必要なSecrets（このリポジトリに登録済み。値は目線ロボットと同じAdminキー）:
 #   ASC_KEY_ID     … App Store Connect APIキーのKey ID（Admin権限で発行したもの。
 #                    App Manager/Developer権限だとExport IPAのcloud signingで落ちる）
 #   ASC_ISSUER_ID  … Issuer ID
 #   ASC_KEY_P8     … .p8ファイルの中身（PEM全体）
-# 起動: feat/buildNN ブランチへのpush、または workflow_dispatch。
-# ビルド番号は既定26（workflow_dispatchの入力で上書き可）。
+# 起動: feat/buildNN ブランチへのpush（ワークフローファイルだけの変更では起動しない）、
+# または workflow_dispatch。ビルド番号はブランチ名 feat/buildNN の NN から取る
+# （workflow_dispatchの入力があればそちらを優先）。
+# 次ビルドの出し方: feat/buildNN を前ビルドのブランチから作ってpushするだけ。
 # Codemagicの ios-testflight と同じ手順: npm ci → アイコン生成 →
 # expo prebuild → ビルド番号設定 → archive → export → altoolアップロード。
 
@@ -17,12 +20,18 @@ on:
   workflow_dispatch:
     inputs:
       build_number:
-        description: "TestFlight build number"
+        description: "TestFlight build number (empty = from branch name)"
         required: false
-        default: "26"
+        default: ""
   push:
     branches:
-      - "feat/build26"
+      - "feat/build*"
+    paths-ignore:
+      - ".github/workflows/**"
+
+concurrency:
+  group: testflight-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   testflight:
@@ -33,10 +42,24 @@ jobs:
       APP_STORE_APPLE_ID: "6830215960"
       TEAM_ID: "8RVKPLQ4D9"
       BUNDLE_ID: "com.musicage.app"
-      BUILD_NUMBER: ${{ inputs.build_number || '26' }}
       CI: "true"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve build number
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            BN="$INPUT_BUILD_NUMBER"
+          elif [[ "$GITHUB_REF_NAME" =~ ^feat/build([0-9]+)$ ]]; then
+            BN="${BASH_REMATCH[1]}"
+          else
+            echo "::error::Cannot resolve build number from ref $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "BUILD_NUMBER=$BN" >> "$GITHUB_ENV"
+          echo "Build number: $BN"
 
       - name: Check secrets
         env:
