@@ -65,8 +65,8 @@ const CALM_ENTRANCES: readonly Entrance[] = ['cut', 'fade', 'rise', 'print', 'tr
 const STRONG_ENTRANCES: ReadonlySet<Entrance> = new Set<Entrance>(['drop', 'gather', 'scatter', 'kakejiku', 'unroll']);
 /** A kime line's entrances (§9.3 rule 2). `scatter` is strong but no kime's: the rules never use it. */
 const KIME_ENTRANCES: readonly Entrance[] = ['drop', 'gather', 'kakejiku', 'unroll', 'print'];
-/** The holds a section may settle on (`shake` is strong, a kime line's own). */
-const SECTION_HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'breathe', 'furin', 'notan', 'under-grow'];
+/** The holds a section may settle on (`shake` is a kime line's own; `under-grow` is given line by line). */
+const SECTION_HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'breathe', 'furin', 'notan'];
 const PLACEMENT_POOL: readonly Placement[] = ['top-right', 'bottom-left', 'center', 'top-left', 'bottom-right'];
 const CORNERS: ReadonlySet<Placement> = new Set<Placement>(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
 const EXIT_POOL: readonly LineExit[] = ['auto', ...NAMED_EXITS];
@@ -114,6 +114,14 @@ const AFFINITY = 1.25;
 /** §9.3 rule 4: the seeded wobble on every weight, 0.85 to 1. */
 const JITTER_MIN = 0.85;
 const KEY_SPLIT_MAX_SHARE = 0.4;
+/** §9.3 rule 4 (owner, 2026-12-25): the share of a song's shown lines `under-grow` aims for. */
+const UNDER_GROW_SHARE = 0.08;
+/** ...but at least this many lines, so that a short song shows it too... */
+const UNDER_GROW_MIN_LINES = 2;
+/** ...and never more than this share. */
+const UNDER_GROW_MAX_SHARE = 0.25;
+/** A song of fewer shown lines keeps its section holds untouched. */
+const UNDER_GROW_MIN_SONG = 5;
 
 /** A deterministic weight in [JITTER_MIN, 1] for `key`. */
 function jitter(key: string): number {
@@ -601,6 +609,34 @@ function sectionPalette(
   return { entrances, exits, ornaments, placements, camera, colophons: 0 };
 }
 
+/** A line that may take `under-grow`, with every line that changes along with it. */
+interface UnderGrowCandidate {
+  /** The line, and under `replay` its later appearances. */
+  indices: readonly number[];
+  weight: number;
+}
+
+/**
+ * Which lines take `under-grow` in a song of `shownCount` lines: the heaviest
+ * that fit the target, then, if the song is still short of it, heavier groups
+ * of replays as far as the cap allows.
+ */
+function underGrowLines(candidates: readonly UnderGrowCandidate[], shownCount: number): number[] {
+  if (shownCount < UNDER_GROW_MIN_SONG) return [];
+  const cap = Math.floor(shownCount * UNDER_GROW_MAX_SHARE);
+  const target = Math.min(cap, Math.max(UNDER_GROW_MIN_LINES, Math.round(shownCount * UNDER_GROW_SHARE)));
+  const ranked = heaviestN(candidates.map((c) => [c, c.weight] as const), candidates.length);
+  const chosen = new Set<number>();
+  for (const limit of [target, cap]) {
+    for (const { indices } of ranked) {
+      if (chosen.size >= target) break;
+      if (chosen.has(indices[0]!) || chosen.size + indices.length > limit) continue;
+      for (const i of indices) chosen.add(i);
+    }
+  }
+  return [...chosen];
+}
+
 /** Deterministic fallback direction used when no authored/AI direction exists. */
 export function directSongByRules(lines: readonly string[], seed: string): SongDirection {
   const mode = repeatModeFor(seed);
@@ -810,21 +846,20 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
     remember(direction);
   });
 
-  // Holds can read the entrances and ornaments that actually landed.
+  // One hold a section, changed from the section before.
   let previousHold: Hold | null = null;
+  /** The lines wearing their section's hold (not a kime line's own shake or pulse). */
+  const sectionHeld = new Set<number>();
   for (const [section, members] of bySection) {
     const fresh = members.filter(({ t }) => !(mode === 'replay' && t.returning));
     const ordinary = fresh.filter(({ t }) => !t.kime);
     const deciding = ordinary.length > 0 ? ordinary : fresh;
-    const scores = sectionScores(SECTION_HOLDS, deciding, (part, line) => {
-      if (part === previousHold) return 0;
-      if (part !== 'under-grow') {
-        return holdWeight(part, line, song);
-      }
-      const direction = result[line.t.index]!;
-      if (direction.hold !== 'still' || !underGrowFits(direction)) return 0;
-      return direction.entrance === 'under-lift' ? AFFINITY : 1;
-    }, `${seed}:section${section}:hold`).filter(([part]) =>
+    const scores = sectionScores(
+      SECTION_HOLDS,
+      deciding,
+      (part, line) => (part === previousHold ? 0 : holdWeight(part, line, song)),
+      `${seed}:section${section}:hold`,
+    ).filter(([part]) =>
       (part !== 'furin' && part !== 'notan') || members.every(line => holdWeight(part, line, song) > 0),
     );
     const hold = heaviest(scores) ?? 'still';
@@ -835,19 +870,54 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
       if (mode === 'replay' && t.returning) {
         direction.hold = result[firstAt.get(t.text)!]!.hold;
       } else if (direction.hold === 'still') {
-        direction.hold = hold === 'under-grow' && !underGrowFits(direction) ? 'still' : hold;
+        direction.hold = hold;
+        sectionHeld.add(t.index);
       }
     }
-    if (hold === 'under-grow' || members.some(({ t }) => result[t.index]!.hold === 'under-grow')) continue;
+  }
 
-    // A replay must keep its first layout and cannot spend another section’s fold.
-    const candidates = members.flatMap(({ t }) => {
-      if (t.kime || (mode === 'replay' && t.repeated)) return [];
-      const direction = result[t.index]!;
-      if (halfVerticalIndex(t.chars, direction) < 0) return [];
-      return [[t.index, jitter(`${seed}:${t.index}:layout:half-vertical`)] as const];
-    });
-    const chosen = heaviest(candidates);
+  // A replay must keep its first layout and cannot spend another section’s fold.
+  const foldCandidates = (members: readonly Line[]) => members.flatMap(({ t }) => {
+    if (t.kime || (mode === 'replay' && t.repeated)) return [];
+    const direction = result[t.index]!;
+    if (halfVerticalIndex(t.chars, direction) < 0) return [];
+    return [[t.index, jitter(`${seed}:${t.index}:layout:half-vertical`)] as const];
+  });
+
+  // `under-grow` takes the place of the section's hold on a few lines of the
+  // song. Entrances and exits have landed and stay as they are; an ordinary
+  // line gives up its ornament only when bare lines alone fall short (every
+  // bare line outweighs it), and a kime line never gives up its ornament.
+  const growCandidates = all.flatMap((line): UnderGrowCandidate[] => {
+    if (line === null || !sectionHeld.has(line.t.index)) return [];
+    const { t } = line;
+    const direction = result[t.index]!;
+    const bare = underGrowFits(direction);
+    if (!bare && (t.kime || !underGrowFits({ ...direction, ornament: 'none' }))) return [];
+    const indices = mode === 'replay' && t.repeated
+      ? all.flatMap((other) => (other?.t.text === t.text ? [other.t.index] : []))
+      : [t.index];
+    const foldsHere = indices.some((i) => foldCandidates(bySection.get(all[i]!.t.section)!).length > 0);
+    const holdStaysVisible = bySection.get(t.section)!.some(
+      ({ t: other }) => !indices.includes(other.index) && result[other.index]!.hold === direction.hold,
+    );
+    const weight =
+      (bare ? 1 : 0.2) *
+      (direction.entrance === 'under-lift' ? AFFINITY : 1) *
+      (t.kime ? 0.7 : 1) *
+      (foldsHere ? 0.7 : 1) *
+      (holdStaysVisible ? 1 : 0.7) *
+      jitter(`${seed}:${t.index}:hold:under-grow`);
+    return [{ indices, weight }];
+  });
+  for (const i of underGrowLines(growCandidates, shownCount)) {
+    result[i]!.hold = 'under-grow';
+    result[i]!.ornament = 'none';
+  }
+
+  for (const members of bySection.values()) {
+    if (members.some(({ t }) => result[t.index]!.hold === 'under-grow')) continue;
+    const chosen = heaviest(foldCandidates(members));
     if (chosen !== undefined) result[chosen]!.layout = 'half-vertical';
   }
 

@@ -150,24 +150,46 @@ describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
   });
 
   test('under-grow fits only bare horizontal lines and excludes half-vertical from its section', () => {
-    let selected = 0;
     for (const { shown } of directed) {
-      const grown = shown.filter(({ line }) => line.hold === 'under-grow');
-      selected += grown.filter(({ replay }) => !replay).length;
-      const sections = new Set(grown.map(({ t }) => t.section));
-      for (const { line, t, kime, replay } of shown) {
+      const sections = new Set(shown.filter(({ line }) => line.hold === 'under-grow').map(({ t }) => t.section));
+      for (const { line, t } of shown) {
         if (line.hold === 'under-grow') {
           expect(line.orientation).toBe('horizontal');
           expect(line.ornament).toBe('none');
         }
-        if (!sections.has(t.section)) continue;
-        expect(line.layout).not.toBe('half-vertical');
-        if (!kime && !replay && (line.orientation !== 'horizontal' || line.ornament !== 'none')) {
-          expect(line.hold).toBe('still');
-        }
+        if (sections.has(t.section)) expect(line.layout).not.toBe('half-vertical');
       }
     }
-    expect(selected).toBeGreaterThan(0);
+  });
+
+  // The owner's targets of 2026-12-25 (§9.3 rule 4). Two lines in every song
+  // (one in the five-line song) already make 23 of the bundle's 156 lines,
+  // 14.7%, so the 5-12% target cannot hold over songs this short: here the
+  // bundle is held to 16%, and the test below holds full-length songs to 12%.
+  test('under-grow shows in every song, on at most a quarter of its lines', () => {
+    const off: string[] = [];
+    let grown = 0;
+    let total = 0;
+    for (const { song, shown } of directed) {
+      const n = shown.filter(({ line }) => line.hold === 'under-grow').length;
+      grown += n;
+      total += shown.length;
+      if (n < (shown.length <= 5 ? 1 : 2) || n / shown.length > 0.25) off.push(`${song.key}: ${n}/${shown.length}`);
+    }
+    expect(off).toEqual([]);
+    expect(grown / total).toBeGreaterThanOrEqual(0.05);
+    expect(grown / total).toBeLessThanOrEqual(0.16);
+  });
+
+  test('under-grow takes 5-12% of the lines of a full-length song', () => {
+    const by = (key: string) => SONG_BUNDLE.find((s) => s.key === key)!.lines;
+    const lines = [...by('run-on'), '', ...by('mincho-ballad'), '', ...by('two-hooks')];
+    const shownCount = lines.filter((l) => l.trim() !== '').length;
+    for (const seed of ['架空/一', '架空/二', '架空/三', '架空/四']) {
+      const n = directSongByRules(lines, seed).lines.filter((l) => l.hold === 'under-grow').length;
+      expect(n / shownCount).toBeGreaterThanOrEqual(0.05);
+      expect(n / shownCount).toBeLessThanOrEqual(0.12);
+    }
   });
 
   test('a fitting fold is suppressed when another line in its section takes under-grow', () => {
@@ -180,7 +202,7 @@ describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
     const fold = direction.lines[6]!;
     expect(direction.lines.slice(2).some(line => line.hold === 'under-grow')).toBe(true);
     expect(halfVerticalIndex([...texts[6]!], fold)).toBeGreaterThan(0);
-    expect(fold.hold).toBe('still');
+    expect(fold.hold).not.toBe('under-grow');
     expect(fold.layout).not.toBe('half-vertical');
   });
 

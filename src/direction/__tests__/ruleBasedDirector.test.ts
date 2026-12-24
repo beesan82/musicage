@@ -282,7 +282,8 @@ describe('the ways lines come on (design spec §4, 2026-11-11 evening)', () => {
       const shown = shownOf(SONG, seed);
       const holds = new Map<number, Set<string>>();
       for (const line of shown) {
-        if (line.kime || line.replay) continue;
+        // `under-grow` replaces the section's hold on single lines (rule 4).
+        if (line.kime || line.replay || line.hold === 'under-grow') continue;
         const s = line.traits.section;
         holds.set(s, (holds.get(s) ?? new Set()).add(line.hold));
       }
@@ -487,7 +488,8 @@ describe('the section rules of build 15d-1 (design spec §9.3 rules 1–5)', () 
             new Set(members.map((m) => pick(m.line))).size;
           expect(distinct((l) => l.entrance)).toBeLessThanOrEqual(SECTION_PALETTE.entrance);
           expect(distinct((l) => l.exit ?? 'auto')).toBeLessThanOrEqual(SECTION_PALETTE.exit);
-          expect(distinct((l) => l.hold)).toBe(1);
+          // One hold a section, besides the lines given `under-grow` (rule 4).
+          expect(new Set(members.map((m) => m.line.hold).filter((h) => h !== 'under-grow')).size).toBeLessThanOrEqual(1);
           expect(new Set(members.map((m) => m.line.ornament).filter((o) => o !== 'none')).size).toBeLessThanOrEqual(
             SECTION_PALETTE.ornament,
           );
