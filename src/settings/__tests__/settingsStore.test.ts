@@ -7,7 +7,8 @@ jest.mock('expo-file-system', () => ({
 
 import { File } from 'expo-file-system';
 
-import { DEFAULT_SETTINGS, loadSettings, saveSettings } from '../settingsStore';
+import { PATTERN_OPTIONS } from '../../visualizer/patternChoice';
+import { DEFAULT_SETTINGS,loadSettings, saveSettings } from '../settingsStore';
 
 const FileMock = File as unknown as jest.Mock;
 
@@ -23,7 +24,7 @@ describe('settingsStore', () => {
   test('reads and writes one file, musicage-settings.json in the document directory', async () => {
     mockFile.text.mockResolvedValue('{"autoRecognize":false}');
     await loadSettings();
-    await saveSettings({ autoRecognize: true });
+    await saveSettings({ autoRecognize: true, pattern: 'auto' });
 
     expect(FileMock).toHaveBeenCalledTimes(2);
     for (const call of FileMock.mock.calls) {
@@ -47,22 +48,38 @@ describe('settingsStore', () => {
   });
 
   test('round-trips autoRecognize', async () => {
-    await saveSettings({ autoRecognize: false });
+    await saveSettings({ autoRecognize: false, pattern: 'auto' });
     const written = mockFile.write.mock.calls[0][0] as string;
     mockFile.text.mockResolvedValue(written);
-    expect(await loadSettings()).toEqual({ autoRecognize: false });
+    expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'auto' });
+  });
+
+  test('round-trips every pattern choice', async () => {
+    for (const { value } of PATTERN_OPTIONS) {
+      mockFile.write.mockClear();
+      await saveSettings({ autoRecognize: true, pattern: value });
+      mockFile.text.mockResolvedValue(mockFile.write.mock.calls[0][0] as string);
+      expect(await loadSettings()).toEqual({ autoRecognize: true, pattern: value });
+    }
+  });
+
+  test('a missing or unknown pattern is `auto`, and keeps the other setting', async () => {
+    for (const stored of ['{"autoRecognize":false}', '{"autoRecognize":false,"pattern":"curtain"}']) {
+      mockFile.text.mockResolvedValue(stored);
+      expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'auto' });
+    }
   });
 
   test('saveSettings creates a missing file and returns true', async () => {
     mockFile.exists = false;
-    expect(await saveSettings({ autoRecognize: true })).toBe(true);
+    expect(await saveSettings({ autoRecognize: true, pattern: 'auto' })).toBe(true);
     expect(mockFile.create).toHaveBeenCalledTimes(1);
     expect(mockFile.write).toHaveBeenCalledTimes(1);
   });
 
   test('saveSettings does not create an existing file', async () => {
     mockFile.exists = true;
-    await saveSettings({ autoRecognize: true });
+    await saveSettings({ autoRecognize: true, pattern: 'auto' });
     expect(mockFile.create).not.toHaveBeenCalled();
   });
 
@@ -70,7 +87,7 @@ describe('settingsStore', () => {
     mockFile.write.mockImplementation(() => {
       throw new Error('disk');
     });
-    expect(await saveSettings({ autoRecognize: true })).toBe(false);
+    expect(await saveSettings({ autoRecognize: true, pattern: 'auto' })).toBe(false);
     mockFile.write.mockReset();
   });
 });

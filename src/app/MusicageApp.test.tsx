@@ -26,6 +26,7 @@ import { useSettings } from '../settings/useSettings';
 import { OUTRO_MS } from '../sync/lineScheduler';
 import { LyricStage } from '../typesetting/LyricStage';
 import type { LyricStageProps } from '../typesetting/LyricStage';
+import type { PatternChoice } from '../visualizer/patternChoice';
 import { MusicageApp } from './MusicageApp';
 
 jest.mock('../audio/useEar', () => ({ useEar: jest.fn() }));
@@ -125,8 +126,8 @@ const createRecognition = (state: RecognitionViewState = IDLE_STATE) => ({
   cancel: jest.fn(),
 }) satisfies EarRecognitionController;
 
-const createSettings = (autoRecognize = true, ready = true) => ({
-  settings: { autoRecognize },
+const createSettings = (autoRecognize = true, ready = true, pattern: PatternChoice = 'auto') => ({
+  settings: { autoRecognize, pattern },
   ready,
   update: jest.fn().mockResolvedValue(undefined),
 });
@@ -390,6 +391,31 @@ describe('MusicageApp', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: '閉じる' }));
     expect(screen.queryByLabelText('曲の自動読み取り')).toBeNull();
+  });
+
+  it('hands the stage the pattern fixed in the settings, and saves another choice', async () => {
+    const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
+    const { settings } = mockApp({
+      recognition: createRecognition({ ...IDLE_STATE, result: unavailable }),
+      settings: createSettings(true, true, 'snow'),
+    });
+    const screen = await renderApp();
+    expect(lastStageProps().source).toMatchObject({ kind: 'unsynced', pattern: 'snow' });
+
+    await showControls(screen);
+    await fireEvent.press(screen.getByRole('button', { name: '設定' }));
+    await fireEvent.press(screen.getByTestId('pattern-option-auto'));
+    expect(settings.update).toHaveBeenCalledWith({ pattern: 'auto' });
+  });
+
+  it('ignores a pattern choice until the settings have loaded', async () => {
+    const { settings } = mockApp({ settings: createSettings(true, false) });
+    const screen = await renderApp();
+
+    await showControls(screen);
+    await fireEvent.press(screen.getByRole('button', { name: '設定' }));
+    await fireEvent.press(screen.getByTestId('pattern-option-rain'));
+    expect(settings.update).not.toHaveBeenCalled();
   });
 
   it('ignores the auto recognition toggle until the settings have loaded', async () => {

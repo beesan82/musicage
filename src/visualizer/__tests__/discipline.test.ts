@@ -107,7 +107,7 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     const entries = Object.entries(PATTERN_RENDERERS);
     // Keep the full registry in the brightness check.
     expect(entries.map(([key]) => key).sort()).toEqual(
-      ['bars', 'bars-bold', 'landscape', 'lantern', 'moire', 'rain', 'ring', 'ripple', 'shadow', 'squeeze', 'stipple', 'suminagashi', 'tatewaku', 'wave'],
+      ['bars', 'bars-bold', 'fog', 'landscape', 'lantern', 'moire', 'moonpath', 'rain', 'ring', 'ripple', 'shadow', 'snow', 'squeeze', 'stipple', 'strings', 'suminagashi', 'tatewaku', 'wave'],
     );
     for (const [, renderer] of entries) {
       const light = lightBudgetOf(renderer!.budget, width, height);
@@ -118,12 +118,12 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     }
   });
 
-  test('only `bars-bold`, `rain`, `ripple` and `stipple` have a separate beat flash', () => {
+  test('only `bars-bold`, `rain`, `ripple`, `stipple` and `strings` have a separate beat flash', () => {
     const flashing = Object.entries(PATTERN_RENDERERS)
       .filter(([, renderer]) => renderer!.budget.flashArea > 0 || renderer!.budget.flashInk > 0)
       .map(([key]) => key)
       .sort();
-    expect(flashing).toEqual(['bars-bold', 'rain', 'ripple', 'stipple']);
+    expect(flashing).toEqual(['bars-bold', 'rain', 'ripple', 'stipple', 'strings']);
     for (const [, renderer] of Object.entries(PATTERN_RENDERERS)) {
       // The nameplate lights the same elements only (§9.6).
       expect(renderer!.plateBudget.flashArea > 0).toBe(renderer!.budget.flashArea > 0);
@@ -133,7 +133,9 @@ describe('the brightness discipline, checked from each renderer’s worst case',
   test.each([
     ['moire', 'standard'], ['moire', 'plate'],
     ['suminagashi', 'standard'], ['suminagashi', 'plate'],
-  ] as const)('%s keeps all its strokes below +2/255 at %s presence', (key, presence) => {
+    ['snow', 'standard'], ['snow', 'plate'],
+    ['moonpath', 'standard'], ['moonpath', 'plate'],
+  ] as const)('%s keeps everything it draws below +2/255 at %s presence', (key, presence) => {
     const renderer = PATTERN_RENDERERS[key]!;
     const budget = presence === 'plate' ? renderer.plateBudget : renderer.budget;
     const light = lightBudgetOf(budget, 375, 667, presence);

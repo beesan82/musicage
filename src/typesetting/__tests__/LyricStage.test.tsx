@@ -2430,6 +2430,16 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(view.getAllByTestId(/^band-rule-/)).toHaveLength(METER_BOLD_RULE_COUNT);
   });
 
+  test('a back pattern replaced mid-song (another choice in the settings) goes at once, not over the type', async () => {
+    const Back = jest.fn((_props: PatternRendererProps) => null);
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const view = await render(at(nameplate('ripple')));
+    Back.mockClear();
+    await view.rerender(at(nameplate('bars-bold')));
+    expect(view.getByTestId('pattern-band-rule-bars-bold')).toBeTruthy();
+    expect(Back).not.toHaveBeenCalled();
+  });
+
   test('the lyric sheet always shows `bars-bold`, whatever the song’s pattern', async () => {
     const view = await render(at(sheet(null)));
     expect(view.getByTestId('pattern-band-rule-bars-bold')).toBeTruthy();

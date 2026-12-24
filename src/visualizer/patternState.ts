@@ -16,9 +16,13 @@ import { useMemo } from 'react';
 import { useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
+import { FOG_DENSITY_MIN } from './patterns/fog';
+import type { MoonpathValues } from './patterns/moonpath';
 import { waveEmptyHistory } from './patterns/wave';
 import { RIPPLE_MAX_RINGS } from './patterns/ripple';
 import { STIPPLE_WAVE_MS } from './patterns/stipple';
+import { stringsStart } from './patterns/strings';
+import type { StringsValues } from './patterns/strings';
 
 export interface WaveState {
   level: SharedValue<number>;
@@ -95,6 +99,14 @@ export interface StippleState {
   kimeSeenAtMs: SharedValue<number>;
 }
 
+/** One shared value for each number of the strings (strings.ts StringsValues). */
+export type StringsState = { [K in keyof StringsValues]: SharedValue<number> } & {
+  kimeSeenAtMs: SharedValue<number>;
+};
+
+/** Where the strings start: at rest, none plucked. */
+const STRINGS_START = stringsStart();
+
 export interface PatternState {
   wave: WaveState;
   ripple: RippleState;
@@ -106,6 +118,13 @@ export interface PatternState {
   ring: RingState;
   tatewaku: TatewakuState;
   stipple: StippleState;
+  strings: StringsState;
+  /** The snow's pace, and how far it has fallen, ms at a pace of 1. */
+  snow: { pace: SharedValue<number>; fall: SharedValue<number> };
+  /** The fog's pace, how long it has drifted (ms at a pace of 1) and its bands' density. */
+  fog: { pace: SharedValue<number>; drift: SharedValue<number>; density: SharedValue<number> };
+  /** One shared value for each number of the moon path (moonpath.ts MoonpathValues). */
+  moonpath: { [K in keyof MoonpathValues]: SharedValue<number> };
 }
 
 /** An empty ring table. */
@@ -163,6 +182,27 @@ export function usePatternState(): PatternState {
   const dotFlash = useSharedValue(0);
   const dotOnset = useSharedValue(0);
   const dotKime = useSharedValue(0);
+  const strClock = useSharedValue(STRINGS_START.clock);
+  const strBeat = useSharedValue(STRINGS_START.beatAtMs);
+  const strStrength = useSharedValue(STRINGS_START.strength);
+  const strPluck = useSharedValue(STRINGS_START.pluckAtMs);
+  const strString = useSharedValue(STRINGS_START.pluckString);
+  const strCount = useSharedValue(STRINGS_START.pluckCount);
+  const strReach = useSharedValue(STRINGS_START.pluckReach);
+  const strMean = useSharedValue(STRINGS_START.mean);
+  const strOnset = useSharedValue(STRINGS_START.onsetSeenAtMs);
+  const strPluckOnset = useSharedValue(STRINGS_START.pluckOnsetAtMs);
+  const strKime = useSharedValue(0);
+  const snowPace = useSharedValue(0);
+  const snowFall = useSharedValue(0);
+  const fogPace = useSharedValue(0);
+  const fogDrift = useSharedValue(0);
+  const fogDensity = useSharedValue(FOG_DENSITY_MIN);
+  const moonPace = useSharedValue(0);
+  const moonFlow = useSharedValue(0);
+  const moonLift = useSharedValue(0);
+  const moonSwell = useSharedValue(0);
+  const moonOnset = useSharedValue(0);
   return useMemo(
     () => ({
       wave: {
@@ -226,6 +266,22 @@ export function usePatternState(): PatternState {
         onsetSeenAtMs: dotOnset,
         kimeSeenAtMs: dotKime,
       },
+      strings: {
+        clock: strClock,
+        beatAtMs: strBeat,
+        strength: strStrength,
+        pluckAtMs: strPluck,
+        pluckString: strString,
+        pluckCount: strCount,
+        pluckReach: strReach,
+        mean: strMean,
+        onsetSeenAtMs: strOnset,
+        pluckOnsetAtMs: strPluckOnset,
+        kimeSeenAtMs: strKime,
+      },
+      snow: { pace: snowPace, fall: snowFall },
+      fog: { pace: fogPace, drift: fogDrift, density: fogDensity },
+      moonpath: { pace: moonPace, flow: moonFlow, lift: moonLift, swell: moonSwell, onsetSeenAtMs: moonOnset },
     }),
     [
       dotFlash,
@@ -237,6 +293,14 @@ export function usePatternState(): PatternState {
       dotProgress,
       dotStrength,
       dotWaveMs,
+      strClock, strBeat, strStrength, strPluck, strString, strCount, strReach, strMean, strOnset, strPluckOnset,
+      strKime,
+      snowPace,
+      snowFall,
+      fogPace,
+      fogDrift,
+      fogDensity,
+      moonPace, moonFlow, moonLift, moonSwell, moonOnset,
       landKime,
       lanternClock,
       lanternEnvelope,

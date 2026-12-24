@@ -19,7 +19,8 @@ import { useSettings } from '../settings/useSettings';
 import { chromeFont, chromeTheme, withAlpha } from '../theme/chrome';
 import type { ChromeFonts, ChromeTheme } from '../theme/chrome';
 import { LyricStage } from '../typesetting/LyricStage';
-import { devicePatternBook } from '../visualizer/patternStore';
+import { fixedPatternOf } from '../visualizer/patternChoice';
+import type { PatternChoice } from '../visualizer/patternChoice';
 import { useStageSource } from './useStageSource';
 import { CONTROLS_HOLD_MS, CONTROLS_LEAVE_MS, useTransientControls } from './useTransientControls';
 
@@ -121,8 +122,7 @@ export function MusicageApp({
     status: ear.status,
     playback,
     result,
-    // The songs' visualizer patterns, by key only, kept on the device (spec §9.1).
-    patternBook: devicePatternBook(),
+    fixedPattern: fixedPatternOf(settings.pattern),
   });
   // Always-on object manners: no sleep while listening, and a slow wander of
   // the text layer so an OLED does not burn the stage and wordmark in.
@@ -189,6 +189,13 @@ export function MusicageApp({
     (next: boolean) => {
       if (!ready) return;
       void update({ autoRecognize: next });
+    },
+    [ready, update],
+  );
+  const selectPattern = useCallback(
+    (next: PatternChoice) => {
+      if (!ready) return;
+      void update({ pattern: next });
     },
     [ready, update],
   );
@@ -279,6 +286,7 @@ export function MusicageApp({
       </SafeAreaView>
       <SettingsSheet
         onClose={() => setSettingsVisible(false)}
+        onSelectPattern={selectPattern}
         onToggleAutoRecognize={toggleAutoRecognize}
         patternReading={stage.patternReading}
         settings={settings}

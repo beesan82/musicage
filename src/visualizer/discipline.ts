@@ -3,7 +3,9 @@
 // put on the screen. The patterns draw thin lines and dots in the ink (the
 // accent only for a beat's local flash), never a bright surface, so the light
 // they add is bounded by their inked area. The lantern and shadow also budget
-// their local amber gradients by opacity-weighted area. Each pattern states its area as a
+// their local amber gradients by opacity-weighted area, and the snow its soft
+// flakes (a blur spreads light without adding any), and the fog its moon and
+// bands by their gradients' mean. Each pattern states its area as a
 // VisualizerBudget (its worst case: every element at full size and opacity)
 // and lightBudgetOf turns it into the screen-average contribution the spec
 // caps, so the caps are checked by the tests rather than by eye.

@@ -3,7 +3,6 @@ import {
   crossfadeIn,
   DEFAULT_PATTERN,
   interludeShowsClock,
-  isVisualizerKey,
   lineClearance,
   NAMEPLATE_STAND_IN,
   PATTERN_CROSSFADE_MS,
@@ -19,21 +18,14 @@ const STAGES: VisualizerStage[] = ['clock', 'nameplate', 'sheet', 'synced', 'int
 const all = () => true;
 
 describe('the patterns of the first set (design spec §9.1)', () => {
-  test('twelve keys, `bars` first; foot and back as the spec’s table', () => {
+  test('eighteen keys, `bars` first; foot and back as the spec’s table', () => {
     // Rewritten for build 15b step 2: `tatewaku` stands where `curtain` stood (design spec §9.1).
-    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow']);
+    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath']);
     expect(DEFAULT_PATTERN).toBe('bars');
     const foot = VISUALIZER_KEYS.filter((k) => VISUALIZER_PLACE[k] === 'foot');
     expect(foot).toEqual(['bars', 'bars-bold', 'wave']);
     expect(VISUALIZER_PLACE.tatewaku).toBe('back');
     expect(VISUALIZER_PLACE.lantern).toBe('back');
-  });
-
-  test('isVisualizerKey accepts the keys only', () => {
-    for (const key of VISUALIZER_KEYS) expect(isVisualizerKey(key)).toBe(true);
-    for (const value of ['', 'mandala', 'BARS', null, undefined, 3, {}]) expect(isVisualizerKey(value)).toBe(false);
-    // `curtain` was shelved (build 15b step 2): no key any more, so a stored one is dropped.
-    expect(isVisualizerKey('curtain')).toBe(false);
   });
 });
 
@@ -160,8 +152,8 @@ describe('the nameplate’s stronger stage (design spec §9.6, 2026-12-05)', () 
   test('the stand-in left: stipple → bars-bold; never for a key itself, never `bars`', () => {
     expect(NAMEPLATE_STAND_IN).toEqual({ stipple: 'bars-bold' });
     for (const [key, standIn] of Object.entries(NAMEPLATE_STAND_IN)) {
-      expect(isVisualizerKey(key)).toBe(true);
-      expect(isVisualizerKey(standIn)).toBe(true);
+      expect(VISUALIZER_KEYS).toContain(key);
+      expect(VISUALIZER_KEYS).toContain(standIn);
       expect(standIn).not.toBe(key);
       expect(standIn).not.toBe(DEFAULT_PATTERN);
       // A stand-in is not itself stood in for (no chains).
@@ -241,7 +233,7 @@ describe('the synced song between its lines (§9.4 decision 5, 2026-12-03)', () 
     expect(interludeShowsClock('bars', all)).toBe(true);
     expect(interludeShowsClock('bars-bold', all)).toBe(true);
     expect(interludeShowsClock('wave', all)).toBe(true);
-    for (const key of ['ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow'] as const) {
+    for (const key of ['ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath'] as const) {
       expect(interludeShowsClock(key, all)).toBe(false);
     }
     // A back pattern not drawn yet is drawn as `bars`, a foot pattern: the clock shows.

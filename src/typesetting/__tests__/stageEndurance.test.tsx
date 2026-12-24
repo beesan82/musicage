@@ -560,6 +560,162 @@ test.each([false, true])('the nameplate draws two moire fields with reduced moti
   await view.unmount();
 });
 
+test.each([false, true])('the nameplate draws thirteen strings and plucks one, reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の弦', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'strings',
+  }, reducedMotion));
+  const read = (v: unknown) => (isSharedValue(v) ? v.value : v);
+  const nodes = (pattern: RegExp) => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    return container.queryAll((n) => typeof n.type === 'string' && pattern.test(String(n.props.testID)));
+  };
+  const strings = () => {
+    const found = nodes(/-strings-string-\d+$/);
+    expect(found).toHaveLength(13);
+    return found.map(({ props: { points, opacity } }) => ({ points: read(points), opacity: Number(read(opacity)) }));
+  };
+
+  await flushUI();
+  const first = strings();
+  // Into the pluck of the beat at the start of the act.
+  await pass(150, values);
+  const plucked = strings();
+  if (reducedMotion) {
+    expect(plucked).toEqual(first);
+    expect(nodes(/-strings-(amber|node)$/)).toHaveLength(0);
+  } else {
+    expect(plucked).not.toEqual(first);
+    // One string's ink has given way to amber, with the node on it.
+    expect(plucked.filter(({ opacity }) => opacity === 0)).toHaveLength(1);
+    expect(Number(read(nodes(/-strings-amber$/)[0]!.props.opacity))).toBeGreaterThan(0.2);
+    expect(Number(read(nodes(/-strings-node$/)[0]!.props.opacity))).toBeCloseTo(0.6);
+  }
+  expect(skiaRejections(view)).toEqual([]);
+  await view.unmount();
+});
+
+test.each([false, true])('the nameplate draws sixteen flakes that never twinkle, reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の雪', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'snow',
+  }, reducedMotion));
+  const flakes = () => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    const found = container.queryAll((n) => n.type === 'skCircle' && /-snow-flake-\d+$/.test(String(n.props.testID)));
+    expect(found).toHaveLength(16);
+    return found.map(({ props: { c, r, opacity } }) => {
+      // Fixed numbers: neither the size nor the light follows anything.
+      expect([typeof r, typeof opacity]).toEqual(['number', 'number']);
+      return { at: isSharedValue(c) ? c.value : c, r, opacity };
+    });
+  };
+
+  await flushUI();
+  const first = flakes();
+  await pass(1000, values);
+  const later = flakes();
+  expect(later.map(({ r, opacity }) => [r, opacity])).toEqual(first.map(({ r, opacity }) => [r, opacity]));
+  if (reducedMotion) expect(later).toEqual(first);
+  else later.forEach(({ at }, i) => expect(at).not.toEqual(first[i]!.at));
+  expect(skiaRejections(view)).toEqual([]);
+  await view.unmount();
+});
+
+test.each([false, true])('the nameplate draws a fixed moon behind four drifting bands of fog, reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  values.energy.value = 0;
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の夜霧', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'fog',
+  }, reducedMotion));
+  const read = (v: unknown) => (isSharedValue(v) ? v.value : v);
+  const nodes = (pattern: RegExp, count: number) => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    const found = container.queryAll((n) => typeof n.type === 'string' && pattern.test(String(n.props.testID)));
+    expect(found).toHaveLength(count);
+    return found;
+  };
+  const moon = () => {
+    const { cx, cy, r, opacity } = nodes(/-fog-moon$/, 1)[0]!.props;
+    return [cx, cy, r, opacity];
+  };
+  const banks = () => nodes(/-fog-band-\d-bank-\d$/, 8).map((n) => read(n.props.transform));
+  const densities = () => nodes(/-fog-band-\d$/, 4).map((n) => Number(read(n.props.opacity)));
+
+  await flushUI();
+  const light = moon();
+  // Fixed numbers: nothing moves the moon or its light.
+  expect(light.map((v) => typeof v)).toEqual(['number', 'number', 'number', 'number']);
+  const places = banks();
+  const quiet = densities();
+  values.energy.value = 1;
+  await pass(1000, values);
+  expect(moon()).toEqual(light);
+  if (reducedMotion) {
+    expect(banks()).toEqual(places);
+    expect(densities()).toEqual(quiet);
+  } else {
+    banks().forEach((place, i) => expect(place).not.toEqual(places[i]));
+    // Thicker for the loud song, by a quarter at the most.
+    densities().forEach((density, i) => {
+      expect(density).toBeGreaterThan(quiet[i]!);
+      expect(density).toBeLessThanOrEqual(quiet[i]! * 1.25 + 1e-9);
+    });
+  }
+  expect(skiaRejections(view)).toEqual([]);
+  await view.unmount();
+});
+
+test.each([false, true])('the nameplate draws a path of glints that shimmer by their length only, reduced motion %s', async (reducedMotion) => {
+  const values = gridValues();
+  const view = await render(stage(values, {
+    kind: 'unsynced',
+    track: { title: '架空の月', artist: '架空の楽団' },
+    direction: songDirection(),
+    reason: 'instrumental',
+    pattern: 'moonpath',
+  }, reducedMotion));
+  const rows = () => {
+    const container = view.container as unknown as { queryAll: (p: (n: HostNode) => boolean) => HostNode[] };
+    const found = container.queryAll((n) => typeof n.type === 'string' && /-moonpath-row-\d+$/.test(String(n.props.testID)));
+    expect(found).toHaveLength(24);
+    return found.map(({ props: { points, strokeWidth, opacity } }) => {
+      // Fixed numbers: neither the thickness nor the light follows anything.
+      expect([typeof strokeWidth, typeof opacity]).toEqual(['number', 'number']);
+      return { points: (isSharedValue(points) ? points.value : points) as unknown[], strokeWidth, opacity };
+    });
+  };
+  const count = (from: ReturnType<typeof rows>) => from.reduce((sum, { points }) => sum + points.length, 0);
+
+  await flushUI();
+  const first = rows();
+  await pass(1000, values);
+  const later = rows();
+  expect(later.map(({ strokeWidth, opacity }) => [strokeWidth, opacity]))
+    .toEqual(first.map(({ strokeWidth, opacity }) => [strokeWidth, opacity]));
+  if (reducedMotion) {
+    expect(later).toEqual(first);
+  } else {
+    later.forEach(({ points }, i) => expect(points).not.toEqual(first[i]!.points));
+    // The beat's glints have come up at the edges.
+    expect(count(later)).toBeGreaterThan(count(first));
+  }
+  expect(skiaRejections(view)).toEqual([]);
+  await view.unmount();
+});
+
 test.each([false, true])('the nameplate draws suminagashi with reduced motion %s', async (reducedMotion) => {
   const values = gridValues();
   const view = await render(stage(values, {

@@ -10,12 +10,16 @@ import type { VisualizerBudget, VisualizerPresence } from './discipline';
 import type { PatternState } from './patternState';
 import { DEFAULT_PATTERN } from './patterns';
 import type { Box, VisualizerKey } from './patterns';
+import { fogBudget } from './patterns/fog';
+import { FogPattern } from './patterns/FogPattern';
 import { lanternBudget } from './patterns/lantern';
 import { LanternPattern } from './patterns/LanternPattern';
 import { landscapeBudget } from './patterns/landscape';
 import { LandscapePattern } from './patterns/LandscapePattern';
 import { moireBudget } from './patterns/moire';
 import { MoirePattern } from './patterns/MoirePattern';
+import { moonpathBudget } from './patterns/moonpath';
+import { MoonpathPattern } from './patterns/MoonpathPattern';
 import { ringBudget } from './patterns/ring';
 import { RingPattern } from './patterns/RingPattern';
 import { rainBudget } from './patterns/rain';
@@ -24,8 +28,12 @@ import { rippleBudget } from './patterns/ripple';
 import { RipplePattern } from './patterns/RipplePattern';
 import { shadowBudget } from './patterns/shadow';
 import { ShadowPattern } from './patterns/ShadowPattern';
+import { snowBudget } from './patterns/snow';
+import { SnowPattern } from './patterns/SnowPattern';
 import { squeezeBudget } from './patterns/squeeze';
 import { SqueezePattern } from './patterns/SqueezePattern';
+import { stringsBudget } from './patterns/strings';
+import { StringsPattern } from './patterns/StringsPattern';
 import { suminagashiBudget } from './patterns/suminagashi';
 import { SuminagashiPattern } from './patterns/SuminagashiPattern';
 import { stippleBudget } from './patterns/stipple';
@@ -159,6 +167,10 @@ export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRe
   moire: { Component: MoirePattern, budget: moireBudget(), plateBudget: moireBudget('plate') },
   shadow: { Component: ShadowPattern, budget: shadowBudget(), plateBudget: shadowBudget('plate') },
   squeeze: { Component: SqueezePattern, budget: squeezeBudget(), plateBudget: squeezeBudget('plate') },
+  strings: { Component: StringsPattern, budget: stringsBudget(), plateBudget: stringsBudget('plate') },
+  snow: { Component: SnowPattern, budget: snowBudget(), plateBudget: snowBudget('plate') },
+  fog: { Component: FogPattern, budget: fogBudget(), plateBudget: fogBudget('plate') },
+  moonpath: { Component: MoonpathPattern, budget: moonpathBudget(), plateBudget: moonpathBudget('plate') },
   stipple: { Component: StipplePattern, budget: stippleBudget(), plateBudget: stippleBudget('plate') },
   tatewaku: {
     Component: TatewakuPattern,

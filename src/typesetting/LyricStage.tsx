@@ -101,8 +101,8 @@ export type StageSource =
        */
       dropAtMs?: number | null;
       /**
-       * The song's visualizer pattern (design spec §9.1), once chosen or
-       * remembered; null or absent until then (the stage shows `bars`).
+       * The song's visualizer pattern (design spec §9.1), once chosen; null
+       * or absent until then (the stage shows `bars`).
        */
       pattern?: VisualizerKey | null;
       /**

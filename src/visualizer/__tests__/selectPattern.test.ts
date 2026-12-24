@@ -1,5 +1,4 @@
 import { earLevelFromDb } from '../../audio/earLevel';
-import { fnv1a } from '../../direction/hash';
 import { VISUALIZER_KEYS } from '../patterns';
 import {
   choosePattern,
@@ -11,12 +10,13 @@ import {
   LOW_LEADS_DB,
   OBSERVE_AUDIBLE_MS,
   OBSERVE_LIMIT_MS,
-  PATTERN_RULES_VERSION,
   PATTERN_TABLE,
   patternCandidates,
   quantize,
+  WILDCARD_CANDIDATES,
+  WILDCARD_RATE,
 } from '../selectPattern';
-import type { AcousticClass, AcousticSummary, PatternSample } from '../selectPattern';
+import type { AcousticClass, AcousticSummary, PatternSample, RandomSource } from '../selectPattern';
 
 // Synthetic feature streams only: no audio, no song. Levels are written in
 // dBFS and turned into the ear's 0..1 (earLevel.ts), as the device sends them.
@@ -44,6 +44,22 @@ const BRIGHT = summary({ mid: ear(-55), high: ear(-60) });
 const LOOSE = summary({ confidence: 0.2, bpmSpread: 0.2 });
 const SLOW_QUIET = summary({ bpm: 80, energy: ear(-62) });
 const PLAIN = summary();
+
+/** Gives the numbers in turn, over and over. */
+const numbers = (...values: number[]): RandomSource => {
+  let i = 0;
+  return () => values[i++ % values.length]!;
+};
+/** The lowest first number that is no wildcard, and the highest Math.random can come near. */
+const FROM_ROW = WILDCARD_RATE;
+const NEARLY_ONE = 1 - Number.EPSILON;
+/** A number that picks candidate `i` of `n`. */
+const at = (i: number, n: number) => (i + 0.5) / n;
+/** What each candidate's even share of the numbers draws when there is no wildcard. */
+const rowDraws = (s: AcousticSummary) => {
+  const n = patternCandidates(quantize(s)).length;
+  return Array.from({ length: n }, (_, i) => choosePattern(s, numbers(FROM_ROW, at(i, n))).key);
+};
 
 const sample = (timestampMs: number, over: Partial<PatternSample> = {}): PatternSample => ({
   timestampMs,
@@ -145,22 +161,25 @@ describe('every row and every pattern is reachable from realistic summaries (des
           grid.push(
             summary({ bpm, energy: ear(energy), low: ear(b.low), mid: ear(b.mid), high: ear(b.high), ...st }),
           );
-  const SEEDS = Array.from({ length: 24 }, (_, i) => `架空の人/架空の歌${i}`);
 
   test('each row of the table is the first match for some realistic summary', () => {
     const rows = new Set(grid.map((s) => PATTERN_TABLE.findIndex((row) => row.when(quantize(s)))));
     expect([...rows].sort((a, b) => a - b)).toEqual(PATTERN_TABLE.map((_, i) => i));
   });
 
-  test('each pattern but `bars` is chosen for some realistic summary and seed; `bars` for none (rules v7)', () => {
+  test('each pattern but `bars` is drawn from the row of some realistic summary; `bars` from none (rules v8)', () => {
     const chosen = new Set<string>();
-    for (const s of grid) for (const seed of SEEDS) chosen.add(choosePattern(s, seed));
+    for (const s of grid) for (const key of rowDraws(s)) chosen.add(key);
     expect(chosen.has('rain')).toBe(true);
     expect(chosen.has('lantern')).toBe(true);
     expect(chosen.has('squeeze')).toBe(true);
     expect(chosen.has('moire')).toBe(true);
     expect(chosen.has('suminagashi')).toBe(true);
     expect(chosen.has('shadow')).toBe(true);
+    expect(chosen.has('strings')).toBe(true);
+    expect(chosen.has('snow')).toBe(true);
+    expect(chosen.has('fog')).toBe(true);
+    expect(chosen.has('moonpath')).toBe(true);
     expect([...chosen].sort()).toEqual(VISUALIZER_KEYS.filter((k) => k !== 'bars').sort());
   });
 
@@ -207,7 +226,6 @@ describe('every possible combination of classes (rules v4, the bias fix of 2026-
       for (const balance of ['low', 'even', 'high'] as const)
         for (const stability of ['steady', 'fair', 'loose'] as const)
           if (tempo !== 'unknown' || stability === 'loose') POSSIBLE.push({ tempo, energy, balance, stability });
-  const SEEDS = Array.from({ length: 32 }, (_, i) => `架空の人/架空の歌${i}`);
 
   test('each combination counted as possible is one quantize really gives', () => {
     // 3 tempos × 3 × 3 × 3, and 9 without a tempo (loose only).
@@ -232,35 +250,101 @@ describe('every possible combination of classes (rules v4, the bias fix of 2026-
     expect([...rows].sort((a, b) => a - b)).toEqual(PATTERN_TABLE.map((_, i) => i));
   });
 
-  test('`bars` is never a song’s choice, observed or given up', () => {
-    for (const c of POSSIBLE) for (const seed of SEEDS) expect(choosePattern(summaryFor(c), seed)).not.toBe('bars');
-    for (const seed of SEEDS) expect(fallbackPattern(seed)).not.toBe('bars');
-  });
-
-  test('deterministic: the same summary and seed give the same key, one of the row’s candidates', () => {
-    for (const c of POSSIBLE) {
-      const s = summaryFor(c);
-      for (const seed of SEEDS.slice(0, 6)) {
-        const key = choosePattern(s, seed);
-        expect(choosePattern({ ...s }, seed)).toBe(key);
-        expect(patternCandidates(c)).toContain(key);
-        expect(key).toBe(patternCandidates(c)[fnv1a(seed) % patternCandidates(c).length]);
+  test('`bars` is never drawn: from a row, by a wildcard, or given up', () => {
+    const steps = [0, 0.1, FROM_ROW - 0.001, FROM_ROW, 0.5, 0.9, NEARLY_ONE];
+    for (const first of steps) {
+      // 1 and NaN are outside Math.random's range: even a broken source gives no `bars`.
+      for (const second of [...steps, 1, Number.NaN]) {
+        for (const c of POSSIBLE) expect(choosePattern(summaryFor(c), numbers(first, second)).key).not.toBe('bars');
+        expect(fallbackPattern(numbers(first, second)).key).not.toBe('bars');
       }
     }
   });
 
-  test('the fallback is the last row’s candidate picked by the seed, the same every time', () => {
-    const last = PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates;
-    for (const seed of SEEDS) {
-      expect(fallbackPattern(seed)).toBe(last[fnv1a(seed) % last.length]);
-      expect(fallbackPattern(seed)).toBe(fallbackPattern(seed));
+  test('without a wildcard the draw is one of the row’s candidates, each with an even share', () => {
+    for (const c of POSSIBLE) expect(rowDraws(summaryFor(c))).toEqual([...patternCandidates(c)]);
+  });
+});
+
+describe('how often each pattern comes up (rules v8: the owner saw none of the four new ones on build 26)', () => {
+  const NEW_KEYS = ['squeeze', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath'] as const;
+  const ALL: AcousticClass[] = [];
+  for (const tempo of ['slow', 'mid', 'fast', 'unknown'] as const)
+    for (const energy of ['low', 'mid', 'high'] as const)
+      for (const balance of ['low', 'even', 'high'] as const)
+        for (const stability of ['steady', 'fair', 'loose'] as const) ALL.push({ tempo, energy, balance, stability });
+  // Without a tempo the beat is always loose (quantize): the combinations a summary can really give.
+  const POSSIBLE = ALL.filter((c) => c.tempo !== 'unknown' || c.stability === 'loose');
+
+  /** Each combination counts once and its row's candidates share it evenly; the shares sum to 1. */
+  const shares = (classes: readonly AcousticClass[]): Map<string, number> => {
+    const share = new Map<string, number>();
+    for (const c of classes) {
+      const candidates = patternCandidates(c);
+      for (const key of candidates) share.set(key, (share.get(key) ?? 0) + 1 / candidates.length / classes.length);
     }
-    // Different seeds reach every candidate of the last row.
-    expect(new Set(SEEDS.map(fallbackPattern))).toEqual(new Set(last));
+    return share;
+  };
+
+  test.each([
+    ['all 108 combinations of classes', ALL, 108],
+    ['the 90 combinations quantize can give', POSSIBLE, 90],
+  ] as const)('over %s, each new pattern has 5%% or more and no pattern more than 25%%', (_name, classes, count) => {
+    expect(classes).toHaveLength(count);
+    const share = shares(classes);
+    expect([...share.values()].reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
+    for (const key of NEW_KEYS) expect([key, (share.get(key) ?? 0) >= 0.05]).toEqual([key, true]);
+    for (const [key, value] of share) expect([key, value <= 0.25]).toEqual([key, true]);
+    expect(share.has('bars')).toBe(false);
   });
 
-  test('the rules are version 7', () => {
-    expect(PATTERN_RULES_VERSION).toBe(7);
+  test('over all 108 combinations every pattern has 5% or more, the older ones too (2026-12-24)', () => {
+    // Before, `rain` had 0.6% and `lantern` 0.3%: one narrow row each.
+    const share = shares(ALL);
+    for (const key of VISUALIZER_KEYS.filter((k) => k !== 'bars')) {
+      expect([key, (share.get(key) ?? 0) >= 0.05]).toEqual([key, true]);
+    }
+    expect(share.get('snow')).toBeCloseTo((16 / 3 + 2 / 4) / 108, 9);
+    expect(share.get('rain')).toBeCloseTo((8 / 3 + 2 / 4 + 7 / 3) / 108, 9);
+    expect(share.get('fog')).toBeCloseTo((8 / 3 + 12 / 4 + 2 / 4) / 108, 9);
+    expect(share.get('lantern')).toBeCloseTo((12 / 4 + 1 / 3 + 3 / 4 + 8 / 6) / 108, 9);
+    expect(share.get('moonpath')).toBeCloseTo((3 / 5 + 3 / 3 + 6 / 5 + 3 / 4 + 3 / 4 + 8 / 6) / 108, 9);
+  });
+
+  test('no new pattern waits on more than two classes at once', () => {
+    // Each of them is a candidate for at least 8 of the 108 combinations
+    // (version 7: 1 each for moire, suminagashi and shadow).
+    for (const key of NEW_KEYS) {
+      const combinations = ALL.filter((c) => patternCandidates(c).includes(key)).length;
+      expect([key, combinations >= 8]).toEqual([key, true]);
+    }
+  });
+
+  test('each new pattern keeps to its side of the songs', () => {
+    const where = (key: string) => ALL.filter((c) => patternCandidates(c).includes(key as never));
+    // moire: a steady beat only. suminagashi: a loose beat only.
+    expect(where('moire').every((c) => c.stability === 'steady')).toBe(true);
+    expect(where('suminagashi').every((c) => c.stability === 'loose')).toBe(true);
+    // strings: a steady beat at a mid or fast tempo only.
+    expect(where('strings').every((c) => c.stability === 'steady' && (c.tempo === 'mid' || c.tempo === 'fast'))).toBe(true);
+    // snow: never bass-led, never lively (without a tempo counts as calm); most of its songs are slow or quiet.
+    const snowy = where('snow');
+    expect(snowy.every((c) => c.balance !== 'low')).toBe(true);
+    expect(snowy.some((c) => c.energy !== 'low' && (c.tempo === 'mid' || c.tempo === 'fast'))).toBe(false);
+    expect(snowy.filter((c) => c.energy === 'low' || c.tempo === 'slow').length / snowy.length).toBeGreaterThan(0.75);
+    // fog: never bass-led; a loose beat, or a slow and quiet song.
+    const foggy = where('fog');
+    expect(foggy.every((c) => c.balance !== 'low')).toBe(true);
+    expect(foggy.every((c) => c.stability === 'loose' || (c.tempo === 'slow' && c.energy === 'low'))).toBe(true);
+    // moonpath: bass-led or at a mid tempo, never bright, and in every bass-led song of a mid tempo.
+    const moonlit = where('moonpath');
+    expect(moonlit.every((c) => c.balance === 'low' || (c.balance === 'even' && c.tempo === 'mid'))).toBe(true);
+    expect(moonlit.filter((c) => c.balance === 'low' && c.tempo === 'mid')).toHaveLength(9);
+    // shadow: bass-led only.
+    expect(where('shadow').every((c) => c.balance === 'low')).toBe(true);
+    // squeeze: never for a slow and quiet song, and not for a loose beat.
+    expect(where('squeeze').some((c) => c.tempo === 'slow' && c.energy === 'low')).toBe(false);
+    expect(where('squeeze').some((c) => c.stability === 'loose' && c.balance !== 'high')).toBe(false);
   });
 });
 
@@ -268,11 +352,22 @@ describe('the table (design spec §9.1), first matching row', () => {
   test.each([
     ['fast, loud and steady', FAST_LOUD_STEADY, ['landscape']],
     // Rules version 4: fast and steady is enough for `landscape`; loudness only narrows the row.
-    ['fast and steady, not loud', FAST_STEADY, ['landscape', 'ring']],
-    ['the low end leads, steady', LOW_STEADY, ['ripple', 'bars-bold']],
-    ['the top leads', BRIGHT, ['stipple', 'ring']],
+    ['fast and steady, not loud', FAST_STEADY, ['landscape', 'strings']],
+    // Rules version 8: `shadow` and `moire` join the bass-led, steady row; the mid tempo has its own with `strings`.
+    ['the low end leads, steady, slow', { ...LOW_STEADY, bpm: 80 }, ['ripple', 'bars-bold', 'shadow', 'moire', 'moonpath']],
+    ['the low end leads, steady, mid tempo', LOW_STEADY, ['ripple', 'shadow', 'moire', 'strings', 'moonpath']],
+    // Rules version 8: a bright song that is lively shares its row with `squeeze`.
+    ['the top leads, lively', BRIGHT, ['stipple', 'ring', 'squeeze']],
+    ['the top leads, quiet', { ...BRIGHT, energy: ear(-62) }, ['stipple', 'ring', 'snow']],
+    ['the top leads, a loose beat, quiet', { ...BRIGHT, energy: ear(-62), confidence: 0.2, bpmSpread: 0.2 }, ['rain', 'snow', 'fog']],
+    ['the top leads, steady, slow', { ...BRIGHT, bpm: 80, confidence: 0.8, bpmSpread: 0.01 }, ['stipple', 'ring', 'moire']],
+    ['the top leads, steady, mid tempo', { ...BRIGHT, confidence: 0.8, bpmSpread: 0.01 }, ['stipple', 'moire', 'strings']],
+    ['steady, slow, not quiet', { ...PLAIN, bpm: 80, confidence: 0.8, bpmSpread: 0.01 }, ['moire', 'ring', 'ripple']],
     // Rewritten for build 15b step 2: `tatewaku` in `curtain`'s place (rules version 3).
-    ['a loose beat', LOOSE, ['wave', 'tatewaku']],
+    // Rules version 8: every loose beat shares its row with `suminagashi`.
+    ['a loose beat', LOOSE, ['wave', 'tatewaku', 'suminagashi', 'fog']],
+    ['an even balance, a fair beat, quiet', { ...PLAIN, energy: ear(-62) }, ['wave', 'bars-bold', 'rain']],
+    ['an even balance, a fair beat, slow', { ...PLAIN, bpm: 80 }, ['wave', 'bars-bold', 'rain']],
     // Rules version 4: no `bars` in the last row.
     ['everything else', PLAIN, ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze']],
   ] as const)('%s', (_name, s, candidates) => {
@@ -288,59 +383,72 @@ describe('the table (design spec §9.1), first matching row', () => {
     expect(patternCandidates(quantize({ ...FAST_LOUD_STEADY, bpm: 120 }))).not.toContain('landscape');
   });
 
-  test('moire shares only the quiet, balanced, steady mid-tempo row', () => {
+  test('moire goes with a steady beat that is not fast, whatever the energy (rules v8)', () => {
     const calm = { ...SLOW_QUIET, bpm: 110, bpmSpread: 0.01, confidence: 0.8 };
-    expect(patternCandidates(quantize(calm))).toEqual(['ring', 'ripple', 'wave', 'bars-bold', 'squeeze', 'moire']);
-    for (const seed of ['架空の人/架空の歌', '架空の組/架空の小品']) {
-      expect(choosePattern(calm, seed)).toBe(choosePattern({ ...calm }, seed));
+    expect(patternCandidates(quantize(calm))).toEqual(['moire', 'strings', 'moonpath']);
+    for (const energy of [-62, -52, -42]) {
+      expect(patternCandidates(quantize({ ...calm, energy: ear(energy) }))).toContain('moire');
+      expect(patternCandidates(quantize({ ...calm, bpm: 80, energy: ear(energy), low: ear(-49) }))).toContain('moire');
     }
-    expect(patternCandidates(quantize({ ...calm, confidence: 0.45 }))).toEqual(
-      ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze'],
-    );
+    // A fair beat, or a fast and steady one (the landscape rows): no moire.
+    expect(patternCandidates(quantize({ ...calm, confidence: 0.45 }))).toEqual(['wave', 'bars-bold', 'rain']);
+    expect(patternCandidates(quantize({ ...calm, bpm: 140 }))).toEqual(['landscape', 'strings']);
   });
 
   test('slow and quiet: a slow, quiet song with a steady beat gets the tatewaku row', () => {
     const steadySlow = { ...SLOW_QUIET, bpmSpread: 0.01, confidence: 0.8 };
-    expect(patternCandidates(quantize(steadySlow))).toEqual(['tatewaku', 'wave', 'rain']);
+    expect(patternCandidates(quantize(steadySlow))).toEqual(['tatewaku', 'rain', 'snow', 'fog']);
   });
 
-  test('a slow, quiet, bass-led song with a loose beat shares its row with suminagashi', () => {
+  test('a loose beat shares its row with suminagashi at any tempo and energy; bass-led ones with shadow too (rules v8)', () => {
     const heavy = { ...SLOW_QUIET, low: ear(-49), mid: ear(-55), high: ear(-66), confidence: 0.2 };
-    expect(patternCandidates(quantize(heavy))).toEqual(['wave', 'tatewaku', 'suminagashi']);
-    expect(patternCandidates(quantize({ ...heavy, energy: ear(-52) }))).toEqual(['wave', 'tatewaku']);
-    expect(patternCandidates(quantize({ ...heavy, low: heavy.mid }))).toEqual(['wave', 'tatewaku']);
-    expect(new Set(Array.from({ length: 24 }, (_, i) => choosePattern(heavy, `架空の人/架空の歌${i}`)))).toEqual(
-      new Set(['wave', 'tatewaku', 'suminagashi']),
+    expect(patternCandidates(quantize(heavy))).toEqual(['tatewaku', 'suminagashi', 'shadow', 'lantern']);
+    expect(patternCandidates(quantize({ ...heavy, bpm: 140, energy: ear(-42) }))).toEqual(
+      ['tatewaku', 'suminagashi', 'shadow', 'lantern'],
     );
+    expect(patternCandidates(quantize({ ...heavy, low: heavy.mid }))).toEqual(['wave', 'tatewaku', 'suminagashi', 'fog']);
+    // No tempo at all is a loose beat.
+    expect(patternCandidates(quantize({ ...heavy, low: heavy.mid, bpm: null, bpmSpread: null }))).toEqual(
+      ['wave', 'tatewaku', 'suminagashi', 'fog'],
+    );
+    // A bright song is looked at first, a fair beat is not loose.
+    expect(patternCandidates(quantize({ ...heavy, low: ear(-57), high: ear(-59) }))).not.toContain('suminagashi');
+    expect(patternCandidates(quantize({ ...heavy, confidence: 0.45 }))).not.toContain('suminagashi');
+    expect(rowDraws(heavy)).toEqual(['tatewaku', 'suminagashi', 'shadow', 'lantern']);
   });
 
   test('a slow, quiet and bass-led song with a fair beat shares the quiet row with lantern', () => {
     const warm = { ...SLOW_QUIET, low: ear(-49), mid: ear(-55), high: ear(-66), confidence: 0.45, bpmSpread: 0.05 };
     expect(patternCandidates(quantize(warm))).toEqual(['tatewaku', 'wave', 'lantern']);
-    expect(patternCandidates(quantize({ ...warm, confidence: 0.8, bpmSpread: 0.01 }))).toEqual(['ripple', 'bars-bold']);
+    expect(patternCandidates(quantize({ ...warm, confidence: 0.8, bpmSpread: 0.01 }))).toEqual(
+      ['ripple', 'bars-bold', 'shadow', 'moire', 'moonpath'],
+    );
   });
 
-  test('shadow shares the fallback candidates only for bass-led, moderately energetic mid-tempo songs with a fair beat', () => {
+  test('shadow goes with a bass-led song at any tempo, energy and beat, but for the landscape and lantern rows (rules v8)', () => {
     const open = {
       ...SLOW_QUIET, bpm: 110, energy: ear(-52), low: ear(-49), mid: ear(-55), high: ear(-66),
       confidence: 0.45, bpmSpread: 0.05,
     };
-    expect(patternCandidates(quantize(open))).toEqual(['ring', 'ripple', 'wave', 'bars-bold', 'squeeze', 'shadow']);
-    expect(patternCandidates(quantize({ ...open, bpm: 80, energy: ear(-62) }))).toContain('lantern');
-    expect(patternCandidates(quantize({ ...open, bpm: 140, confidence: 0.8, bpmSpread: 0.01 }))).toContain('landscape');
+    expect(patternCandidates(quantize(open))).toEqual(['shadow', 'squeeze', 'lantern', 'moonpath']);
+    // Off the mid tempo the row is the wider one; a loose beat at a mid tempo has its own.
+    expect(patternCandidates(quantize({ ...open, bpm: 140 }))).toEqual(
+      ['shadow', 'ripple', 'bars-bold', 'squeeze', 'lantern', 'moonpath'],
+    );
+    expect(patternCandidates(quantize({ ...open, confidence: 0.2 }))).toEqual(['suminagashi', 'shadow', 'lantern', 'moonpath']);
     for (const other of [
-      { ...open, bpm: 140 }, { ...open, bpm: 80 }, { ...open, energy: ear(-62) },
-      { ...open, energy: ear(-44) }, { ...open, low: open.mid },
+      { ...open, bpm: 140 }, { ...open, bpm: 80 }, { ...open, energy: ear(-62) }, { ...open, energy: ear(-44) },
       { ...open, confidence: 0.2 }, { ...open, confidence: 0.8, bpmSpread: 0.01 },
     ]) {
-      expect(patternCandidates(quantize(other))).not.toContain('shadow');
+      expect(patternCandidates(quantize(other))).toContain('shadow');
     }
-    for (const seed of ['架空の人/架空の歌', '架空の組/架空の小品']) {
-      expect(choosePattern(open, seed)).toBe(choosePattern({ ...open }, seed));
-    }
+    expect(patternCandidates(quantize({ ...open, bpm: 80, energy: ear(-62) }))).toEqual(['tatewaku', 'wave', 'lantern']);
+    expect(patternCandidates(quantize({ ...open, bpm: 140, confidence: 0.8, bpmSpread: 0.01 }))).toEqual(['landscape', 'strings']);
+    // Not bass-led: no shadow.
+    expect(patternCandidates(quantize({ ...open, low: open.mid }))).not.toContain('shadow');
   });
 
-  test('`curtain` and `bars` are in no row; `tatewaku` is in four and `ring` in five (rules v7)', () => {
+  test('`curtain` and `bars` are in no row; `tatewaku` is in four and `ring` in five (rules v8)', () => {
     const rowsWith = (key: string) => PATTERN_TABLE.filter((row) => (row.candidates as readonly string[]).includes(key)).length;
     expect(rowsWith('curtain')).toBe(0);
     expect(rowsWith('bars')).toBe(0);
@@ -355,31 +463,51 @@ describe('the table (design spec §9.1), first matching row', () => {
   });
 });
 
-describe('choosePattern: deterministic', () => {
-  test('the same summary and seed always give the same pattern', () => {
-    for (const s of [FAST_LOUD_STEADY, LOW_STEADY, BRIGHT, LOOSE, PLAIN]) {
-      const first = choosePattern(s, '架空の人/架空の歌');
-      for (let i = 0; i < 5; i += 1) expect(choosePattern({ ...s }, '架空の人/架空の歌')).toBe(first);
+describe('the draw (owner’s instruction of 2026-12-23: more randomness)', () => {
+  const LAST = PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates;
+
+  test('two draws in ten are wildcards: below WILDCARD_RATE, not at it', () => {
+    expect(WILDCARD_RATE).toBe(0.2);
+    for (const drawWith of [(r: RandomSource) => choosePattern(FAST_LOUD_STEADY, r), fallbackPattern]) {
+      expect(drawWith(numbers(0, 0)).wildcard).toBe(true);
+      expect(drawWith(numbers(0.1999, 0)).wildcard).toBe(true);
+      expect(drawWith(numbers(0.2, 0)).wildcard).toBe(false);
+      expect(drawWith(numbers(NEARLY_ONE, 0)).wildcard).toBe(false);
     }
   });
 
-  test('the seed (fnv1a) picks among the row’s candidates', () => {
-    const candidates = patternCandidates(quantize(PLAIN));
-    for (const seed of ['架空の人/架空の歌', '架空の組/夜の別歌', 'a/b', 'x/y']) {
-      expect(choosePattern(PLAIN, seed)).toBe(candidates[fnv1a(seed) % candidates.length]);
-    }
-    // Different seeds reach more than one candidate.
-    const picks = new Set(Array.from({ length: 40 }, (_, i) => choosePattern(PLAIN, `架空の人/歌${i}`)));
-    expect(picks.size).toBeGreaterThan(1);
+  test('a wildcard ignores the row and draws evenly from every pattern but `bars`', () => {
+    const everything = VISUALIZER_KEYS.filter((k) => k !== 'bars');
+    expect(WILDCARD_CANDIDATES).toEqual(everything);
+    const n = everything.length;
+    // The row of this summary is `landscape` alone.
+    expect(patternCandidates(quantize(FAST_LOUD_STEADY))).toEqual(['landscape']);
+    expect(everything.map((_, i) => choosePattern(FAST_LOUD_STEADY, numbers(0, at(i, n))).key)).toEqual(everything);
+    expect(everything.map((_, i) => fallbackPattern(numbers(0, at(i, n))).key)).toEqual(everything);
   });
 
-  test('a single-candidate row ignores the seed', () => {
-    for (const seed of ['a/b', 'c/d', '架空の人/架空の歌']) expect(choosePattern(FAST_LOUD_STEADY, seed)).toBe('landscape');
+  test('without a wildcard the fallback draws from the last row', () => {
+    const n = LAST.length;
+    expect(LAST.map((_, i) => fallbackPattern(numbers(FROM_ROW, at(i, n))))).toEqual(
+      LAST.map((key) => ({ key, wildcard: false })),
+    );
   });
 
-  test('summaries in the same classes give the same pattern (quantized, not raw values)', () => {
+  test('summaries in the same classes have the same candidates (quantized, not raw values)', () => {
     const near = { ...BRIGHT, high: ear(-59.5), mid: ear(-55.5), energy: ear(-51) };
-    expect(choosePattern(near, 'a/b')).toBe(choosePattern(BRIGHT, 'a/b'));
+    expect(rowDraws(near)).toEqual(rowDraws(BRIGHT));
+  });
+
+  test('Math.random is the default source', () => {
+    const spy = jest.spyOn(Math, 'random').mockImplementation(numbers(0.5, NEARLY_ONE));
+    try {
+      const expected = { key: LAST[LAST.length - 1], wildcard: false };
+      expect(choosePattern(PLAIN)).toEqual(expected);
+      expect(fallbackPattern()).toEqual(expected);
+      expect(spy).toHaveBeenCalledTimes(4);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -387,45 +515,49 @@ describe('createPatternObserver: the observation window', () => {
   const frames = (ms: number) => Math.round(ms / FRAME_MS);
 
   test('decides once OBSERVE_AUDIBLE_MS of sound is heard, then keeps that verdict', () => {
-    const observer = createPatternObserver('架空の人/架空の歌');
+    const random = jest.fn(numbers(FROM_ROW, 0));
+    const observer = createPatternObserver(random);
     expect(feed(observer, 0, frames(OBSERVE_AUDIBLE_MS - 200)).status).toBe('observing');
     const verdict = feed(observer, OBSERVE_AUDIBLE_MS - 200, frames(400));
-    expect(verdict).toEqual({ status: 'chosen', key: 'landscape' });
-    // Later frames of another character do not change it.
+    expect(verdict).toEqual({ status: 'chosen', key: 'landscape', wildcard: false });
+    // Later frames of another character do not change it, nor draw again.
     expect(feed(observer, OBSERVE_AUDIBLE_MS + 400, frames(9000), { bpm: 80, energy: 0.01, confidence: 0.1 })).toEqual(verdict);
+    expect(random).toHaveBeenCalledTimes(2);
   });
 
   test('silent frames do not count toward the window, nor into the summary', () => {
-    const observer = createPatternObserver('a/b');
+    const observer = createPatternObserver(numbers(FROM_ROW, 0));
     // 5 s of silence (with values that would read as another class), then sound.
     expect(feed(observer, 0, frames(5000), { silence: true, bpm: 80, energy: 0.01 }).status).toBe('observing');
     expect(feed(observer, 5000, frames(OBSERVE_AUDIBLE_MS - 100)).status).toBe('observing');
-    expect(feed(observer, 5000 + OBSERVE_AUDIBLE_MS - 100, frames(200))).toEqual({ status: 'chosen', key: 'landscape' });
+    expect(feed(observer, 5000 + OBSERVE_AUDIBLE_MS - 100, frames(200))).toEqual({
+      status: 'chosen', key: 'landscape', wildcard: false,
+    });
   });
 
-  test('gives up when OBSERVE_LIMIT_MS passes without enough sound, with the seed’s fallback, not `bars` (rules v4)', () => {
-    for (const seed of ['a/b', '架空の人/架空の歌', '架空の組/夜の別歌']) {
-      const observer = createPatternObserver(seed);
+  test('gives up when OBSERVE_LIMIT_MS passes without enough sound, with the fallback’s draw, wildcards included', () => {
+    for (const [first, second] of [[FROM_ROW, 0], [0.9, NEARLY_ONE], [0, NEARLY_ONE]] as const) {
+      const observer = createPatternObserver(numbers(first, second));
       // Sound one frame in three: about a third of the time is heard.
       let verdict = observer.push(sample(0));
       for (let i = 1; i <= frames(OBSERVE_LIMIT_MS) + 5; i += 1) {
         verdict = observer.push(sample(i * FRAME_MS, { silence: i % 3 !== 0 }));
       }
-      expect(verdict).toEqual({ status: 'gave-up', key: fallbackPattern(seed) });
-      expect(verdict.status === 'gave-up' && verdict.key).not.toBe('bars');
+      expect(verdict).toEqual({ status: 'gave-up', ...fallbackPattern(numbers(first, second)) });
     }
   });
 
   test('a hitch between frames counts at most 100 ms (a stall is not sound heard)', () => {
-    const observer = createPatternObserver('a/b');
+    const observer = createPatternObserver();
     observer.push(sample(0));
     // One frame 9 s later: without the cap this alone would fill the window.
     expect(observer.push(sample(9000)).status).toBe('observing');
   });
 
-  test('the same feature stream and seed give the same pattern every time (a re-recognition observes the same)', () => {
+  test('the same feature stream observed again is drawn again: other numbers, another pattern', () => {
+    const random = numbers(0.5, 0, 0.5, NEARLY_ONE);
     const run = () => {
-      const observer = createPatternObserver('架空の組/夜の別歌');
+      const observer = createPatternObserver(random);
       let verdict = observer.push(sample(0, { low: 0.15, high: 0.45, bpm: 110, confidence: 0.4 }));
       for (let i = 1; i < frames(OBSERVE_AUDIBLE_MS) + 10; i += 1) {
         verdict = observer.push(
@@ -434,8 +566,8 @@ describe('createPatternObserver: the observation window', () => {
       }
       return verdict;
     };
-    const first = run();
-    expect(first.status).toBe('chosen');
-    expect(run()).toEqual(first);
+    // Quiet, an even balance, a fair beat: the row's first candidate, then its last.
+    expect(run()).toEqual({ status: 'chosen', key: 'wave', wildcard: false });
+    expect(run()).toEqual({ status: 'chosen', key: 'rain', wildcard: false });
   });
 });

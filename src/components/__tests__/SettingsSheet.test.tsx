@@ -5,9 +5,10 @@ import { PALETTE_FAMILIES } from '../../direction/palettes';
 import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
 import type { ChromeTheme } from '../../theme/chrome';
 import { earLevelFromDb } from '../../audio/earLevel';
+import { PATTERN_OPTIONS } from '../../visualizer/patternChoice';
+import type { PatternChoice } from '../../visualizer/patternChoice';
 import { patternReadingLines } from '../../visualizer/patternReading';
 import type { PatternReading } from '../../visualizer/patternReading';
-import { PATTERN_RULES_VERSION } from '../../visualizer/selectPattern';
 import { SettingsSheet } from '../SettingsSheet';
 
 test('shows the auto-recognize switch with its value and calls onToggleAutoRecognize', async () => {
@@ -16,8 +17,9 @@ test('shows the auto-recognize switch with its value and calls onToggleAutoRecog
   const screen = await render(
     <SettingsSheet
       onClose={onClose}
+      onSelectPattern={jest.fn()}
       onToggleAutoRecognize={onToggle}
-      settings={{ autoRecognize: true }}
+      settings={{ autoRecognize: true, pattern: 'auto' }}
       visible
     />,
   );
@@ -43,8 +45,8 @@ const renderSheet = (theme?: ChromeTheme) =>
   render(
     <SettingsSheet
       onClose={jest.fn()}
-      onToggleAutoRecognize={jest.fn()}
-      settings={{ autoRecognize: true }}
+      onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
+      settings={{ autoRecognize: true, pattern: 'auto' }}
       theme={theme}
       visible
     />,
@@ -92,9 +94,9 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     render(
       <SettingsSheet
         onClose={jest.fn()}
-        onToggleAutoRecognize={jest.fn()}
+        onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
         patternReading={patternReading}
-        settings={{ autoRecognize: true }}
+        settings={{ autoRecognize: true, pattern: 'auto' }}
         visible
       />,
     );
@@ -111,10 +113,11 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     expect(screen.queryByTestId('pattern-reading-line-1')).toBeNull();
   });
 
-  test('after a choice: the key, the rules’ version and the summary, as patternReadingLines gives them', async () => {
+  test('after a draw: the key, where it was drawn from and the summary, as patternReadingLines gives them', async () => {
     const reading: PatternReading = {
       key: 'ripple',
-      version: PATTERN_RULES_VERSION,
+      wildcard: false,
+      fallback: false,
       summary: {
         bpm: 124,
         bpmSpread: 0.01,
@@ -129,13 +132,16 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     const screen = await sheetWith(reading);
     const lines = patternReadingLines(reading);
     expect(lines).toHaveLength(5);
+    expect(lines[0]).toBe('ripple · 観測 · 候補から抽選');
     lines.forEach((line, i) => expect(screen.getByTestId(`pattern-reading-line-${i}`).props.children).toBe(line));
+    // A wildcard says so: the classes below it did not decide the key.
+    expect(patternReadingLines({ ...reading, wildcard: true })[0]).toBe('ripple · 観測 · 全パターンから抽選');
   });
 
-  test('a song not heard enough (rules v4): the fallback key, said to be unobserved and unremembered', () => {
+  test('a song not heard enough (rules v4): the fallback key, said to be unobserved', () => {
     const reading: PatternReading = {
       key: 'wave',
-      version: PATTERN_RULES_VERSION,
+      wildcard: false,
       summary: { bpm: null, bpmSpread: null, tempoCoverage: 0, confidence: 0, energy: 0, low: 0, mid: 0, high: 0 },
       fallback: true,
     };
@@ -143,7 +149,47 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     expect(lines).toHaveLength(2);
     expect(lines[0]).toContain('wave');
     expect(lines[0]).toContain('観測できず');
-    expect(lines[1]).toContain('記憶しません');
+    expect(lines[1]).toContain('音が足りず');
+  });
+});
+
+describe('the back pattern choice (design spec §9.1)', () => {
+  const sheet = (pattern: PatternChoice, onSelectPattern = jest.fn()) => (
+    <SettingsSheet
+      onClose={jest.fn()}
+      onSelectPattern={onSelectPattern}
+      onToggleAutoRecognize={() => undefined}
+      patternReading={null}
+      settings={{ autoRecognize: true, pattern }}
+      visible
+    />
+  );
+
+  test('offers every option by name, with the current one checked', async () => {
+    const screen = await render(sheet('snow'));
+    for (const { value, label } of PATTERN_OPTIONS) {
+      const option = screen.getByTestId(`pattern-option-${value}`);
+      expect(option.props.accessibilityLabel).toBe(label);
+      expect(option.props.accessibilityState).toEqual(expect.objectContaining({ checked: value === 'snow' }));
+    }
+  });
+
+  test('a press picks a pattern, and the draw again', async () => {
+    const onSelect = jest.fn();
+    const screen = await render(sheet('auto', onSelect));
+    await fireEvent.press(screen.getByTestId('pattern-option-moonpath'));
+    expect(onSelect).toHaveBeenLastCalledWith('moonpath');
+
+    await screen.rerender(sheet('moonpath', onSelect));
+    await fireEvent.press(screen.getByTestId('pattern-option-auto'));
+    expect(onSelect).toHaveBeenLastCalledWith('auto');
+  });
+
+  test('the development readout says when a fixed pattern stands in for the draw', async () => {
+    const screen = await render(sheet('auto'));
+    expect(screen.getByText('開発用：音の見え方の選択')).toBeTruthy();
+    await screen.rerender(sheet('fog'));
+    expect(screen.getByText('開発用：音の見え方の選択（固定中は使いません）')).toBeTruthy();
   });
 });
 

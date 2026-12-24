@@ -26,18 +26,16 @@ import type { IdleTrack } from '../typesetting/idleComposition';
 import { plainParagraphs } from '../typesetting/plainSheet';
 import { useBeatSharedValues } from '../typesetting/useBeatSharedValues';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
-import type { VisualizerKey } from '../visualizer/patterns';
-import { createPatternBook, memoryPatternStore } from '../visualizer/patternStore';
-import type { PatternBook } from '../visualizer/patternStore';
 import type { PatternReading } from '../visualizer/patternReading';
-import { createPatternObserver, PATTERN_RULES_VERSION } from '../visualizer/selectPattern';
-import type { AcousticSummary, PatternObserver } from '../visualizer/selectPattern';
+import type { VisualizerKey } from '../visualizer/patterns';
+import { createPatternObserver } from '../visualizer/selectPattern';
+import type { PatternObserver, RandomSource } from '../visualizer/selectPattern';
 
 const SCHEDULER_INTERVAL_MS = 50;
 /** A steady bed publishes the beat at most this often; a new pulse head at once. */
 export const BEAT_PUBLISH_MS = 60;
 const FIXTURE_LINES = parseLrc(FIXTURE_LRC);
-/** The fixture's place among the chosen patterns: kept for the session, never in the book. */
+/** The fixture's id among the songs a pattern is drawn for. */
 const FIXTURE_PATTERN_ID = 'fixture';
 
 export const QUIET_BEAT: BeatState = {
@@ -58,11 +56,17 @@ export interface StageSourceInput {
   playback: FixturePlayback;
   result: LyricResult | null;
   /**
-   * Where the songs' chosen visualizer patterns are remembered (the app
-   * passes the device's book); without one, the hook keeps them for its own
-   * lifetime only.
+   * What the songs' visualizer patterns are drawn with (Math.random by
+   * default). Must be the same function across renders: another one starts
+   * the song's observation over.
    */
-  patternBook?: PatternBook;
+  patternRandom?: RandomSource;
+  /**
+   * The pattern fixed in the settings: every song shows it from its
+   * confirmation on, in place of its draw. Null (the default) leaves the song
+   * to the draw.
+   */
+  fixedPattern?: VisualizerKey | null;
 }
 
 export interface StageInputs {
@@ -85,8 +89,8 @@ export interface StageInputs {
    */
   shiftCount: number;
   /**
-   * The current song's pattern choice for the settings sheet's development
-   * readout (what it was chosen from, the key, the rules' version); null
+   * The current song's draw, also under a fixed pattern, for the settings
+   * sheet's development readout (the key, how it was drawn, what was heard); null
    * while there is no song or it is still observed.
    */
   patternReading: PatternReading | null;
@@ -124,20 +128,16 @@ export function useStageSource({
   status,
   playback,
   result,
-  patternBook,
+  patternRandom = Math.random,
+  fixedPattern = null,
 }: StageSourceInput): StageInputs {
   const engineRef = useRef<BeatEngine | null>(null);
   engineRef.current ??= createBeatEngine();
-  const sessionBookRef = useRef<PatternBook | null>(null);
-  const book = patternBook ?? (sessionBookRef.current ??= createPatternBook(memoryPatternStore()));
   // The song's visualizer pattern (design spec §9.1): while a confirmed song
-  // has none yet, the ear subscription feeds its observer; the verdict goes
-  // to `choose` (set below, read by the subscription without resubscribing).
+  // has none yet, the ear subscription feeds its observer and publishes the
+  // draw it ends with.
   const watchRef = useRef<{ id: string; observer: PatternObserver } | null>(null);
-  // `fallback`: the observer gave up (selectPattern.ts); the key is shown but not remembered.
-  const chooseRef = useRef<(id: string, key: VisualizerKey, summary: AcousticSummary, fallback: boolean) => void>(
-    () => {},
-  );
+  const [chosen, setChosen] = useState<{ id: string; reading: PatternReading } | null>(null);
   // The surge (design spec §4): the acoustic profile of the song so far, OR'd
   // with the accent line on stage, smoothed, written to `beatValues.surge`
   // on every ear frame. The accent flag is set in render and read by the ear
@@ -239,7 +239,15 @@ export function useStageSource({
         });
         if (verdict.status !== 'observing') {
           watchRef.current = null;
-          chooseRef.current(watch.id, verdict.key, watch.observer.summary(), verdict.status === 'gave-up');
+          setChosen({
+            id: watch.id,
+            reading: {
+              key: verdict.key,
+              wildcard: verdict.wildcard,
+              summary: watch.observer.summary(),
+              fallback: verdict.status === 'gave-up',
+            },
+          });
         }
       }
       if (
@@ -447,80 +455,24 @@ export function useStageSource({
   );
   const fixtureDirection = playback.direction;
 
-  // The song's visualizer pattern (design spec §9.1, §9.4 decided 2026-11-16).
-  // A confirmed song (a new trackId, or the fixture starting) is watched until
-  // its observer has heard enough (selectPattern.ts), unless the book already
-  // has its key: then that key, at once, so recognizing the same song again,
-  // in this session or after a restart, gives the same pattern. Only the key
-  // goes into the book. The fixture's choice lasts the session only. A song
-  // the observer gave up on (rules version 4) shows the seed's fallback key
-  // but neither the book nor the fixture keeps it: it is observed again the
-  // next time it is confirmed.
+  // The song's visualizer pattern (design spec §9.1, §9.4 decision 4). Every
+  // confirmation (a new trackId on stage, or the fixture starting) is watched
+  // until its observer has heard enough, and gets a draw of its own
+  // (selectPattern.ts): nothing is remembered, so the same song may get
+  // another pattern next time (owner's instruction of 2026-12-23). A re-anchor
+  // of the song on stage keeps the trackId, and with it the pattern: it never
+  // changes mid-song.
   const patternId = active ? FIXTURE_PATTERN_ID : namedTrackId;
-  const patternSeed = active
-    ? `${FIXTURE_TRACK!.artist}/${FIXTURE_TRACK!.title}`
-    : artist !== null && title !== null
-      ? `${artist}/${title}`
-      : null;
-  // `summary` is what an observed key was chosen from (for the development
-  // readout only, never stored); null for a key recalled from memory.
-  const [chosen, setChosen] = useState<{
-    id: string;
-    key: VisualizerKey;
-    summary: AcousticSummary | null;
-    fallback?: true;
-  } | null>(null);
-  const fixturePatternRef = useRef<{ key: VisualizerKey; summary: AcousticSummary } | null>(null);
-  chooseRef.current = (id, key, summary, fallback) => {
-    if (fallback) {
-      setChosen({ id, key, summary, fallback: true });
-      return;
-    }
-    if (id === FIXTURE_PATTERN_ID) fixturePatternRef.current = { key, summary };
-    else book.remember(id, key);
-    setChosen({ id, key, summary });
-  };
   useEffect(() => {
-    watchRef.current = null;
-    if (patternId === null || patternSeed === null) return undefined;
-    const fixture = patternId === FIXTURE_PATTERN_ID;
-    const fixtureChoice = fixture ? fixturePatternRef.current : null;
-    if (fixtureChoice !== null) {
-      setChosen({ id: patternId, ...fixtureChoice });
-      return undefined;
-    }
-    const known = fixture ? undefined : book.recall(patternId);
-    if (known !== undefined) {
-      setChosen({ id: patternId, key: known, summary: null });
-      return undefined;
-    }
-    const watch = { id: patternId, observer: createPatternObserver(patternSeed) };
-    watchRef.current = watch;
-    if (fixture) return undefined;
-    // The stored keys may still be on their way: a song found there stops watching.
-    let live = true;
-    void book.ready.then(() => {
-      if (!live || watchRef.current !== watch) return;
-      const stored = book.recall(patternId);
-      if (stored === undefined) return;
-      watchRef.current = null;
-      setChosen({ id: patternId, key: stored, summary: null });
-    });
-    return () => {
-      live = false;
-    };
-  }, [book, patternId, patternSeed]);
-  const songChoice = chosen !== null && chosen.id === patternId ? chosen : null;
-  const songPattern = songChoice?.key ?? null;
-  const patternReading = useMemo<PatternReading | null>(
-    () =>
-      songChoice === null
-        ? null
-        : songChoice.fallback
-          ? { key: songChoice.key, version: PATTERN_RULES_VERSION, summary: songChoice.summary, fallback: true }
-          : { key: songChoice.key, version: PATTERN_RULES_VERSION, summary: songChoice.summary },
-    [songChoice],
-  );
+    // The last draw goes too, or a song coming back would show it until the new one.
+    setChosen(null);
+    watchRef.current =
+      patternId === null ? null : { id: patternId, observer: createPatternObserver(patternRandom) };
+  }, [patternId, patternRandom]);
+  const patternReading = chosen !== null && chosen.id === patternId ? chosen.reading : null;
+  // A pattern fixed in the settings goes before the draw. The song is still
+  // observed under it, so going back to `auto` finds the song's draw ready.
+  const songPattern = fixedPattern ?? patternReading?.key ?? null;
 
   const source = useMemo<StageSource>(() => {
     if (current !== null && active) {

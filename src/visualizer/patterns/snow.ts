@@ -1,0 +1,174 @@
+// `snow` 雪 (design spec §9.1, back pattern; 2026-12-24). Sixteen soft flakes
+// fall slowly through the print area at sixteen depths: the nearer one is, the
+// larger, softer, fainter and faster, and the wider the side wind carries it.
+//
+// The light: a flake keeps its one opacity from above the print area to below
+// it and nothing here answers a beat, so the snow never twinkles. Loudness
+// moves only the pace of the fall, a little and slowly.
+//
+// Pure functions; SnowPattern.tsx moves two shared values with snowRate and
+// places each flake with snowAt. A flake's place is a function of the seed and
+// of how far the snow has fallen, so no flake has a state of its own.
+
+import type { VisualizerBudget, VisualizerPresence } from '../discipline';
+import { bandTarget, followTo } from '../follow';
+import { scatter } from './rain';
+
+export const SNOW_COUNT = 16;
+/** A flake's radius, px, before the blur: the farthest and the nearest. */
+export const SNOW_RADIUS_FAR = 3;
+export const SNOW_RADIUS_NEAR = 24;
+/** How fast a flake falls at a pace of 1, px/s: the farthest and the nearest. */
+export const SNOW_SPEED_FAR = 9;
+export const SNOW_SPEED_NEAR = 32;
+/** How far the wind carries the nearest flake over one fall, px, at most. */
+export const SNOW_WIND = 36;
+/** The nearest flake's sway to either side, px, and the time of one sway at a pace of 1, ms. */
+export const SNOW_SWAY = 10;
+const SWAY_MS = 14_000;
+/** The share of the nearest flake's wind and sway that the farthest gets. */
+const FAR_SHARE = 0.35;
+
+/** The pace of the fall while there is sound: at no energy and at full. */
+export const SNOW_PACE_MIN = 0.85;
+export const SNOW_PACE_MAX = 1.15;
+/** How slowly the pace follows the energy, and how soon it stops in silence, ms. */
+const PACE_TAU_MS = 1500;
+const STOP_TAU_MS = 400;
+
+/** The blur reaches this many sigmas past a flake's edge: beyond it there is nothing to see. */
+const BLUR_REACH = 3;
+/** Spreads neighbouring flakes' starts over the height (the golden ratio's fraction). */
+const GOLDEN = 0.618034;
+
+type Area = { left: number; right: number; top: number; bottom: number };
+
+// What the seed's numbers are for: SNOW_COUNT of them for each, then
+// SNOW_COUNT more for every fall (where across the width each flake enters).
+const START = 0;
+const DEPTH = 1;
+const PHASE = 2;
+const WIND = 3;
+const FALLS = 4;
+
+/**
+ * The farthest and the nearest flake's opacity. The snow keeps under +2/255 on
+ * the nameplate too, so the nameplate's look sits just under that and the
+ * standard one leaves it room to be 1.5 × as strong.
+ */
+export function snowLook(presence?: VisualizerPresence) {
+  return presence === 'plate' ? { far: 0.52, near: 0.155 } : { far: 0.35, near: 0.1 };
+}
+
+/** A flake's radius at `depth`, 0 (far) .. 1 (near): most are small, a few are large. */
+export function snowRadius(depth: number): number {
+  return SNOW_RADIUS_FAR + (SNOW_RADIUS_NEAR - SNOW_RADIUS_FAR) * depth ** 2;
+}
+
+/** The blur's sigma, px: a larger share of the radius the nearer the flake. */
+export function snowBlur(depth: number): number {
+  return snowRadius(depth) * (0.2 + 0.35 * depth);
+}
+
+/** A flake's opacity: the nearer (and larger), the fainter. */
+export function snowOpacity(depth: number, presence?: VisualizerPresence): number {
+  const { far, near } = snowLook(presence);
+  return far + (near - far) * depth;
+}
+
+export interface SnowFlake {
+  index: number;
+  seed: number;
+  radius: number;
+  blur: number;
+  opacity: number;
+  /** px/s at a pace of 1. */
+  speed: number;
+  /** How far above and below the print area it is out of sight, px. */
+  margin: number;
+  /** Where in its fall it starts, 0..1. */
+  start: number;
+  /** What the wind carries it over one fall, px, signed. */
+  wind: number;
+  sway: number;
+  phase: number;
+}
+
+/** The song's flakes, the farthest first (the order they are drawn in). */
+export function snowFlakes(seed: number, presence?: VisualizerPresence): SnowFlake[] {
+  const of = (use: number, index: number) => scatter(seed, use * SNOW_COUNT + index);
+  // One wind for the song, never still: half of SNOW_WIND at least, either way.
+  const gust = 2 * of(WIND, 0) - 1;
+  const wind = SNOW_WIND * (gust < 0 ? gust - 1 : gust + 1) / 2;
+  return Array.from({ length: SNOW_COUNT }, (_, index) => {
+    const depth = (index + of(DEPTH, index)) / SNOW_COUNT;
+    const share = FAR_SHARE + (1 - FAR_SHARE) * depth;
+    const radius = snowRadius(depth);
+    const blur = snowBlur(depth);
+    return {
+      index,
+      seed,
+      radius,
+      blur,
+      opacity: snowOpacity(depth, presence),
+      speed: SNOW_SPEED_FAR + (SNOW_SPEED_NEAR - SNOW_SPEED_FAR) * depth,
+      margin: radius + BLUR_REACH * blur,
+      start: (index * GOLDEN + 0.3 * of(START, index)) % 1,
+      wind: wind * share,
+      sway: SNOW_SWAY * share,
+      phase: 2 * Math.PI * of(PHASE, index),
+    };
+  });
+}
+
+/**
+ * Where a flake is once the snow has fallen for `fallMs` (left out: the still
+ * picture of reduced motion). Past the foot it starts again from above, both
+ * out of sight, at another place across the width.
+ */
+export function snowAt(flake: SnowFlake, area: Area, fallMs?: number): { x: number; y: number } {
+  'worklet';
+  const given = fallMs ?? 0;
+  const t = Number.isFinite(given) && given > 0 ? given : 0;
+  const span = area.bottom - area.top + 2 * flake.margin;
+  const fallen = flake.start + (flake.speed * t) / 1000 / span;
+  const falls = Math.floor(fallen);
+  const along = fallen - falls;
+  const across = scatter(flake.seed, (FALLS + falls) * SNOW_COUNT + flake.index);
+  return {
+    x:
+      area.left + across * (area.right - area.left) +
+      flake.wind * (along - 0.5) +
+      flake.sway * Math.sin((2 * Math.PI * t) / SWAY_MS + flake.phase),
+    y: area.top - flake.margin + span * along,
+  };
+}
+
+interface SnowInput {
+  energy: number;
+  silence: number;
+  gain: number;
+}
+
+/** One frame of the fall's pace: slowly after the energy, to a stop in silence. */
+export function snowPace(current: number, input: SnowInput, dtMs: number): number {
+  'worklet';
+  const sound = input.silence < 0.5;
+  const target = sound
+    ? SNOW_PACE_MIN + (SNOW_PACE_MAX - SNOW_PACE_MIN) * bandTarget(input.energy, input.silence, input.gain)
+    : 0;
+  return followTo(current, target, dtMs, sound ? PACE_TAU_MS : STOP_TAU_MS, 0, SNOW_PACE_MAX);
+}
+
+/**
+ * The worst case: every flake whole inside the screen, each at the largest
+ * radius and the highest opacity its share of the depths allows. The blur
+ * spreads a flake's light without adding to it.
+ */
+export function snowBudget(presence?: VisualizerPresence): VisualizerBudget {
+  let steadyInk = 0;
+  for (let i = 0; i < SNOW_COUNT; i += 1) {
+    steadyInk += Math.PI * snowRadius((i + 1) / SNOW_COUNT) ** 2 * snowOpacity(i / SNOW_COUNT, presence);
+  }
+  return { steadyInk, flashArea: 0, flashInk: 0 };
+}

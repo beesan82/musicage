@@ -9,10 +9,9 @@ import type { FixturePlayback } from '../../dev/fixture/useFixturePlayback';
 import { parseLrc } from '../../recognition/lrc';
 import type { LyricResult, TimestampedLyricResult, Track } from '../../recognition/types';
 import type { StageSource } from '../../typesetting/LyricStage';
-import { isVisualizerKey } from '../../visualizer/patterns';
-import { createPatternBook, memoryPatternStore } from '../../visualizer/patternStore';
-import type { PatternBook } from '../../visualizer/patternStore';
-import { fallbackPattern, PATTERN_RULES_VERSION } from '../../visualizer/selectPattern';
+import { patternCandidates, PATTERN_TABLE, quantize, WILDCARD_CANDIDATES } from '../../visualizer/selectPattern';
+import type { RandomSource } from '../../visualizer/selectPattern';
+import type { VisualizerKey } from '../../visualizer/patterns';
 import { QUIET_BEAT, useStageSource } from '../useStageSource';
 import type { StageInputs } from '../useStageSource';
 
@@ -902,15 +901,21 @@ describe('useStageSource', () => {
     expect(hook.result.current.beat).toBe(QUIET_BEAT);
   });
 
-  describe('the song’s visualizer pattern (design spec §9.1, §9.4 decided 2026-11-16)', () => {
+  describe('the song’s visualizer pattern (design spec §9.1, §9.4 decision 4)', () => {
     // A song without synced lyrics: its nameplate stays on while time passes.
     const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
     const other: LyricResult = { kind: 'lyrics_unavailable', track: { ...track, trackId: 'shazam-2', title: '別の歌' } };
-    const setupWith = (patternBook: PatternBook, initial: LyricResult | null = unavailable) =>
+    const setupWith = (patternRandom: RandomSource) =>
       renderHook(
-        (props: Props): StageInputs => useStageSource({ earStream: emitter, ...props, patternBook }),
-        { initialProps: { status: 'listening', playback: playbackOff, result: initial } as Props },
+        (props: Props): StageInputs => useStageSource({ earStream: emitter, ...props, patternRandom }),
+        { initialProps: { status: 'listening', playback: playbackOff, result: unavailable } as Props },
       );
+    /** Gives the numbers in turn, over and over: a wildcard below 0.2, then the candidate. */
+    const numbers = (...values: number[]): RandomSource => {
+      let i = 0;
+      return () => values[i++ % values.length]!;
+    };
+    const FIRST_THEN_LAST = [0.5, 0, 0.5, 0.999];
     /** The pattern the source carries; undefined for idle (the clock is always `bars`). */
     const patternOf = (inputs: StageInputs) =>
       inputs.source.kind === 'idle' ? undefined : (inputs.source.pattern ?? null);
@@ -926,92 +931,125 @@ describe('useStageSource', () => {
       }
     };
 
-    test('`bars` (no pattern) until the song has been heard for 8 s, then one pattern, chosen once', async () => {
-      const store = memoryPatternStore();
-      const book = createPatternBook(store);
-      const hook = await setupWith(book);
+    test('`bars` (no pattern) until the song has been heard for 8 s, then one pattern, drawn once', async () => {
+      const random = jest.fn(numbers(...FIRST_THEN_LAST));
+      const hook = await setupWith(random);
       expect(patternOf(hook.result.current)).toBeNull();
 
       await emitSound(0, 5_000);
       expect(patternOf(hook.result.current)).toBeNull();
+      expect(random).not.toHaveBeenCalled();
 
       await emitSound(5_000, 7_000);
       const key = patternOf(hook.result.current);
-      expect(isVisualizerKey(key)).toBe(true);
+      expect(WILDCARD_CANDIDATES).toContain(key);
 
-      // More sound of the same song never changes it.
-      await emitSound(12_000, 3_000);
+      // More sound of the same song never changes it, nor does a new answer for it.
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: { ...unavailable } });
+      await emitSound(12_000, 12_000);
       expect(patternOf(hook.result.current)).toBe(key);
+      expect(random).toHaveBeenCalledTimes(2);
     });
 
-    test('only the key is stored, by trackId', async () => {
-      const store = memoryPatternStore();
-      const hook = await setupWith(createPatternBook(store));
+    test('the same song confirmed again starts from `bars` and is drawn again', async () => {
+      const hook = await setupWith(numbers(...FIRST_THEN_LAST));
       await emitSound(0, 12_000);
-      const key = patternOf(hook.result.current);
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      expect(JSON.parse(store.saved!)).toEqual({ version: PATTERN_RULES_VERSION, patterns: { [track.trackId]: key } });
-      // Nothing else: no feature values, no title, no artist.
-      expect(store.saved).not.toContain(track.title);
-      expect(store.saved).not.toMatch(/bpm|energy|low|mid|high|confidence/);
-    });
+      const first = hook.result.current.patternReading!;
+      const candidates = patternCandidates(quantize(first.summary));
+      expect(candidates.length).toBeGreaterThan(1);
+      expect(patternOf(hook.result.current)).toBe(candidates[0]);
 
-    test('the same song recognized again (in the session, or after a restart) gets the same pattern at once', async () => {
-      const store = memoryPatternStore();
-      const book = createPatternBook(store);
-      const hook = await setupWith(book);
-      await emitSound(0, 12_000);
-      const key = patternOf(hook.result.current);
-      expect(isVisualizerKey(key)).toBe(true);
-
-      // Lost, then recognized again: the same pattern, without a new window.
-      await hook.rerender({ status: 'listening', playback: playbackOff, result: { kind: 'not_recognized' } });
+      // Another song in between, then the first again: not its old pattern while it is observed.
+      await hook.rerender({ status: 'listening', playback: playbackOff, result: other });
+      expect(patternOf(hook.result.current)).toBeNull();
       await hook.rerender({ status: 'listening', playback: playbackOff, result: unavailable });
-      expect(patternOf(hook.result.current)).toBe(key);
-      await hook.unmount();
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(patternOf(hook.result.current)).toBeNull();
+      expect(hook.result.current.patternReading).toBeNull();
 
-      // A restart: a new book over the same store, the same song, no sound yet.
-      const restarted = await setupWith(createPatternBook(store));
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      expect(patternOf(restarted.result.current)).toBe(key);
+      await emitSound(12_000, 12_000);
+      const again = hook.result.current.patternReading!;
+      const candidatesAgain = patternCandidates(quantize(again.summary));
+      expect(patternOf(hook.result.current)).toBe(candidatesAgain[candidatesAgain.length - 1]);
+      expect(again.key).not.toBe(first.key);
     });
 
-    test('the development readout: nothing while observing, then the summary, the key and the rules’ version; a recalled key has no summary', async () => {
-      const store = memoryPatternStore();
-      const hook = await setupWith(createPatternBook(store));
+    test('the fixture is drawn again each time it starts', async () => {
+      const random = jest.fn(numbers(...FIRST_THEN_LAST));
+      const hook = await setupWith(random);
+      for (const fromMs of [0, 12_000]) {
+        const playbackOn: FixturePlayback = {
+          ...playbackOff,
+          active: true,
+          anchor: { offsetMs: 0, anchoredAtMonotonicMs: 10_000 + fromMs },
+        };
+        await hook.rerender({ status: 'listening', playback: playbackOn, result: null });
+        expect(hook.result.current.patternReading).toBeNull();
+        await emitSound(fromMs, 12_000);
+        expect(hook.result.current.patternReading).not.toBeNull();
+        await hook.rerender({ status: 'listening', playback: playbackOff, result: null });
+      }
+      expect(random).toHaveBeenCalledTimes(4);
+    });
+
+    test('the development readout: nothing while observing, then the key, how it was drawn and the summary', async () => {
+      const hook = await setupWith(numbers(0, 0.999));
       expect(hook.result.current.patternReading).toBeNull();
       await emitSound(0, 12_000);
-      const key = patternOf(hook.result.current);
       const reading = hook.result.current.patternReading!;
-      expect(reading.key).toBe(key);
-      expect(reading.version).toBe(PATTERN_RULES_VERSION);
+      expect(reading.key).toBe(patternOf(hook.result.current));
+      // A wildcard: the last of every pattern.
+      expect(reading.key).toBe(WILDCARD_CANDIDATES[WILDCARD_CANDIDATES.length - 1]);
+      expect(reading.wildcard).toBe(true);
+      expect(reading.fallback).toBe(false);
       // What the frames carried (every level 0.3), as the rules saw it.
-      expect(reading.summary!.energy).toBeGreaterThan(0);
-      expect(reading.summary!.low).toBeCloseTo(0.3, 6);
-      await hook.unmount();
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-
-      // After a restart the key comes from the store, which keeps no feature values.
-      const restarted = await setupWith(createPatternBook(store));
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      expect(restarted.result.current.patternReading).toEqual({ key, version: PATTERN_RULES_VERSION, summary: null });
+      expect(reading.summary.energy).toBeGreaterThan(0);
+      expect(reading.summary.low).toBeCloseTo(0.3, 6);
     });
 
-    test('a different song starts again from `bars`', async () => {
-      const book = createPatternBook(memoryPatternStore());
-      const hook = await setupWith(book);
-      await emitSound(0, 12_000);
-      expect(isVisualizerKey(patternOf(hook.result.current))).toBe(true);
+    describe('a pattern fixed in the settings', () => {
+      type FixedProps = Props & { fixedPattern: VisualizerKey | null };
+      const propsOf = (song: LyricResult, fixedPattern: VisualizerKey | null): FixedProps => ({
+        status: 'listening',
+        playback: playbackOff,
+        result: song,
+        fixedPattern,
+      });
+      const setupFixed = (patternRandom: RandomSource, fixedPattern: VisualizerKey) =>
+        renderHook(
+          (props: FixedProps): StageInputs => useStageSource({ earStream: emitter, ...props, patternRandom }),
+          { initialProps: propsOf(unavailable, fixedPattern) },
+        );
 
-      await hook.rerender({ status: 'listening', playback: playbackOff, result: other });
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      expect(patternOf(hook.result.current)).toBeNull();
+      test('is on stage from the confirmation, before and after the draw, for every song', async () => {
+        // The draw itself is a wildcard for the last pattern, never `snow`.
+        const hook = await setupFixed(numbers(0, 0.999), 'snow');
+        expect(patternOf(hook.result.current)).toBe('snow');
+        await emitSound(0, 12_000);
+        expect(hook.result.current.patternReading!.key).not.toBe('snow');
+        expect(patternOf(hook.result.current)).toBe('snow');
+
+        await hook.rerender(propsOf(other, 'snow'));
+        expect(patternOf(hook.result.current)).toBe('snow');
+      });
+
+      test('back to auto: nothing while the song is observed, then its one draw', async () => {
+        const random = jest.fn(numbers(0, 0.999));
+        const hook = await setupFixed(random, 'snow');
+        await hook.rerender(propsOf(unavailable, null));
+        expect(patternOf(hook.result.current)).toBeNull();
+
+        await hook.rerender(propsOf(unavailable, 'rain'));
+        expect(patternOf(hook.result.current)).toBe('rain');
+        await emitSound(0, 12_000);
+        await hook.rerender(propsOf(unavailable, null));
+        expect(patternOf(hook.result.current)).toBe(WILDCARD_CANDIDATES[WILDCARD_CANDIDATES.length - 1]);
+        expect(random).toHaveBeenCalledTimes(2);
+      });
     });
 
     test('a room without sound never chooses (silent frames do not count)', async () => {
-      const store = memoryPatternStore();
-      const hook = await setupWith(createPatternBook(store));
+      const random = jest.fn(numbers(0.5));
+      const hook = await setupWith(random);
       for (let t = 0; t < 12_000; t += 1000) {
         await act(async () => {
           for (let s = t; s < t + 1000; s += 50) {
@@ -1021,12 +1059,11 @@ describe('useStageSource', () => {
         });
       }
       expect(hook.result.current.source.kind === 'idle' || patternOf(hook.result.current) === null).toBe(true);
-      expect(store.saved).toBeNull();
+      expect(random).not.toHaveBeenCalled();
     });
 
-    test('a song not heard enough in 20 s gets the seed’s fallback (not `bars`), unremembered, and is observed again next time (rules v4)', async () => {
-      const store = memoryPatternStore();
-      const hook = await setupWith(createPatternBook(store));
+    test('a song not heard enough in 20 s gets a draw from the last row (not `bars`)', async () => {
+      const hook = await setupWith(numbers(0.5, 0.999));
       // 4 s of sound, then a quiet room until past the 20 s limit.
       await emitSound(0, 4_000);
       for (let t = 4_000; t < 21_000; t += 1000) {
@@ -1037,21 +1074,12 @@ describe('useStageSource', () => {
           }
         });
       }
-      const reading = hook.result.current.patternReading!;
-      expect(reading.fallback).toBe(true);
-      expect(reading.key).toBe(fallbackPattern(`${track.artist}/${track.title}`));
-      expect(reading.key).not.toBe('bars');
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      expect(store.saved).toBeNull();
-
-      // Recognized again: a new window, and this time the observed key is remembered.
-      await hook.rerender({ status: 'listening', playback: playbackOff, result: { kind: 'not_recognized' } });
-      await hook.rerender({ status: 'listening', playback: playbackOff, result: unavailable });
-      await emitSound(30_000, 12_000);
-      const observed = hook.result.current.patternReading!;
-      expect(observed.fallback).toBeUndefined();
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      expect(JSON.parse(store.saved!)).toEqual({ version: PATTERN_RULES_VERSION, patterns: { [track.trackId]: observed.key } });
+      const last = PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates;
+      expect(hook.result.current.patternReading).toMatchObject({
+        key: last[last.length - 1],
+        wildcard: false,
+        fallback: true,
+      });
     });
   });
 });

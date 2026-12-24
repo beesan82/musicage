@@ -13,7 +13,13 @@ import { LineCutout } from './LineCutout';
 import { flashAccentShare, HANDOVER_WAIT_MAX_MS, handoverDue, linkStrength, surgeReach } from './link';
 import type { PendingHandover } from './link';
 import { usePatternState } from './patternState';
-import { crossfadeIn, lineClearance, PATTERN_CROSSFADE_MS, planStageVisualizer } from './patterns';
+import {
+  crossfadeIn,
+  lineClearance,
+  PATTERN_CROSSFADE_MS,
+  planStageVisualizer,
+  VISUALIZER_PLACE,
+} from './patterns';
 import type { Box, VisualizerKey, VisualizerStage } from './patterns';
 import { isDrawable, rendererFor } from './registry';
 import type { PatternLink, PatternRendererProps } from './registry';
@@ -83,7 +89,8 @@ interface Shown {
  * When the song's pattern arrives while a stage is up (it is chosen 8 s or
  * more into the song), the pattern on show hands over to it once, by a
  * PATTERN_CROSSFADE_MS crossfade on the UI thread; under reduced motion it is
- * swapped at once. A change of the stage kind swaps at once too (the stages'
+ * swapped at once. So is a back pattern replaced by another choice in the
+ * settings. A change of the stage kind swaps at once too (the stages'
  * own hand-over, as before build 15b), never by a crossfade.
  *
  * A back pattern behind the synced line is drawn inside LineCutout, which
@@ -145,11 +152,11 @@ export function StageVisualizer({
   const leavingRef = useRef<{ key: VisualizerKey; atMs: number } | null>(null);
   if (shownRef.current.key !== plan.key) {
     const previous = shownRef.current.key;
-    // The two horizon patterns share the same space, including during handover.
-    const sharedHorizon =
-      (previous === 'landscape' && plan.key === 'shadow') ||
-      (previous === 'shadow' && plan.key === 'landscape');
-    const fade = !reducedMotion && stageRef.current === stage && !sharedHorizon;
+    // Only a foot pattern fades out: the outgoing pattern is drawn without the
+    // cut-out and the synced stage's dimming, so a back pattern replaced
+    // mid-song (another choice in the settings) would run over the line.
+    const fade =
+      !reducedMotion && stageRef.current === stage && VISUALIZER_PLACE[previous] === 'foot';
     const now = performance.now();
     leavingRef.current = fade ? { key: previous, atMs: now } : null;
     shownRef.current = { key: plan.key, sinceMs: fade ? now : null };

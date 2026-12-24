@@ -16,6 +16,18 @@ import { shadowOpacity } from '../visualizer/patterns/shadow';
 import { suminagashiDrift } from '../visualizer/patterns/suminagashi';
 import { moireOffset } from '../visualizer/patterns/moire';
 import { squeezeBandAt, squeezeGaps, squeezePositions } from '../visualizer/patterns/squeeze';
+import {
+  stringsAmberOpacity,
+  stringsAmplitude,
+  stringsFrame,
+  stringsNodeAt,
+  stringsPick,
+  stringsPoints,
+  stringsStart,
+} from '../visualizer/patterns/strings';
+import { snowAt, snowFlakes, snowPace } from '../visualizer/patterns/snow';
+import { fogAt, fogDensity, fogLayers, fogPace } from '../visualizer/patterns/fog';
+import { moonpathFrame, moonpathPoints, moonpathRows, moonpathShimmer } from '../visualizer/patterns/moonpath';
 import { rainShape } from '../visualizer/patterns/rain';
 import { rippleFlashOpacity, rippleOpacity } from '../visualizer/patterns/ripple';
 import {
@@ -106,6 +118,7 @@ const STIPPLE_INPUT = {
   silence: 0,
   gain: 1.15,
 };
+const STRINGS_INPUT = { onsetAtMs: 1000, low: 0.6, mid: 0.4, confidence: 0.9, silence: 0, gain: 1.15 };
 
 describe('worklets whose optional arguments have constant fallbacks run on the UI runtime with them left out', () => {
   const area = { left: 24, right: 366, top: 120, bottom: 760 };
@@ -114,6 +127,10 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
   // out. The UI-runtime build must not throw and must agree with Jest's.
   const block = { x: 8, y: 16, width: 120, height: 36 };
   const lanternInput = { energy: 0.6, pulse: 1, confidence: 0.8, silence: 0, gain: 1.15 };
+  const fogBank = fogLayers(17, area)[2]!.banks[1]!;
+  const moonRow = moonpathRows(17, area)[20]!;
+  const moonFrom = { pace: 0.4, flow: 900, lift: 0.2, swell: 0.1, onsetSeenAtMs: 0 };
+  const moonInput = { onsetAtMs: 1000, confidence: 0.8, silence: 0 };
   const cases: [string, () => unknown, () => unknown][] = [
     ['scrollRodPosition', () => onUiRuntime(scrollRodPosition)(block, 'x', 350, 700), () => scrollRodPosition(block, 'x', 350, 700)],
     ['scrollRevealEdge', () => onUiRuntime(scrollRevealEdge)(block, 'x', 350, 700), () => scrollRevealEdge(block, 'x', 350, 700)],
@@ -165,6 +182,27 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
     ['squeezeGaps', () => onUiRuntime(squeezeGaps)(640), () => squeezeGaps(640)],
     ['squeezePositions', () => onUiRuntime(squeezePositions)(640, 0.5), () => squeezePositions(640, 0.5)],
     ['squeezePositions (still)', () => onUiRuntime(squeezePositions)(640), () => squeezePositions(640)],
+    [
+      'stringsFrame (a strong beat, no link)',
+      () => onUiRuntime(stringsFrame)(stringsStart(), 17, STRINGS_INPUT, 16),
+      () => stringsFrame(stringsStart(), 17, STRINGS_INPUT, 16),
+    ],
+    ['stringsPick', () => onUiRuntime(stringsPick)(17, 3, 5), () => stringsPick(17, 3, 5)],
+    ['stringsAmplitude', () => onUiRuntime(stringsAmplitude)(5, 40, 0, 1, 0, 5, 1), () => stringsAmplitude(5, 40, 0, 1, 0, 5, 1)],
+    ['stringsPoints', () => onUiRuntime(stringsPoints)(24, 342, 200, 3), () => stringsPoints(24, 342, 200, 3)],
+    ['stringsAmberOpacity', () => onUiRuntime(stringsAmberOpacity)(60, 0.22, 0.45), () => stringsAmberOpacity(60, 0.22, 0.45)],
+    ['stringsNodeAt', () => onUiRuntime(stringsNodeAt)(300, 2), () => stringsNodeAt(300, 2)],
+    ['snowAt', () => onUiRuntime(snowAt)(snowFlakes(17)[9]!, area, 95_000), () => snowAt(snowFlakes(17)[9]!, area, 95_000)],
+    ['snowAt (still)', () => onUiRuntime(snowAt)(snowFlakes(17)[9]!, area), () => snowAt(snowFlakes(17)[9]!, area)],
+    ['snowPace', () => onUiRuntime(snowPace)(0.4, lanternInput, 16), () => snowPace(0.4, lanternInput, 16)],
+    ['fogAt', () => onUiRuntime(fogAt)(fogBank, 24, 95_000), () => fogAt(fogBank, 24, 95_000)],
+    ['fogAt (still)', () => onUiRuntime(fogAt)(fogBank, 24), () => fogAt(fogBank, 24)],
+    ['fogPace', () => onUiRuntime(fogPace)(0.4, 0, 16), () => fogPace(0.4, 0, 16)],
+    ['fogDensity', () => onUiRuntime(fogDensity)(0.9, lanternInput, 16), () => fogDensity(0.9, lanternInput, 16)],
+    ['moonpathShimmer', () => onUiRuntime(moonpathShimmer)(4000, 1.2, 9500), () => moonpathShimmer(4000, 1.2, 9500)],
+    ['moonpathPoints', () => onUiRuntime(moonpathPoints)(moonRow, 9500, 0.5), () => moonpathPoints(moonRow, 9500, 0.5)],
+    ['moonpathPoints (still)', () => onUiRuntime(moonpathPoints)(moonRow), () => moonpathPoints(moonRow)],
+    ['moonpathFrame', () => onUiRuntime(moonpathFrame)(moonFrom, moonInput, 16), () => moonpathFrame(moonFrom, moonInput, 16)],
     // `stipple` (2026-12-09): StipplePattern's frame (no reach, no kime, as without a link) and its rows' mappers.
     [
       'stippleFrame (a beat, no link)',

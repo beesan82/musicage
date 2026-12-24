@@ -1,20 +1,18 @@
 import { EAR_FLOOR_DB, earLevelDb } from '../audio/earLevel';
-import { fnv1a } from '../direction/hash';
-import { DEFAULT_PATTERN } from './patterns';
+import { VISUALIZER_KEYS } from './patterns';
 import type { VisualizerKey } from './patterns';
 
 // Choosing a song's pattern (design spec §9.1 "選択規則"). Once a song is
 // confirmed, the stage watches it until it has heard OBSERVE_AUDIBLE_MS of
 // sound (at most OBSERVE_LIMIT_MS from the confirmation; failing that the
-// song gets the seed's pick of the last row, see fallbackPattern). What it heard is reduced to four coarse classes (tempo,
-// energy, low / mid / high balance, how steady the beat is), the classes are
-// looked up in PATTERN_TABLE (first matching row), and when the row has more
-// than one candidate the song's seed (`artist/title`, fnv1a) picks one. The
-// material is the beat engine and the ear's features only, and the choice is
-// a pure function of them and the seed: the same summary and seed always give
-// the same pattern. Nothing here keeps the feature values once the choice is
-// made; only the chosen key is remembered (patternStore.ts), with the rules'
-// version (PATTERN_RULES_VERSION).
+// draw is made from the last row, see fallbackPattern). What it heard is
+// reduced to four coarse classes (tempo, energy, low / mid / high balance,
+// how steady the beat is) and the classes are looked up in PATTERN_TABLE
+// (first matching row). The pattern is then drawn at random: from the row's
+// candidates, or, WILDCARD_RATE of the time, from every pattern but `bars`.
+// Nothing is remembered, so the same song may get another pattern the next
+// time it is confirmed (owner's instruction of 2026-12-23). "Rules version N"
+// in the comments below refers to the table's history in the design spec.
 //
 // Levels are compared in dBFS (earLevel.ts), not on the ear's square-root
 // scale: on that scale every audible song sits around 0.45–0.8 and the bands'
@@ -29,34 +27,17 @@ import type { VisualizerKey } from './patterns';
 // classes reaches first (the tests walk every combination).
 
 /**
- * The version of the rules below (thresholds, classes, table). A pattern
- * remembered under another version is forgotten and the song observed again
- * (design spec §9.4 decision 4, revised 2026-11-23). Raise it whenever a
- * change here could give a song another pattern.
- * 1: build 15a. 2: levels in dBFS (energy and band balance), 2026-11-23.
- * 3: `tatewaku` in place of `curtain` in the table (build 15b step 2), 2026-12-05.
- * 4: the bias fix, 2026-12-09: `landscape` on fast and steady alone (a loud
- *    song gets it outright, the rest share it with `ring`) instead of fast,
- *    loud and steady at once; the last row `ring / ripple / wave / bars-bold`
- *    without `bars`; a song not heard enough within OBSERVE_LIMIT_MS gets the
- *    seed's pick of the last row (not remembered) instead of keeping `bars`.
- *    No threshold changed.
- * 5: share the slow, quiet row with rain; other rows retain their choices.
- * 6: split the slow, quiet row by balance; lantern takes the rain slot
- *    for bass-led songs here, leaving earlier rows and the fallback alone.
- * 7: add squeeze as an equal candidate in the last row (2026-12-20).
- *    Session 2 adds moire for quiet, steady, balanced mid-tempo songs.
- *    Session 3 adds suminagashi for slow, quiet, bass-led songs with a loose beat.
- *    Session 4 adds shadow for moderately energetic, bass-led mid-tempo songs with a fair beat.
- *    Background-pattern sessions 2–4 share version 7; do not bump it again.
+ * The share of draws that ignore the song's row and take any pattern but
+ * `bars`, evenly, so a song can meet a pattern unlike its character. Owner's
+ * instruction of 2026-12-23: more randomness, two draws in ten a wildcard.
  */
-export const PATTERN_RULES_VERSION = 7;
+export const WILDCARD_RATE = 0.2;
 
 /** Sound the stage hears before it chooses, ms. */
 export const OBSERVE_AUDIBLE_MS = 8000;
 /**
  * The longest it waits from the confirmation, ms; after that the song gets
- * fallbackPattern (the seed's pick of the last row), which is not remembered.
+ * fallbackPattern (a draw from the last row).
  */
 export const OBSERVE_LIMIT_MS = 20_000;
 /** A gap between ear frames counts at most this long (a hitch is not sound heard). */
@@ -189,6 +170,15 @@ export function quantize(summary: AcousticSummary): AcousticClass {
 
 const FALLBACK_CANDIDATES = ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze'] as const;
 
+/** Not quiet, at a mid or fast tempo: the side `squeeze` goes with (rules version 8). */
+const lively = (c: AcousticClass) => c.energy !== 'low' && (c.tempo === 'mid' || c.tempo === 'fast');
+
+/** A steady beat at a mid tempo: with the fast one, the side `strings` goes with (2026-12-23). */
+const midSteady = (c: AcousticClass) => c.tempo === 'mid' && c.stability === 'steady';
+
+/** Bass-led at a mid tempo: the middle of the side `moonpath` goes with (2026-12-24). */
+const bassMid = (c: AcousticClass) => c.balance === 'low' && c.tempo === 'mid';
+
 /**
  * The first table (§9.1), top to bottom; the first row that matches gives the
  * candidates. The last row matches everything, so every summary has a row.
@@ -204,63 +194,104 @@ export const PATTERN_TABLE: readonly {
     when: (c) => c.tempo === 'fast' && c.stability === 'steady' && c.energy === 'high',
     candidates: ['landscape'],
   },
-  { when: (c) => c.tempo === 'fast' && c.stability === 'steady', candidates: ['landscape', 'ring'] },
-  { when: (c) => c.balance === 'low' && c.stability === 'steady', candidates: ['ripple', 'bars-bold'] },
-  { when: (c) => c.balance === 'high', candidates: ['stipple', 'ring'] },
+  { when: (c) => c.tempo === 'fast' && c.stability === 'steady', candidates: ['landscape', 'strings'] },
+  // 2026-12-23: a steady beat at a fast (above) or mid tempo also brings
+  // `strings`, which answers each beat; the mid tempo has steady rows of its own.
+  // `moonpath` (2026-12-24) goes with bass-led songs, at a mid tempo above all:
+  // it is in every row a bass-led song of a mid tempo can fall into, in the
+  // other bass-led rows but the fast and steady, the loose and the slow and
+  // quiet ones, and in the evenly balanced row of a steady mid tempo.
   {
-    when: (c) => c.tempo === 'slow' && c.energy === 'low' && c.balance === 'low' && c.stability === 'loose',
-    candidates: ['wave', 'tatewaku', 'suminagashi'],
+    when: (c) => midSteady(c) && c.balance === 'low',
+    candidates: ['ripple', 'shadow', 'moire', 'strings', 'moonpath'],
   },
-  { when: (c) => c.stability === 'loose', candidates: ['wave', 'tatewaku'] },
+  { when: (c) => midSteady(c) && c.balance === 'high', candidates: ['stipple', 'moire', 'strings'] },
+  { when: midSteady, candidates: ['moire', 'strings', 'moonpath'] },
+  // Rules version 8: below here a steady beat brings `moire`, a bass-led song
+  // `shadow`, a loose beat `suminagashi` and a lively song `squeeze`, each on
+  // its one trait (no row asks for four conditions at once any more).
+  {
+    when: (c) => c.balance === 'low' && c.stability === 'steady',
+    candidates: ['ripple', 'bars-bold', 'shadow', 'moire', 'moonpath'],
+  },
+  { when: (c) => c.balance === 'high' && c.stability === 'steady', candidates: ['stipple', 'ring', 'moire'] },
+  { when: (c) => c.balance === 'high' && lively(c), candidates: ['stipple', 'ring', 'squeeze'] },
+  // 2026-12-24, here and below: `snow` goes with slow or quiet songs (bright
+  // ones here, evenly balanced ones further down), and `rain` and `lantern`,
+  // until then in one narrow row each, get enough rows that every pattern has
+  // at least 5% of the 108 combinations of classes.
+  // `fog` (2026-12-24) goes with a loose beat, unless the low end leads, and
+  // with slow, quiet songs further down.
+  { when: (c) => c.balance === 'high' && c.stability === 'loose', candidates: ['rain', 'snow', 'fog'] },
+  { when: (c) => c.balance === 'high', candidates: ['stipple', 'ring', 'snow'] },
+  {
+    when: (c) => c.stability === 'loose' && bassMid(c),
+    candidates: ['suminagashi', 'shadow', 'lantern', 'moonpath'],
+  },
+  {
+    when: (c) => c.stability === 'loose' && c.balance === 'low',
+    candidates: ['tatewaku', 'suminagashi', 'shadow', 'lantern'],
+  },
+  { when: (c) => c.stability === 'loose', candidates: ['wave', 'tatewaku', 'suminagashi', 'fog'] },
   {
     when: (c) => c.tempo === 'slow' && c.energy === 'low' && c.balance === 'low',
     candidates: ['tatewaku', 'wave', 'lantern'],
   },
-  { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['tatewaku', 'wave', 'rain'] },
+  { when: (c) => c.tempo === 'slow' && c.energy === 'low', candidates: ['tatewaku', 'rain', 'snow', 'fog'] },
+  // From here the balance is low or even and the beat steady or fair.
+  { when: (c) => c.stability === 'steady', candidates: ['moire', 'ring', 'ripple'] },
+  { when: bassMid, candidates: ['shadow', 'squeeze', 'lantern', 'moonpath'] },
   {
-    when: (c) => c.tempo === 'mid' && c.energy === 'low' && c.balance === 'even' && c.stability === 'steady',
-    candidates: [...FALLBACK_CANDIDATES, 'moire'],
+    when: (c) => c.balance === 'low',
+    candidates: ['shadow', 'ripple', 'bars-bold', 'squeeze', 'lantern', 'moonpath'],
   },
-  {
-    when: (c) => c.tempo === 'mid' && c.energy === 'mid' && c.balance === 'low' && c.stability === 'fair',
-    candidates: [...FALLBACK_CANDIDATES, 'shadow'],
-  },
+  // An even balance and a fair beat from here: first the slow, the quiet and those without a tempo.
+  { when: (c) => !lively(c), candidates: ['wave', 'bars-bold', 'rain'] },
   // No `bars` (rules version 4): it is the stand-in before the choice, not a choice.
   { when: () => true, candidates: FALLBACK_CANDIDATES },
 ];
 
-const pick = (candidates: readonly VisualizerKey[], seed: string): VisualizerKey =>
-  candidates[fnv1a(seed) % candidates.length] ?? DEFAULT_PATTERN;
+/** Numbers in [0, 1), as Math.random gives them; the tests pass their own. */
+export type RandomSource = () => number;
+
+export interface PatternDraw {
+  key: VisualizerKey;
+  /** Drawn from every pattern, not from the song's row (WILDCARD_RATE). */
+  wildcard: boolean;
+}
+
+/** What a wildcard draws from: every pattern but the stand-in `bars`. */
+export const WILDCARD_CANDIDATES: readonly VisualizerKey[] = VISUALIZER_KEYS.filter((key) => key !== 'bars');
+
+/** One draw: the first number decides the wildcard, the second the candidate. */
+function draw(row: readonly VisualizerKey[], random: RandomSource): PatternDraw {
+  const wildcard = random() < WILDCARD_RATE;
+  const candidates = wildcard ? WILDCARD_CANDIDATES : row;
+  return { key: candidates[Math.floor(random() * candidates.length)] ?? candidates[0]!, wildcard };
+}
 
 export function patternCandidates(c: AcousticClass): readonly VisualizerKey[] {
   return PATTERN_TABLE.find((row) => row.when(c))!.candidates;
 }
 
-/** The song's pattern: its row's candidate picked by the seed (`artist/title`). */
-export function choosePattern(summary: AcousticSummary, seed: string): VisualizerKey {
-  return pick(patternCandidates(quantize(summary)), seed);
+/** The song's pattern: a draw from its row's candidates, or a wildcard. */
+export function choosePattern(summary: AcousticSummary, random: RandomSource = Math.random): PatternDraw {
+  return draw(patternCandidates(quantize(summary)), random);
 }
 
 /**
  * The pattern of a song the observer could not hear enough of within
- * OBSERVE_LIMIT_MS: the last row's candidate picked by the seed, always the
- * same for the same seed.
+ * OBSERVE_LIMIT_MS: the same draw, with the last row as the song's row.
  */
-export function fallbackPattern(seed: string): VisualizerKey {
-  return pick(PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates, seed);
+export function fallbackPattern(random: RandomSource = Math.random): PatternDraw {
+  return draw(FALLBACK_CANDIDATES, random);
 }
 
 export type PatternVerdict =
   | { status: 'observing' }
-  | { status: 'chosen'; key: VisualizerKey }
-  /**
-   * OBSERVE_LIMIT_MS passed without enough sound: the song shows
-   * fallbackPattern(seed) for now. It is not remembered (as before version 4):
-   * what decided it is the room (quiet, or talk over the music), not the
-   * song, and a remembered key is never observed again under the same rules
-   * (§9.4 decision 4), so the song is observed the next time it is confirmed.
-   */
-  | { status: 'gave-up'; key: VisualizerKey };
+  | ({ status: 'chosen' } & PatternDraw)
+  /** OBSERVE_LIMIT_MS passed without enough sound: the draw is fallbackPattern's. */
+  | ({ status: 'gave-up' } & PatternDraw);
 
 export interface PatternObserver {
   /** One ear frame; the verdict once the window is full (or given up), and the same verdict after. */
@@ -276,8 +307,9 @@ export interface PatternObserver {
  * The observation window of one confirmed song. Frame time is measured from
  * the timestamps (each step capped at OBSERVE_FRAME_MAX_MS); only frames the
  * beat does not call silent count as heard, and only they feed the summary.
+ * The draw is made once, at the verdict.
  */
-export function createPatternObserver(seed: string): PatternObserver {
+export function createPatternObserver(random: RandomSource = Math.random): PatternObserver {
   let previousMs: number | null = null;
   let elapsedMs = 0;
   let heardMs = 0;
@@ -325,9 +357,9 @@ export function createPatternObserver(seed: string): PatternObserver {
         }
       }
       if (heardMs >= OBSERVE_AUDIBLE_MS) {
-        verdict = { status: 'chosen', key: choosePattern(summary(), seed) };
+        verdict = { status: 'chosen', ...choosePattern(summary(), random) };
       } else if (elapsedMs >= OBSERVE_LIMIT_MS) {
-        verdict = { status: 'gave-up', key: fallbackPattern(seed) };
+        verdict = { status: 'gave-up', ...fallbackPattern(random) };
       }
       return verdict;
     },

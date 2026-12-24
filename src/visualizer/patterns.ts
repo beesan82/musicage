@@ -32,8 +32,7 @@ import type { VisualizerPresence } from './discipline';
  * Every pattern of the first set, the default first. `tatewaku` (立涌, the
  * rising-steam stripes) took the place of `curtain` in build 15b step 2: the
  * curtain's 32 full-height rules could not be seen under the light cap (design
- * spec §9.1 "縦罫のカーテンの見送り"). `curtain` is no key any more; a stored
- * `curtain` is dropped on reading (patternStore.ts) and the song observed again.
+ * spec §9.1 "縦罫のカーテンの見送り"). `curtain` is no key any more.
  */
 export const VISUALIZER_KEYS = [
   'bars',
@@ -50,6 +49,10 @@ export const VISUALIZER_KEYS = [
   'moire',
   'suminagashi',
   'shadow',
+  'strings',
+  'snow',
+  'fog',
+  'moonpath',
 ] as const;
 
 export type VisualizerKey = (typeof VISUALIZER_KEYS)[number];
@@ -72,6 +75,10 @@ export const VISUALIZER_PLACE: Readonly<Record<VisualizerKey, VisualizerPlace>> 
   moire: 'back',
   suminagashi: 'back',
   shadow: 'back',
+  strings: 'back',
+  snow: 'back',
+  fog: 'back',
+  moonpath: 'back',
 };
 
 /** The clock's pattern, and every song's until its own is chosen. */
@@ -97,10 +104,6 @@ export const NAMEPLATE_STAND_IN: Readonly<Partial<Record<VisualizerKey, Visualiz
 };
 /** The one crossfade from `bars` to the song's pattern, ms. */
 export const PATTERN_CROSSFADE_MS = 1200;
-
-export function isVisualizerKey(value: unknown): value is VisualizerKey {
-  return typeof value === 'string' && (VISUALIZER_KEYS as readonly string[]).includes(value);
-}
 
 /**
  * The stages a visualizer stands on. `interlude` is the synced song between

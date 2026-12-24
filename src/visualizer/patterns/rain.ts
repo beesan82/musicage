@@ -11,7 +11,7 @@ const FALL_HEIGHT = 18;
 const DROP_RADIUS = 2;
 
 // Avalanche adjacent drop indices before mapping them to independent coordinates.
-function scatter(seed: number, index: number): number {
+export function scatter(seed: number, index: number): number {
   'worklet';
   let value = seed ^ Math.imul(index + 1, 0x9e3779b9);
   value = Math.imul(value ^ (value >>> 16), 0x85ebca6b);

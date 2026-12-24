@@ -1,24 +1,24 @@
 import type { VisualizerKey } from './patterns';
-import { levelDb, OBSERVE_LIMIT_MS, PATTERN_RULES_VERSION, quantize } from './selectPattern';
+import { levelDb, OBSERVE_LIMIT_MS, quantize } from './selectPattern';
 import type { AcousticClass, AcousticSummary } from './selectPattern';
 
 // The development readout of the song's pattern choice (settings sheet): the
-// summary the rules saw, the classes it fell into, the key and the rules'
-// version, so the thresholds can be checked against real sound on the device.
-// The summary lives in memory for the session only; it is never stored (a
-// pattern recalled from the store has no summary).
+// key, how it was drawn, the summary the rules saw and the classes it fell
+// into, so the thresholds can be checked against real sound on the device.
+// It lives in memory while the song is on stage; it is never stored.
 
 export interface PatternReading {
   key: VisualizerKey;
-  version: number;
-  /** What the key was chosen from; null when it was recalled from memory. */
-  summary: AcousticSummary | null;
+  /** Drawn from every pattern, so the classes in the summary did not decide the key. */
+  wildcard: boolean;
+  /** What had been heard of the song at the draw. */
+  summary: AcousticSummary;
   /**
-   * The observer could not hear enough within the limit, so the key is the
-   * seed's fallback (selectPattern.ts fallbackPattern), not remembered. The
-   * summary is then the little that was heard, not what chose the key.
+   * The observer could not hear enough within the limit, so the draw was
+   * fallbackPattern's (selectPattern.ts). The summary is then the little that
+   * was heard, not what chose the row.
    */
-  fallback?: true;
+  fallback: boolean;
 }
 
 const TEMPO: Record<AcousticClass['tempo'], string> = { slow: '遅い', mid: '中', fast: '速い', unknown: '不明' };
@@ -34,12 +34,10 @@ const fixed = (v: number | null, digits: number) =>
 /** The readout's lines, top to bottom. */
 export function patternReadingLines(reading: PatternReading | null): string[] {
   if (reading === null) return ['曲の確定後、音を 8 秒聴くと表示します'];
-  const stale = reading.version === PATTERN_RULES_VERSION ? '' : `（現在 v${PATTERN_RULES_VERSION}）`;
-  const origin = reading.fallback ? '観測できず' : reading.summary === null ? '記憶から' : '観測';
-  const head = `${reading.key} · 規則 v${reading.version}${stale} · ${origin}`;
-  if (reading.fallback) return [head, `${OBSERVE_LIMIT_MS / 1000} 秒で音が足りず、曲名から選んだキーです（記憶しません）`];
+  const origin = reading.fallback ? '観測できず' : '観測';
+  const head = `${reading.key} · ${origin} · ${reading.wildcard ? '全パターンから抽選' : '候補から抽選'}`;
+  if (reading.fallback) return [head, `${OBSERVE_LIMIT_MS / 1000} 秒で音が足りず、曲の性格は使っていません`];
   const s = reading.summary;
-  if (s === null) return [head, '記憶から出したキーなので、観測値はありません'];
   const c = quantize(s);
   const low = levelDb(s.low);
   const mid = levelDb(s.mid);
