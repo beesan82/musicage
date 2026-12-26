@@ -4,7 +4,7 @@ import { SONG_BUNDLE, bundleSeed } from '../../dev/fixture/songBundle';
 import { kimeLines } from '../kime';
 import { halfVerticalIndex, lineTraitsOf } from '../lineTraits';
 import { directSongByRules, ENTRANCE_POOL, isStrongEntrance } from '../ruleBasedDirector';
-import type { Hold, LineExit, Ornament } from '../types';
+import type { Camera, Entrance, Hold, LineExit, LineLayoutMode, Ornament } from '../types';
 import { validateSongDirection } from '../validateDirection';
 
 // The part counts over the song bundle (assets design §4.1 "轍を踏まない仕組み",
@@ -19,25 +19,84 @@ import { validateSongDirection } from '../validateDirection';
 /** A part may wear at most this share of one song's shown lines. */
 const MAX_SHARE = 0.4;
 
-/**
- * Parts the rules are meant never to choose: `scatter` is strong but no kime
- * line's entrance (design spec §9.3 rule 2, ruleBasedDirector KIME_ENTRANCES).
- */
-const NEVER_CHOSEN = new Set(['entrance:scatter']);
+/** Every part shows on at least this many of the bundle's lines (owner, 2026-12-26; §9.3 rule 4)... */
+const MIN_LINES = 4;
+/** ...and in at least this many of its songs. */
+const MIN_SONGS = 2;
 
-const HOLDS: readonly Hold[] = ['still', 'pulse', 'drift', 'shake', 'breathe', 'furin', 'notan', 'under-grow'];
-const EXITS: readonly Exclude<LineExit, 'auto'>[] = ['proof-delete', 'condense', 'under-sink', 'key-last', 'to-dot'];
-const ORNAMENTS: readonly Exclude<Ornament, 'none'>[] = ['rule', 'frame', 'grid', 'circle', 'numeral', 'colophon', 'seigaiha', 'bouten'];
+/** Parts the rules are meant never to choose, each with its reason. */
+const NEVER_CHOSEN: ReadonlyMap<string, string> = new Map([
+  ['entrance:scatter', 'strong, but no kime line’s entrance (§9.3 rule 2, KIME_ENTRANCES)'],
+]);
 
-/** Every part of every slot, `slot:part`, the quiet defaults (`auto`, `none`) aside. */
+/** Parts kept under MIN_LINES on purpose, each with its reason. None today. */
+const FEW_LINES_BY_DESIGN: ReadonlyMap<string, string> = new Map<string, string>([]);
+
+/** Parts that may show in a single song of the bundle, each with its reason. */
+const ONE_SONG_BY_DESIGN: ReadonlyMap<string, string> = new Map([
+  [
+    'ornament:bouten',
+    'needs a promoted return, an emphasis and a mincho face in a mincho song, and the text alone picks the mark (§9.2)',
+  ],
+]);
+
+// Records, not lists: a part added to a type and left out here fails the
+// type check, so a new part cannot slip past the floor.
+const ENTRANCES: Record<Entrance, true> = {
+  cut: true,
+  drop: true,
+  rise: true,
+  scatter: true,
+  trace: true,
+  fade: true,
+  print: true,
+  gather: true,
+  slide: true,
+  kakejiku: true,
+  'track-in': true,
+  'track-out': true,
+  unroll: true,
+  'under-lift': true,
+  'kanji-first': true,
+};
+const HOLDS: Record<Hold, true> = {
+  still: true,
+  pulse: true,
+  drift: true,
+  shake: true,
+  breathe: true,
+  furin: true,
+  notan: true,
+  'under-grow': true,
+};
+const EXITS: Record<Exclude<LineExit, 'auto'>, true> = {
+  'proof-delete': true,
+  condense: true,
+  'under-sink': true,
+  'key-last': true,
+  'to-dot': true,
+};
+const ORNAMENTS: Record<Exclude<Ornament, 'none'>, true> = {
+  rule: true,
+  frame: true,
+  grid: true,
+  circle: true,
+  numeral: true,
+  colophon: true,
+  seigaiha: true,
+  bouten: true,
+};
+const LAYOUTS: Record<Exclude<LineLayoutMode, 'plain'>, true> = { 'key-split': true, 'half-vertical': true };
+const CAMERAS: Record<Exclude<Camera, 'none'>, true> = { 'beat-breath': true };
+
+/** Every part of every slot, `slot:part`, the quiet defaults (`auto`, `none`, `plain`) aside. */
 const ALL_PARTS = [
-  ...ENTRANCE_POOL.map((p) => `entrance:${p}`),
-  ...HOLDS.map((p) => `hold:${p}`),
-  ...EXITS.map((p) => `exit:${p}`),
-  ...ORNAMENTS.map((p) => `ornament:${p}`),
-  'camera:beat-breath',
-  'layout:key-split',
-  'layout:half-vertical',
+  ...Object.keys(ENTRANCES).map((p) => `entrance:${p}`),
+  ...Object.keys(HOLDS).map((p) => `hold:${p}`),
+  ...Object.keys(EXITS).map((p) => `exit:${p}`),
+  ...Object.keys(ORNAMENTS).map((p) => `ornament:${p}`),
+  ...Object.keys(LAYOUTS).map((p) => `layout:${p}`),
+  ...Object.keys(CAMERAS).map((p) => `camera:${p}`),
 ];
 
 const directed = SONG_BUNDLE.map((song) => {
@@ -112,7 +171,50 @@ describe('the part counts over the bundle (assets design §4.1, §4.5)', () => {
     }
     const missing = ALL_PARTS.filter((p) => !chosen.has(p) && !NEVER_CHOSEN.has(p));
     expect(missing).toEqual([]);
-    for (const p of NEVER_CHOSEN) expect(chosen.has(p)).toBe(false);
+    for (const p of NEVER_CHOSEN.keys()) expect(chosen.has(p)).toBe(false);
+  });
+
+  // The floor (owner, 2026-12-26). When a new part fails here, widen its
+  // conditions; only a part meant to be rare goes into the lists above.
+  test('every part shows on at least 4 lines of the bundle, in at least 2 songs', () => {
+    const lineCount = new Map<string, number>();
+    const songCount = new Map<string, number>();
+    for (const { shown } of directed) {
+      const inSong = new Set<string>();
+      for (const { line } of shown) {
+        const parts = [
+          `entrance:${line.entrance}`,
+          `hold:${line.hold}`,
+          `exit:${line.exit ?? 'auto'}`,
+          `ornament:${line.ornament}`,
+          `layout:${line.layout ?? 'plain'}`,
+          `camera:${line.camera ?? 'none'}`,
+        ];
+        for (const p of parts) {
+          lineCount.set(p, (lineCount.get(p) ?? 0) + 1);
+          inSong.add(p);
+        }
+      }
+      for (const p of inSong) songCount.set(p, (songCount.get(p) ?? 0) + 1);
+    }
+    const describePart = (p: string) => `${p}: ${lineCount.get(p) ?? 0} lines, ${songCount.get(p) ?? 0} songs`;
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    if (env?.PART_COUNTS === '1') console.log(ALL_PARTS.map(describePart).join('\n'));
+
+    const checked = ALL_PARTS.filter((p) => !NEVER_CHOSEN.has(p));
+    const fewLines = checked.filter((p) => !FEW_LINES_BY_DESIGN.has(p) && (lineCount.get(p) ?? 0) < MIN_LINES);
+    expect(fewLines.map(describePart)).toEqual([]);
+    const fewSongs = checked.filter(
+      (p) => !FEW_LINES_BY_DESIGN.has(p) && !ONE_SONG_BY_DESIGN.has(p) && (songCount.get(p) ?? 0) < MIN_SONGS,
+    );
+    expect(fewSongs.map(describePart)).toEqual([]);
+  });
+
+  test('the exception lists name known parts, and the director’s pool holds every entrance', () => {
+    for (const p of [...NEVER_CHOSEN.keys(), ...FEW_LINES_BY_DESIGN.keys(), ...ONE_SONG_BY_DESIGN.keys()]) {
+      expect(ALL_PARTS).toContain(p);
+    }
+    expect([...ENTRANCE_POOL].sort()).toEqual(Object.keys(ENTRANCES).sort());
   });
 
   test('key-split appears in every eligible song, stays on kime lines, and covers at most 40%', () => {

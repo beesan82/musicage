@@ -122,6 +122,27 @@ const UNDER_GROW_MIN_LINES = 2;
 const UNDER_GROW_MAX_SHARE = 0.25;
 /** A song of fewer shown lines keeps its section holds untouched. */
 const UNDER_GROW_MIN_SONG = 5;
+/**
+ * §9.3 rule 4 (owner, 2026-12-26): the quiet entrances that seldom win a
+ * palette slot. A song starts from the one its number of shown lines points
+ * to, so that songs do not all bring in the same one.
+ */
+const RARE_ENTRANCES: readonly Entrance[] = ['rise', 'track-out', 'cut', 'track-in'];
+/** The entrances that give way to them: the two the kanji lines ask for first. */
+const COMMON_ENTRANCES: readonly Entrance[] = ['print', 'trace'];
+/** A song already wearing a rare entrance on this many lines needs no more of it. */
+const RARE_ENOUGH = 2;
+/** One trade for this many shown lines... */
+const RARE_TRADE_LINES = 5;
+/** ...and at most this many in a song (one a section). */
+const RARE_TRADES_MAX = 3;
+/** One `condense` for this many shown lines. */
+const CONDENSE_LINES = 8;
+
+/** Whether an entrance moves the letter-spacing (gated by length and by the fold). */
+function isTracking(e: Entrance): boolean {
+  return e === 'track-in' || e === 'track-out';
+}
 
 /** A deterministic weight in [JITTER_MIN, 1] for `key`. */
 function jitter(key: string): number {
@@ -637,6 +658,90 @@ function underGrowLines(candidates: readonly UnderGrowCandidate[], shownCount: n
   return [...chosen];
 }
 
+/**
+ * §9.3 rule 4 (owner, 2026-12-26): brings the rare parts in once every other
+ * choice is made, so no choice above shifts and only the commonest parts
+ * give way: `print` and `trace` for an entrance, `auto` for an exit. Kime
+ * lines, and under `replay` every repeated line, stay as they are.
+ */
+function widenRareParts(all: readonly (Line | null)[], result: readonly LineDirection[], seed: string, mode: RepeatMode): void {
+  const shown = all.flatMap((line) => (line === null ? [] : [line]));
+  const directionOf = (line: Line) => result[line.t.index]!;
+  const sections = new Map<number, { line: Line; at: number }[]>();
+  shown.forEach((line, at) => {
+    if (line.t.kime || (mode === 'replay' && line.t.repeated)) return;
+    sections.set(line.t.section, [...(sections.get(line.t.section) ?? []), { line, at }]);
+  });
+
+  // Entrances: a section trades one part of its palette for a rare one, on
+  // every line that wears it. The palette grows no larger, and the lines stay
+  // as far apart as they were.
+  const wearing = (e: Entrance) => shown.filter((line) => directionOf(line).entrance === e).length;
+  const start = shown.length % RARE_ENTRANCES.length;
+  const wanted = [...RARE_ENTRANCES.slice(start), ...RARE_ENTRANCES.slice(0, start)]
+    .filter((e) => wearing(e) < RARE_ENOUGH)
+    .slice(0, Math.min(RARE_TRADES_MAX, Math.floor(shown.length / RARE_TRADE_LINES)))
+    // The ones with a gate of their own choose first, while there is most to choose from.
+    .sort((a, b) => Number(isTracking(b)) - Number(isTracking(a)));
+  const traded = new Set<number>();
+  for (const rare of wanted) {
+    if (wearing(rare) === 0 && new Set(shown.map((line) => directionOf(line).entrance)).size >= SONG_ENTRANCES_MAX) continue;
+    const trades = [...sections].flatMap(([section, members]) => {
+      if (traded.has(section)) return [];
+      return COMMON_ENTRANCES.flatMap((common) => {
+        const group = members.filter(({ line }) => directionOf(line).entrance === common);
+        // The song keeps wearing the common part somewhere else.
+        if (group.length === 0 || group.length >= wearing(common)) return [];
+        const fits = group.every(({ line, at }) => {
+          const near = shown.slice(Math.max(0, at - ENTRANCE_MEMORY), at + ENTRANCE_MEMORY + 1);
+          return (
+            calmEntranceWeight(rare, line) > 0 &&
+            // A folded line takes no tracking (halfVerticalIndex).
+            !(isTracking(rare) && directionOf(line).layout === 'half-vertical') &&
+            near.every((other) => directionOf(other).entrance !== rare)
+          );
+        });
+        if (!fits) return [];
+        const suits = group.reduce(
+          (sum, { line }) =>
+            sum + calmEntranceWeight(rare, line) * placementAffinity(rare, directionOf(line).placement ?? 'center'),
+          0,
+        );
+        const weight = (suits / group.length) * jitter(`${seed}:section${section}:rare:${rare}:${common}`);
+        return [[{ section, group }, weight] as const];
+      });
+    });
+    const trade = heaviest(trades);
+    if (trade === undefined) continue;
+    for (const { line } of trade.group) directionOf(line).entrance = rare;
+    traded.add(trade.section);
+  }
+
+  // `condense`: one line at most in a section whose ordinary lines leave
+  // plainly, so the section keeps to two exits and never pairs it with
+  // `under-sink`.
+  const target = Math.floor(shown.length / CONDENSE_LINES);
+  let condensed = shown.filter((line) => directionOf(line).exit === 'condense').length;
+  const endings = [...sections].flatMap(([section, members]) => {
+    if (members.some(({ line }) => (directionOf(line).exit ?? 'auto') !== 'auto')) return [];
+    return members.flatMap(({ line, at }) =>
+      // A line that could fold keeps its exit: a fold and `condense` exclude each other.
+      halfVerticalIndex(line.t.chars, directionOf(line)) >= 0
+        ? []
+        : [[{ section, line, at }, exitWeight('condense', line) * jitter(`${seed}:${line.t.index}:exit:rare`)] as const],
+    );
+  });
+  const condensedSections = new Set<number>();
+  for (const { section, line, at } of heaviestN(endings, endings.length)) {
+    if (condensed >= target) break;
+    if (condensedSections.has(section)) continue;
+    if ([shown[at - 1], shown[at + 1]].some((other) => other !== undefined && directionOf(other).exit === 'condense')) continue;
+    directionOf(line).exit = 'condense';
+    condensedSections.add(section);
+    condensed += 1;
+  }
+}
+
 /** Deterministic fallback direction used when no authored/AI direction exists. */
 export function directSongByRules(lines: readonly string[], seed: string): SongDirection {
   const mode = repeatModeFor(seed);
@@ -920,6 +1025,8 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
     const chosen = heaviest(foldCandidates(members));
     if (chosen !== undefined) result[chosen]!.layout = 'half-vertical';
   }
+
+  widenRareParts(all, result, seed, mode);
 
   // Colour and material come from the family the lyrics point to (visual overhaul spec §3a.3).
   const family = paletteFamilyFor(lines, seed);
