@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { RecognitionViewState } from '../recognition/types';
 import { DEFAULT_CHROME_THEME, chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
+import { SPACE, TYPE } from '../theme/tokens';
 import { ChromeButton } from './ChromeButton';
 
 export interface RecognitionControlsProps {
@@ -67,16 +68,15 @@ export function RecognitionControls({
 const styles = StyleSheet.create({
   root: {
     alignItems: 'flex-start',
-    gap: 10,
+    gap: SPACE.xs,
   },
   row: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACE.xs,
   },
   message: {
-    fontSize: 13,
-    lineHeight: 20,
+    ...TYPE.note,
     maxWidth: 300,
   },
 });

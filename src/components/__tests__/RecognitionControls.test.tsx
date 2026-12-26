@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 
 import { PALETTE_FAMILIES } from '../../direction/palettes';
 import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
+import { TYPE } from '../../theme/tokens';
 import { RecognitionControls } from '../RecognitionControls';
 import { RECOGNITION_COPY } from '../../recognition/recognitionCopy';
 import type { RecognitionPhase, RecognitionViewState } from '../../recognition/types';
@@ -154,7 +155,7 @@ describe('RecognitionControls', () => {
       expect(styleOf(screen.getByTestId('settings-button')).borderColor).toBe(theme.border);
       expect(styleOf(screen.getByText(RECOGNITION_COPY.unavailable))).toMatchObject({
         color: theme.inkMuted,
-        fontSize: 13,
+        ...TYPE.note,
       });
     });
 

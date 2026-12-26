@@ -11,6 +11,7 @@ import type { Ear } from '../audio/useNativeEar';
 import { FIXTURE_LRC, FIXTURE_TRACK } from '../dev/fixture/fixtureSong';
 import { DEFAULT_PALETTE } from '../direction/types';
 import { chromeTheme, withAlpha } from '../theme/chrome';
+import { TYPE } from '../theme/tokens';
 import { parseLrc } from '../recognition/lrc';
 import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
 import { FOLLOW_PATROL_MS } from '../recognition/songFollow';
@@ -813,10 +814,13 @@ describe('MusicageApp chrome (stage F)', () => {
     const before = chromeTheme(DEFAULT_PALETTE);
     expect(styleOf(screen.getByTestId('wordmark'))).toMatchObject({
       color: withAlpha(before.ink, 0.85),
-      fontSize: 12,
+      ...TYPE.note,
       letterSpacing: 5,
     });
-    expect(styleOf(screen.getByText('LISTENING')).color).toBe(before.inkMuted);
+    expect(styleOf(screen.getByText('LISTENING'))).toMatchObject({
+      color: before.inkMuted,
+      ...TYPE.note,
+    });
 
     await showControls(screen);
     await fireEvent.press(screen.getByTestId('fixture-control'));

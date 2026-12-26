@@ -18,6 +18,7 @@ import { useEarRecognition } from '../recognition/useEarRecognition';
 import { useSettings } from '../settings/useSettings';
 import { chromeFont, chromeTheme, withAlpha } from '../theme/chrome';
 import type { ChromeFonts, ChromeTheme } from '../theme/chrome';
+import { SPACE, TYPE } from '../theme/tokens';
 import { LyricStage } from '../typesetting/LyricStage';
 import { fixedPatternOf } from '../visualizer/patternChoice';
 import type { PatternChoice } from '../visualizer/patternChoice';
@@ -308,20 +309,23 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
+  // The stage keeps 28pt clear for this row and 130pt for the controls
+  // (typesetting/layout.ts). This row is 8 + 20 = 28; two button rows, their gap
+  // and the foot are 44 + 16 + 44 + 16 = 120.
   wordmarkRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
-    paddingTop: 12,
+    paddingHorizontal: SPACE.lg,
+    paddingTop: SPACE.xs,
   },
   wordmark: {
-    fontSize: 12,
+    ...TYPE.note,
     letterSpacing: 5,
   },
   statusGroup: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 6,
+    gap: SPACE.xxs,
   },
   // A fixed 10px box, so the word does not shift when the ring appears.
   statusRing: {
@@ -339,17 +343,17 @@ const styles = StyleSheet.create({
     width: 6,
   },
   status: {
-    fontSize: 10,
+    ...TYPE.note,
     letterSpacing: 2.5,
   },
   content: {
     flex: 1,
     justifyContent: 'flex-end',
-    paddingBottom: 18,
-    paddingHorizontal: 24,
+    paddingBottom: SPACE.md,
+    paddingHorizontal: SPACE.lg,
   },
   controlsStack: {
     alignItems: 'flex-start',
-    gap: 16,
+    gap: SPACE.md,
   },
 });

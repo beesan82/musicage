@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ListeningStatus } from '../audio/useMicrophoneAnalysis';
 import { DEFAULT_CHROME_THEME, chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
+import { SPACE, TYPE } from '../theme/tokens';
 import { ChromeButton } from './ChromeButton';
 
 interface ListeningControlsProps {
@@ -51,11 +52,10 @@ export function ListeningControls({
 const styles = StyleSheet.create({
   root: {
     alignItems: 'flex-start',
-    gap: 10,
+    gap: SPACE.xs,
   },
   message: {
-    fontSize: 13,
-    lineHeight: 20,
+    ...TYPE.note,
     maxWidth: 280,
   },
 });

@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 
 import { PALETTE_FAMILIES } from '../../direction/palettes';
 import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
+import { RADIUS, TYPE } from '../../theme/tokens';
 import { ListeningControls } from '../ListeningControls';
 
 const styleOf = (element: { props: { style?: unknown } }) =>
@@ -26,12 +27,12 @@ it('prints the mic button and the denied copy from the theme (stage F)', async (
   expect(styleOf(screen.getByTestId('microphone-button'))).toMatchObject({
     borderColor: theme.border,
     backgroundColor: theme.scrim,
-    borderRadius: 14,
+    borderRadius: RADIUS.control,
   });
   expect(styleOf(screen.getByText('マイクを許可すると、音に反応する映像が動きます。'))).toMatchObject({
     color: theme.inkMuted,
     fontFamily: 'Gothic-R',
-    fontSize: 13,
+    ...TYPE.note,
   });
 });
 

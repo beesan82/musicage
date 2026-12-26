@@ -37,6 +37,14 @@ describe('chromeTheme', () => {
       expect(contrastRatio(theme.ink, theme.surface)).toBeGreaterThanOrEqual(10);
     });
 
+    test('ink stays readable on a pressed button (>= 10:1)', () => {
+      // theme.pressed: the accent at 18% over the stage's ground or the sheet.
+      for (const ground of [palette.background, theme.surface]) {
+        const pressed = mixHex(ground, palette.accent, 0.18);
+        expect(contrastRatio(theme.ink, pressed)).toBeGreaterThanOrEqual(10);
+      }
+    });
+
     test('muted ink stays readable on the ground (>= 4.5:1)', () => {
       expect(theme.inkMuted).toMatch(HEX);
       expect(contrastRatio(theme.inkMuted, palette.background)).toBeGreaterThanOrEqual(4.5);

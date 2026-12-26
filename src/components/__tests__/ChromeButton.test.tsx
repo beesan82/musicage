@@ -2,7 +2,8 @@ import { fireEvent, render } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
 import { PALETTE_FAMILIES } from '../../direction/palettes';
-import { DEFAULT_CHROME_THEME, chromeTheme, withAlpha } from '../../theme/chrome';
+import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
+import { MIN_TOUCH, RADIUS, SPACE, TYPE } from '../../theme/tokens';
 import { ChromeButton } from '../ChromeButton';
 
 const ai = PALETTE_FAMILIES.find((f) => f.key === 'ai')!.palette;
@@ -17,14 +18,15 @@ describe('ChromeButton', () => {
 
     const button = styleOf(screen.getByTestId('b'));
     expect(button).toMatchObject({
-      minHeight: 48,
-      borderRadius: 14,
+      minHeight: MIN_TOUCH,
+      paddingHorizontal: SPACE.sm,
+      borderRadius: RADIUS.control,
       borderWidth: 1,
       borderColor: theme.border,
       backgroundColor: theme.scrim,
     });
     const text = styleOf(screen.getByText('設定'));
-    expect(text).toMatchObject({ fontSize: 12, letterSpacing: 1.5, color: withAlpha(theme.ink, 0.9) });
+    expect(text).toMatchObject({ ...TYPE.body, letterSpacing: 1.5, color: theme.ink });
   });
 
   test('the primary button is ruled in the accent', async () => {

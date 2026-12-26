@@ -1,7 +1,8 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 
-import { DEFAULT_CHROME_THEME, chromeFont, withAlpha } from '../theme/chrome';
+import { DEFAULT_CHROME_THEME, chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
+import { MIN_TOUCH, RADIUS, SPACE, TYPE } from '../theme/tokens';
 
 export interface ChromeButtonProps {
   label: string;
@@ -15,7 +16,11 @@ export interface ChromeButtonProps {
   testID?: string;
 }
 
-/** The chrome's single button: a ruled field on the stage, not a pill. */
+/**
+ * The chrome's single button: a ruled field on the stage, not a pill. Sizes come
+ * from theme/tokens.ts. The label is in full ink, so that it keeps 10:1 on the
+ * pressed ground too.
+ */
 export function ChromeButton({
   label,
   onPress,
@@ -42,9 +47,7 @@ export function ChromeButton({
       ]}
       testID={testID}
     >
-      <Text style={[styles.label, chromeFont(theme, 'bold'), { color: withAlpha(theme.ink, 0.9) }]}>
-        {label}
-      </Text>
+      <Text style={[styles.label, chromeFont(theme, 'bold'), { color: theme.ink }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -52,17 +55,17 @@ export function ChromeButton({
 const styles = StyleSheet.create({
   button: {
     alignItems: 'center',
-    borderRadius: 14,
+    borderRadius: RADIUS.control,
     borderWidth: 1,
     justifyContent: 'center',
-    minHeight: 48,
-    paddingHorizontal: 18,
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACE.sm,
   },
   disabled: {
     opacity: 0.4,
   },
   label: {
-    fontSize: 12,
+    ...TYPE.body,
     letterSpacing: 1.5,
   },
 });
