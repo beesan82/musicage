@@ -3,6 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 're
 import type { Settings } from '../settings/settingsStore';
 import { DEFAULT_CHROME_THEME, chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
+import { MIN_TOUCH, RADIUS, SPACE, TYPE } from '../theme/tokens';
 import { AUTO_PATTERN, PATTERN_OPTIONS } from '../visualizer/patternChoice';
 import type { PatternChoice } from '../visualizer/patternChoice';
 import { patternReadingLines } from '../visualizer/patternReading';
@@ -24,6 +25,7 @@ export interface SettingsSheetProps {
   patternReading?: PatternReading | null;
 }
 
+/** Sizes and spacing come from theme/tokens.ts (docs/design-tokens.md), colours from the theme. */
 export function SettingsSheet({
   visible,
   settings,
@@ -33,6 +35,9 @@ export function SettingsSheet({
   theme = DEFAULT_CHROME_THEME,
   patternReading,
 }: SettingsSheetProps) {
+  const titleStyle = [styles.title, chromeFont(theme, 'bold'), { color: theme.ink }];
+  const noteStyle = [styles.note, chromeFont(theme, 'regular'), { color: theme.inkMuted }];
+
   return (
     <Modal animationType="slide" onRequestClose={onClose} transparent visible={visible}>
       <View style={[styles.backdrop, { backgroundColor: theme.scrim }]} testID="settings-backdrop">
@@ -40,56 +45,85 @@ export function SettingsSheet({
           style={[styles.sheet, { backgroundColor: theme.surface, borderTopColor: theme.border }]}
           testID="settings-sheet"
         >
-          <Text style={[styles.heading, chromeFont(theme, 'bold'), { color: theme.ink }]}>設定</Text>
+          <Text
+            accessibilityRole="header"
+            style={[styles.heading, chromeFont(theme, 'bold'), { color: theme.ink }]}
+          >
+            設定
+          </Text>
           <ScrollView contentContainerStyle={styles.content} style={styles.scroll}>
-            <View style={styles.row}>
-              <Text style={[styles.label, chromeFont(theme, 'regular'), { color: theme.ink }]}>
-                曲の自動読み取り
+            <View style={styles.section}>
+              {/* The switch alone is under 44pt, so its whole row takes the tap. The
+                  switch claims its own touches, and stays the one spoken element. */}
+              <Pressable
+                accessible={false}
+                onPress={() => onToggleAutoRecognize(!settings.autoRecognize)}
+                style={styles.row}
+                testID="auto-recognize-row"
+              >
+                <Text style={titleStyle}>曲の自動読み取り</Text>
+                <Switch
+                  accessibilityLabel="曲の自動読み取り"
+                  onValueChange={onToggleAutoRecognize}
+                  thumbColor={theme.ink}
+                  trackColor={{ true: theme.accent, false: theme.border }}
+                  value={settings.autoRecognize}
+                />
+              </Pressable>
+              <Text style={noteStyle}>
+                曲が替わったときや、無音のあとに音が戻ったとき、自動で曲を読み取ります。
               </Text>
-              <Switch
-                accessibilityLabel="曲の自動読み取り"
-                onValueChange={onToggleAutoRecognize}
-                thumbColor={theme.ink}
-                trackColor={{ true: theme.accent, false: theme.border }}
-                value={settings.autoRecognize}
-              />
             </View>
-            <Text style={[styles.description, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
-              曲が替わったときや、無音のあとに音が戻ったとき、自動で曲を読み取ります。
-            </Text>
-            <Text style={[styles.label, chromeFont(theme, 'regular'), { color: theme.ink }]}>
-              背景パターン
-            </Text>
-            <View accessibilityLabel="背景パターン" accessibilityRole="radiogroup" style={styles.options}>
-              {PATTERN_OPTIONS.map(({ value, label }) => {
-                const checked = settings.pattern === value;
-                return (
-                  <Pressable
-                    accessibilityLabel={label}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked }}
-                    hitSlop={4}
-                    key={value}
-                    onPress={() => onSelectPattern(value)}
-                    style={({ pressed }) => [
-                      styles.option,
-                      {
-                        backgroundColor: checked || pressed ? theme.pressed : theme.scrim,
-                        borderColor: checked ? theme.accent : theme.border,
-                      },
-                    ]}
-                    testID={`pattern-option-${value}`}
-                  >
-                    <Text style={[styles.optionLabel, chromeFont(theme, 'regular'), { color: theme.ink }]}>
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={titleStyle}>
+                背景パターン
+              </Text>
+              <View accessibilityLabel="背景パターン" accessibilityRole="radiogroup" style={styles.options}>
+                {PATTERN_OPTIONS.map(({ value, label }) => {
+                  const checked = settings.pattern === value;
+                  return (
+                    <Pressable
+                      accessibilityLabel={label}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked }}
+                      hitSlop={SPACE.xxs}
+                      key={value}
+                      onPress={() => onSelectPattern(value)}
+                      style={({ pressed }) => [
+                        styles.option,
+                        {
+                          backgroundColor: checked || pressed ? theme.pressed : theme.scrim,
+                          borderColor: checked ? theme.accent : theme.border,
+                        },
+                      ]}
+                      testID={`pattern-option-${value}`}
+                    >
+                      <Text
+                        style={[
+                          styles.optionLabel,
+                          chromeFont(theme, checked ? 'bold' : 'regular'),
+                          { color: theme.ink },
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                      {/* The slot is always there, so a name does not move when it is picked. */}
+                      <View style={styles.checkSlot}>
+                        {checked ? (
+                          <View
+                            style={[styles.check, { borderColor: theme.ink }]}
+                            testID={`pattern-check-${value}`}
+                          />
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={noteStyle}>
+                「自動」では曲ごとに選びます。ほかを選ぶと、どの曲でもその背景になります。時計と歌詞カードの画面は変わりません。
+              </Text>
             </View>
-            <Text style={[styles.description, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
-              「自動」では曲ごとに選びます。ほかを選ぶと、どの曲でもその背景になります。時計と歌詞カードの画面は変わりません。
-            </Text>
             {patternReading === undefined ? null : (
               <View style={[styles.devBlock, { borderTopColor: theme.border }]} testID="pattern-reading">
                 <Text style={[styles.devHeading, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
@@ -122,16 +156,17 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: RADIUS.sheet,
+    borderTopRightRadius: RADIUS.sheet,
     borderTopWidth: 1,
-    gap: 14,
+    gap: SPACE.md,
     maxHeight: '85%',
-    padding: 24,
-    paddingBottom: 40,
+    paddingBottom: SPACE.foot,
+    paddingHorizontal: SPACE.md,
+    paddingTop: SPACE.lg,
   },
   heading: {
-    fontSize: 15,
+    ...TYPE.heading,
     letterSpacing: 2,
   },
   // On a short screen the settings scroll; the heading and the close button stay.
@@ -140,48 +175,74 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   content: {
-    gap: 14,
+    gap: SPACE.lg,
+  },
+  section: {
+    gap: SPACE.xs,
   },
   row: {
     alignItems: 'center',
     flexDirection: 'row',
+    gap: SPACE.xs,
     justifyContent: 'space-between',
+    minHeight: MIN_TOUCH,
   },
-  label: {
-    fontSize: 14,
+  title: {
+    ...TYPE.body,
+    flexShrink: 1,
   },
-  description: {
-    fontSize: 12,
-    lineHeight: 19,
+  note: {
+    ...TYPE.note,
   },
   options: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: SPACE.xs,
   },
+  // Two to a row: a third would not fit beside them, and they grow to fill it.
   option: {
-    borderRadius: 10,
+    alignItems: 'center',
+    borderRadius: RADIUS.control,
     borderWidth: 1,
-    justifyContent: 'center',
-    minHeight: 36,
-    paddingHorizontal: 12,
+    flexBasis: '45%',
+    flexDirection: 'row',
+    flexGrow: 1,
+    gap: SPACE.xxs,
+    justifyContent: 'space-between',
+    minHeight: MIN_TOUCH,
+    paddingHorizontal: SPACE.sm,
+    paddingVertical: SPACE.xs,
   },
   optionLabel: {
-    fontSize: 12,
+    ...TYPE.body,
+    flexShrink: 1,
+  },
+  checkSlot: {
+    alignItems: 'center',
+    height: 12,
+    justifyContent: 'center',
+    width: 12,
+  },
+  // A tick drawn from two sides of a box: it needs no glyph from the font.
+  check: {
+    borderBottomWidth: 2,
+    borderRightWidth: 2,
+    height: 11,
+    marginBottom: 3,
+    transform: [{ rotate: '45deg' }],
+    width: 6,
   },
   devBlock: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 2,
-    paddingTop: 10,
+    gap: SPACE.xxs,
+    paddingTop: SPACE.sm,
   },
   devHeading: {
-    fontSize: 10,
+    ...TYPE.dev,
     letterSpacing: 1,
-    marginBottom: 2,
   },
   devLine: {
+    ...TYPE.dev,
     fontFamily: 'Menlo',
-    fontSize: 10,
-    lineHeight: 15,
   },
 });

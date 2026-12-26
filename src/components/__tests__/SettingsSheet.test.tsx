@@ -4,6 +4,7 @@ import { StyleSheet } from 'react-native';
 import { PALETTE_FAMILIES } from '../../direction/palettes';
 import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
 import type { ChromeTheme } from '../../theme/chrome';
+import { MIN_TOUCH, TYPE } from '../../theme/tokens';
 import { earLevelFromDb } from '../../audio/earLevel';
 import { PATTERN_OPTIONS } from '../../visualizer/patternChoice';
 import type { PatternChoice } from '../../visualizer/patternChoice';
@@ -70,17 +71,19 @@ test('the sheet is printed from the theme (stage F)', async () => {
   expect(styleOf(screen.getByText('設定'))).toMatchObject({
     color: theme.ink,
     fontFamily: 'Gothic-B',
-    fontSize: 15,
+    fontSize: TYPE.heading.fontSize,
     letterSpacing: 2,
   });
-  expect(styleOf(screen.getByText('曲の自動読み取り'))).toMatchObject({
-    color: theme.ink,
-    fontFamily: 'Gothic-R',
-    fontSize: 14,
-  });
+  for (const title of ['曲の自動読み取り', '背景パターン']) {
+    expect(styleOf(screen.getByText(title))).toMatchObject({
+      color: theme.ink,
+      fontFamily: 'Gothic-B',
+      fontSize: TYPE.body.fontSize,
+    });
+  }
   expect(
     styleOf(screen.getByText('曲が替わったときや、無音のあとに音が戻ったとき、自動で曲を読み取ります。')),
-  ).toMatchObject({ color: theme.inkMuted, fontSize: 12 });
+  ).toMatchObject({ color: theme.inkMuted, fontSize: TYPE.note.fontSize });
   // iOS host props of Switch: trackColor.true → onTintColor, .false → tintColor.
   const toggle = screen.getByLabelText('曲の自動読み取り');
   expect(toggle.props.onTintColor).toBe(theme.accent);
@@ -190,6 +193,58 @@ describe('the back pattern choice (design spec §9.1)', () => {
     expect(screen.getByText('開発用：音の見え方の選択')).toBeTruthy();
     await screen.rerender(sheet('fog'));
     expect(screen.getByText('開発用：音の見え方の選択（固定中は使いません）')).toBeTruthy();
+  });
+});
+
+describe('the operating layer rules (docs/design-tokens.md)', () => {
+  const theme = chromeTheme(PALETTE_FAMILIES.find((f) => f.key === 'ai')!.palette, {
+    regular: 'Gothic-R',
+    bold: 'Gothic-B',
+  });
+  const sheet = (autoRecognize: boolean, pattern: PatternChoice, onToggle = jest.fn()) => (
+    <SettingsSheet
+      onClose={jest.fn()}
+      onSelectPattern={jest.fn()}
+      onToggleAutoRecognize={onToggle}
+      settings={{ autoRecognize, pattern }}
+      theme={theme}
+      visible
+    />
+  );
+
+  test('everything that takes a tap is at least 44pt high', async () => {
+    const screen = await render(sheet(true, 'auto'));
+    const ids = [
+      'auto-recognize-row',
+      'settings-close',
+      ...PATTERN_OPTIONS.map(({ value }) => `pattern-option-${value}`),
+    ];
+    for (const id of ids) {
+      expect(styleOf(screen.getByTestId(id)).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+    }
+  });
+
+  test('only the current option has the tick, the bold name and the accent rule', async () => {
+    const screen = await render(sheet(true, 'snow'));
+    for (const { value, label } of PATTERN_OPTIONS) {
+      const current = value === 'snow';
+      expect(screen.queryByTestId(`pattern-check-${value}`) !== null).toBe(current);
+      expect(styleOf(screen.getByText(label)).fontFamily).toBe(current ? 'Gothic-B' : 'Gothic-R');
+      expect(styleOf(screen.getByTestId(`pattern-option-${value}`)).borderColor).toBe(
+        current ? theme.accent : theme.border,
+      );
+    }
+  });
+
+  test('a tap anywhere on the auto-recognize row flips the switch', async () => {
+    const onToggle = jest.fn();
+    const screen = await render(sheet(true, 'auto', onToggle));
+    await fireEvent.press(screen.getByTestId('auto-recognize-row'));
+    expect(onToggle).toHaveBeenLastCalledWith(false);
+
+    await screen.rerender(sheet(false, 'auto', onToggle));
+    await fireEvent.press(screen.getByTestId('auto-recognize-row'));
+    expect(onToggle).toHaveBeenLastCalledWith(true);
   });
 });
 

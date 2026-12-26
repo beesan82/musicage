@@ -42,6 +42,10 @@ describe('chromeTheme', () => {
       expect(contrastRatio(theme.inkMuted, palette.background)).toBeGreaterThanOrEqual(4.5);
     });
 
+    test('muted ink stays readable on the sheet surface (>= 4.5:1)', () => {
+      expect(contrastRatio(theme.inkMuted, theme.surface)).toBeGreaterThanOrEqual(4.5);
+    });
+
     test('the border sits between ink and the ground', () => {
       const toGround = contrastRatio(theme.border, palette.background);
       expect(toGround).toBeGreaterThan(1);
