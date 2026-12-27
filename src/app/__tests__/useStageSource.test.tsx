@@ -6,8 +6,10 @@ import type { EarEmitter } from '../../audio/earStream';
 import type { EarFeatures, ListeningStatus } from '../../audio/types';
 import { FIXTURE_DIRECTION, FIXTURE_LRC, FIXTURE_TRACK } from '../../dev/fixture/fixtureSong';
 import type { FixturePlayback } from '../../dev/fixture/useFixturePlayback';
+import { isStrongLine } from '../../direction/ruleBasedDirector';
 import { parseLrc } from '../../recognition/lrc';
 import type { LyricResult, TimestampedLyricResult, Track } from '../../recognition/types';
+import type { Intensity } from '../../settings/intensity';
 import type { StageSource } from '../../typesetting/LyricStage';
 import { patternCandidates, PATTERN_TABLE, quantize, WILDCARD_CANDIDATES } from '../../visualizer/selectPattern';
 import type { RandomSource } from '../../visualizer/selectPattern';
@@ -135,6 +137,37 @@ describe('useStageSource', () => {
     expect(scheduled.index).toBe(0);
     expect(scheduled.startedAtMs).toBe(clockMs);
     expect(hook.result.current.nowMonotonicMs).toBe(clockMs);
+  });
+
+  test('a new intensity waits for the next line: the line on stage and the drop are left alone', async () => {
+    clockMs = 14_000; // position 5_000 ms → line 1, 「走れ！」, a kime line
+    const propsAt = (intensity: Intensity, offsetMs: number, at: number) => ({
+      status: 'listening' as const,
+      playback: playbackOff,
+      result: { ...result, anchor: { offsetMs, anchoredAtMonotonicMs: at } },
+      intensity,
+    });
+    const hook = await renderHook(
+      (props: Props & { intensity: Intensity }) => useStageSource({ earStream: emitter, ...props }),
+      { initialProps: propsAt('normal', 5_000, 14_000) },
+    );
+    const before = syncedOf(hook.result.current);
+    expect(before.scheduled.index).toBe(1);
+    expect(isStrongLine(before.direction.lines[1]!)).toBe(true);
+
+    await hook.rerender(propsAt('subtle', 5_000, 14_000));
+    const during = syncedOf(hook.result.current);
+    expect(during.direction).toBe(before.direction);
+    expect(during.scheduled).toBe(before.scheduled);
+    expect(during.dropAtMs).toBe(before.dropAtMs);
+
+    // Back to line 0: the line has changed, so the new intensity is on.
+    clockMs = 14_020;
+    await hook.rerender(propsAt('subtle', 0, 14_020));
+    const after = syncedOf(hook.result.current);
+    expect(after.scheduled.index).toBe(0);
+    expect(isStrongLine(after.direction.lines[1]!)).toBe(false);
+    expect(after.dropAtMs).toBe(before.dropAtMs);
   });
 
   describe('a different song replacing a synced one', () => {

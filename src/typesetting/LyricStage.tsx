@@ -15,6 +15,7 @@ import { DEFAULT_PALETTE } from '../direction/types';
 import type { LineDirection, SongDirection } from '../direction/types';
 import { RECOGNITION_COPY, unsyncedNote } from '../recognition/recognitionCopy';
 import type { LyricLine, UnsyncedKind } from '../recognition/types';
+import type { Intensity } from '../settings/intensity';
 import type { ScheduledLine } from '../sync/lineScheduler';
 import { IDLE_FOCUS } from '../textures/surfaceModel';
 import type { Uv } from '../textures/surfaceModel';
@@ -158,6 +159,8 @@ export interface LyricStageProps {
   /** `performance.now()` at render; the clock `scheduled.startedAtMs` is on. */
   nowMonotonicMs: number;
   reducedMotion?: boolean;
+  /** The setting "演出の強さ" for the back pattern; the lines' own is in `source.direction`. */
+  intensity?: Intensity;
 }
 
 type StageFonts = (key: FontKey, weight: FontWeight, sizePx: number) => SkFont;
@@ -473,6 +476,7 @@ export function LyricStage({
   beatValues,
   nowMonotonicMs,
   reducedMotion = false,
+  intensity,
 }: LyricStageProps) {
   const fonts = useStageFonts();
   const insets = useSafeAreaInsets();
@@ -1435,6 +1439,7 @@ export function LyricStage({
               accent={accentNow}
               time={time}
               reducedMotion={reducedMotion}
+              intensity={intensity}
               testIDPrefix={VIZ_TEST_ID_PREFIX[vizStage]}
             />
           ) : null}

@@ -3,18 +3,20 @@ import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { interpolateColor, useDerivedValue, useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
+import { DEFAULT_INTENSITY } from '../settings/intensity';
+import type { Intensity } from '../settings/intensity';
 import type { Uv } from '../textures/surfaceModel';
 import type { PrintArea } from '../typesetting/layout';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
 import { LINE_CUTOUT_EDGE } from './cutout';
 import type { CutoutEdge, CutoutHole } from './cutout';
-import { VIZ_GAIN } from './discipline';
 import { LineCutout } from './LineCutout';
 import { flashAccentShare, HANDOVER_WAIT_MAX_MS, handoverDue, linkStrength, surgeReach } from './link';
 import type { PendingHandover } from './link';
 import { usePatternState } from './patternState';
 import {
   crossfadeIn,
+  intensityOpacityScale,
   lineClearance,
   PATTERN_CROSSFADE_MS,
   planStageVisualizer,
@@ -67,6 +69,8 @@ export interface StageVisualizerProps {
   kimeAtMs?: number | null;
   /** When the song's end lets the ties go (link.ts songEndingFromMs), stage clock; null before it. */
   endingFromMs?: number | null;
+  /** The setting "演出の強さ": scales the pattern's opacity and gain, at once. */
+  intensity?: Intensity;
 }
 
 interface Shown {
@@ -124,6 +128,7 @@ export function StageVisualizer({
   lineKey = null,
   kimeAtMs = null,
   endingFromMs = null,
+  intensity = DEFAULT_INTENSITY,
 }: StageVisualizerProps) {
   // The song's pattern takes the stage on a line change (link.ts, 15d-3): one
   // that arrives while a line is on the synced stage is held back until the
@@ -145,7 +150,7 @@ export function StageVisualizer({
     pendingRef.current = null;
   }
   const pendingSinceMs = pendingRef.current?.sinceMs ?? null;
-  const plan = planStageVisualizer(stage, appliedRef.current, isDrawable);
+  const plan = planStageVisualizer(stage, appliedRef.current, isDrawable, intensity);
   const state = usePatternState();
   const shownRef = useRef<Shown>({ key: plan.key, sinceMs: null });
   const stageRef = useRef<VisualizerStage>(stage);
@@ -215,6 +220,8 @@ export function StageVisualizer({
 
   const sinceMs = shownRef.current.sinceMs;
   const scale = plan.opacityScale;
+  // The outgoing pattern is always a foot pattern, which no stage dims.
+  const leavingScale = intensityOpacityScale(1, intensity);
   // The two opacities follow the stage clock only during a crossfade. A
   // derived value re-runs whenever a shared value its worklet captures
   // changes, whether or not the branch taken reads it, so outside a crossfade
@@ -227,8 +234,8 @@ export function StageVisualizer({
     [sinceMs, scale],
   );
   const outgoing = useDerivedValue(
-    () => (sinceMs === null ? 0 : 1 - crossfadeIn(fadeClock.value - sinceMs)),
-    [sinceMs],
+    () => (sinceMs === null ? 0 : 1 - crossfadeIn(fadeClock.value - sinceMs)) * leavingScale,
+    [sinceMs, leavingScale],
   );
 
   const clearance = plan.clearsLine && lineBounds !== null ? lineClearance(lineBounds) : null;
@@ -247,7 +254,7 @@ export function StageVisualizer({
     accent: flashColor,
     link,
     reducedMotion,
-    gain: VIZ_GAIN,
+    gain: plan.gain,
     // The nameplate's stronger look (§9.6). The outgoing pattern of a
     // crossfade is on the same stage, so it has the same presence.
     presence: plan.presence,
@@ -258,7 +265,7 @@ export function StageVisualizer({
     <>
       {Leaving !== null ? (
         <Group opacity={outgoing}>
-          <Leaving {...common} clearance={null} opacityScale={1} testIDPrefix={`leaving-${testIDPrefix}`} />
+          <Leaving {...common} clearance={null} opacityScale={leavingScale} testIDPrefix={`leaving-${testIDPrefix}`} />
         </Group>
       ) : null}
       <Group opacity={incoming} {...({ testID: `pattern-${testIDPrefix}-${plan.key}` } as object)}>

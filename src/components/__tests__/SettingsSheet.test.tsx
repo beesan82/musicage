@@ -6,6 +6,8 @@ import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
 import type { ChromeTheme } from '../../theme/chrome';
 import { MIN_TOUCH, TYPE } from '../../theme/tokens';
 import { earLevelFromDb } from '../../audio/earLevel';
+import { INTENSITY_OPTIONS } from '../../settings/intensity';
+import type { Intensity } from '../../settings/intensity';
 import { PATTERN_OPTIONS } from '../../visualizer/patternChoice';
 import type { PatternChoice } from '../../visualizer/patternChoice';
 import { patternReadingLines } from '../../visualizer/patternReading';
@@ -18,9 +20,9 @@ test('shows the auto-recognize switch with its value and calls onToggleAutoRecog
   const screen = await render(
     <SettingsSheet
       onClose={onClose}
-      onSelectPattern={jest.fn()}
+      onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()}
       onToggleAutoRecognize={onToggle}
-      settings={{ autoRecognize: true, pattern: 'auto' }}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
       visible
     />,
   );
@@ -46,8 +48,8 @@ const renderSheet = (theme?: ChromeTheme) =>
   render(
     <SettingsSheet
       onClose={jest.fn()}
-      onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
-      settings={{ autoRecognize: true, pattern: 'auto' }}
+      onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
       theme={theme}
       visible
     />,
@@ -74,7 +76,7 @@ test('the sheet is printed from the theme (stage F)', async () => {
     fontSize: TYPE.heading.fontSize,
     letterSpacing: 2,
   });
-  for (const title of ['曲の自動読み取り', '背景パターン']) {
+  for (const title of ['曲の自動読み取り', '演出の強さ', '背景パターン']) {
     expect(styleOf(screen.getByText(title))).toMatchObject({
       color: theme.ink,
       fontFamily: 'Gothic-B',
@@ -97,9 +99,9 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     render(
       <SettingsSheet
         onClose={jest.fn()}
-        onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
+        onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
         patternReading={patternReading}
-        settings={{ autoRecognize: true, pattern: 'auto' }}
+        settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
         visible
       />,
     );
@@ -160,10 +162,11 @@ describe('the back pattern choice (design spec §9.1)', () => {
   const sheet = (pattern: PatternChoice, onSelectPattern = jest.fn()) => (
     <SettingsSheet
       onClose={jest.fn()}
+      onSelectIntensity={jest.fn()}
       onSelectPattern={onSelectPattern}
       onToggleAutoRecognize={() => undefined}
       patternReading={null}
-      settings={{ autoRecognize: true, pattern }}
+      settings={{ autoRecognize: true, pattern, intensity: 'normal' }}
       visible
     />
   );
@@ -196,6 +199,52 @@ describe('the back pattern choice (design spec §9.1)', () => {
   });
 });
 
+describe('the intensity choice (design spec §7)', () => {
+  const theme = chromeTheme(PALETTE_FAMILIES.find((f) => f.key === 'ai')!.palette, {
+    regular: 'Gothic-R',
+    bold: 'Gothic-B',
+  });
+  const sheet = (intensity: Intensity, onSelectIntensity = jest.fn()) => (
+    <SettingsSheet
+      onClose={jest.fn()}
+      onSelectIntensity={onSelectIntensity}
+      onSelectPattern={() => undefined}
+      onToggleAutoRecognize={() => undefined}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity }}
+      theme={theme}
+      visible
+    />
+  );
+
+  test.each(['subtle', 'normal', 'bold'] as const)('offers the three in one row, with %s marked by more than colour', async (current) => {
+    const screen = await render(sheet(current));
+    expect(INTENSITY_OPTIONS.map(({ label }) => label)).toEqual(['控えめ', '通常', '派手']);
+    for (const { value, label } of INTENSITY_OPTIONS) {
+      const checked = value === current;
+      const option = screen.getByTestId(`intensity-option-${value}`);
+      expect(option.props.accessibilityLabel).toBe(label);
+      expect(option.props.accessibilityState).toEqual(expect.objectContaining({ checked }));
+      expect(styleOf(option)).toMatchObject({
+        borderColor: checked ? theme.accent : theme.border,
+        flexBasis: 0,
+        flexGrow: 1,
+      });
+      expect(styleOf(option).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+      expect(screen.queryByTestId(`intensity-check-${value}`) !== null).toBe(checked);
+      expect(styleOf(screen.getByText(label)).fontFamily).toBe(checked ? 'Gothic-B' : 'Gothic-R');
+    }
+  });
+
+  test('a press picks an intensity', async () => {
+    const onSelect = jest.fn();
+    const screen = await render(sheet('normal', onSelect));
+    for (const { value } of INTENSITY_OPTIONS) {
+      await fireEvent.press(screen.getByTestId(`intensity-option-${value}`));
+      expect(onSelect).toHaveBeenLastCalledWith(value);
+    }
+  });
+});
+
 describe('the operating layer rules (docs/design-tokens.md)', () => {
   const theme = chromeTheme(PALETTE_FAMILIES.find((f) => f.key === 'ai')!.palette, {
     regular: 'Gothic-R',
@@ -204,9 +253,9 @@ describe('the operating layer rules (docs/design-tokens.md)', () => {
   const sheet = (autoRecognize: boolean, pattern: PatternChoice, onToggle = jest.fn()) => (
     <SettingsSheet
       onClose={jest.fn()}
-      onSelectPattern={jest.fn()}
+      onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()}
       onToggleAutoRecognize={onToggle}
-      settings={{ autoRecognize, pattern }}
+      settings={{ autoRecognize, pattern, intensity: 'normal' }}
       theme={theme}
       visible
     />

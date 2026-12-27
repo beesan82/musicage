@@ -21,6 +21,8 @@ import type { LyricLine, LyricResult, UnsyncedKind } from '../recognition/types'
 import { isPastLastLine, isPastOutro, scheduleLine } from '../sync/lineScheduler';
 import type { ScheduledLine } from '../sync/lineScheduler';
 import { songPositionMs } from '../sync/lyricClock';
+import { DEFAULT_INTENSITY } from '../settings/intensity';
+import type { Intensity } from '../settings/intensity';
 import type { StageSource } from '../typesetting/LyricStage';
 import type { IdleTrack } from '../typesetting/idleComposition';
 import { plainParagraphs } from '../typesetting/plainSheet';
@@ -67,6 +69,11 @@ export interface StageSourceInput {
    * to the draw.
    */
   fixedPattern?: VisualizerKey | null;
+  /**
+   * The setting "演出の強さ" for the recognized song's direction. A change
+   * waits for the line on stage to leave. The fixture keeps its authored one.
+   */
+  intensity?: Intensity;
 }
 
 export interface StageInputs {
@@ -130,6 +137,7 @@ export function useStageSource({
   result,
   patternRandom = Math.random,
   fixedPattern = null,
+  intensity = DEFAULT_INTENSITY,
 }: StageSourceInput): StageInputs {
   const engineRef = useRef<BeatEngine | null>(null);
   engineRef.current ??= createBeatEngine();
@@ -443,16 +451,41 @@ export function useStageSource({
   // The direction of the recognized song. Without lines (no synced lyrics)
   // the rules still give it a palette and texture, drawn from the seed, so a
   // song the stage cannot follow still changes the room's colour.
-  const recognizedDirection = useMemo<SongDirection | null>(
+  // The intensity only moves lines, so without them it changes nothing (and
+  // must not rebuild the direction under a nameplate or a lyric sheet).
+  const directedIntensity = timedLines === null ? DEFAULT_INTENSITY : intensity;
+  const latestDirection = useMemo<SongDirection | null>(
     () =>
       title === null || artist === null
         ? null
         : directSongByRules(
             timedLines?.map((l) => l.text) ?? [],
             `${artist}/${title}`,
+            directedIntensity,
           ),
-    [timedLines, artist, title],
+    [timedLines, artist, title, directedIntensity],
   );
+  // The direction on stage. The line on stage keeps the one it came on with:
+  // another entrance or hold halfway would jump, and change how it leaves. A
+  // new intensity is taken with the next line, or at once between lines.
+  const lineOnStage = !active && current !== null && !current.line.isEmpty ? current.line.index : null;
+  const songKey = `${artist}/${title}`;
+  const heldRef = useRef<{
+    lines: readonly LyricLine[] | null;
+    song: string;
+    line: number | null;
+    direction: SongDirection | null;
+  }>({ lines: timedLines, song: songKey, line: null, direction: latestDirection });
+  const held = heldRef.current;
+  if (
+    lineOnStage === null ||
+    held.line !== lineOnStage ||
+    held.lines !== timedLines ||
+    held.song !== songKey
+  ) {
+    heldRef.current = { lines: timedLines, song: songKey, line: lineOnStage, direction: latestDirection };
+  }
+  const recognizedDirection = heldRef.current.direction;
   const fixtureDirection = playback.direction;
 
   // The song's visualizer pattern (design spec §9.1, §9.4 decision 4). Every

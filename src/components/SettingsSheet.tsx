@@ -1,5 +1,8 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
 
+import { INTENSITY_OPTIONS } from '../settings/intensity';
+import type { Intensity } from '../settings/intensity';
 import type { Settings } from '../settings/settingsStore';
 import { DEFAULT_CHROME_THEME, chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
@@ -14,6 +17,7 @@ export interface SettingsSheetProps {
   visible: boolean;
   settings: Settings;
   onToggleAutoRecognize(next: boolean): void;
+  onSelectIntensity(next: Intensity): void;
   onSelectPattern(next: PatternChoice): void;
   onClose(): void;
   theme?: ChromeTheme;
@@ -25,11 +29,57 @@ export interface SettingsSheetProps {
   patternReading?: PatternReading | null;
 }
 
+interface SettingOptionProps {
+  /** The setting it belongs to: the testIDs are `${name}-option-${value}` and `${name}-check-${value}`. */
+  name: string;
+  value: string;
+  label: string;
+  checked: boolean;
+  onPress(): void;
+  theme: ChromeTheme;
+  style?: StyleProp<ViewStyle>;
+}
+
+/** One choice of a radio group. The current one has the tick, the bold name and the accent rule. */
+function SettingOption({ name, value, label, checked, onPress, theme, style }: SettingOptionProps) {
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="radio"
+      accessibilityState={{ checked }}
+      hitSlop={SPACE.xxs}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.option,
+        {
+          backgroundColor: checked || pressed ? theme.pressed : theme.scrim,
+          borderColor: checked ? theme.accent : theme.border,
+        },
+        style,
+      ]}
+      testID={`${name}-option-${value}`}
+    >
+      <Text
+        style={[styles.optionLabel, chromeFont(theme, checked ? 'bold' : 'regular'), { color: theme.ink }]}
+      >
+        {label}
+      </Text>
+      {/* The slot is always there, so a name does not move when it is picked. */}
+      <View style={styles.checkSlot}>
+        {checked ? (
+          <View style={[styles.check, { borderColor: theme.ink }]} testID={`${name}-check-${value}`} />
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
 /** Sizes and spacing come from theme/tokens.ts (docs/design-tokens.md), colours from the theme. */
 export function SettingsSheet({
   visible,
   settings,
   onToggleAutoRecognize,
+  onSelectIntensity,
   onSelectPattern,
   onClose,
   theme = DEFAULT_CHROME_THEME,
@@ -76,49 +126,42 @@ export function SettingsSheet({
             </View>
             <View style={styles.section}>
               <Text accessibilityRole="header" style={titleStyle}>
+                演出の強さ
+              </Text>
+              <View accessibilityLabel="演出の強さ" accessibilityRole="radiogroup" style={styles.optionRow}>
+                {INTENSITY_OPTIONS.map(({ value, label }) => (
+                  <SettingOption
+                    checked={settings.intensity === value}
+                    key={value}
+                    label={label}
+                    name="intensity"
+                    onPress={() => onSelectIntensity(value)}
+                    style={styles.optionInRow}
+                    theme={theme}
+                    value={value}
+                  />
+                ))}
+              </View>
+              <Text style={noteStyle}>
+                「控えめ」は歌詞の読みやすさを優先し、「派手」は背景と文字の動きが強くなります。
+              </Text>
+            </View>
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={titleStyle}>
                 背景パターン
               </Text>
               <View accessibilityLabel="背景パターン" accessibilityRole="radiogroup" style={styles.options}>
-                {PATTERN_OPTIONS.map(({ value, label }) => {
-                  const checked = settings.pattern === value;
-                  return (
-                    <Pressable
-                      accessibilityLabel={label}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked }}
-                      hitSlop={SPACE.xxs}
-                      key={value}
-                      onPress={() => onSelectPattern(value)}
-                      style={({ pressed }) => [
-                        styles.option,
-                        {
-                          backgroundColor: checked || pressed ? theme.pressed : theme.scrim,
-                          borderColor: checked ? theme.accent : theme.border,
-                        },
-                      ]}
-                      testID={`pattern-option-${value}`}
-                    >
-                      <Text
-                        style={[
-                          styles.optionLabel,
-                          chromeFont(theme, checked ? 'bold' : 'regular'),
-                          { color: theme.ink },
-                        ]}
-                      >
-                        {label}
-                      </Text>
-                      {/* The slot is always there, so a name does not move when it is picked. */}
-                      <View style={styles.checkSlot}>
-                        {checked ? (
-                          <View
-                            style={[styles.check, { borderColor: theme.ink }]}
-                            testID={`pattern-check-${value}`}
-                          />
-                        ) : null}
-                      </View>
-                    </Pressable>
-                  );
-                })}
+                {PATTERN_OPTIONS.map(({ value, label }) => (
+                  <SettingOption
+                    checked={settings.pattern === value}
+                    key={value}
+                    label={label}
+                    name="pattern"
+                    onPress={() => onSelectPattern(value)}
+                    theme={theme}
+                    value={value}
+                  />
+                ))}
               </View>
               <Text style={noteStyle}>
                 「自動」では曲ごとに選びます。ほかを選ぶと、どの曲でもその背景になります。時計と歌詞カードの画面は変わりません。
@@ -198,6 +241,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: SPACE.xs,
+  },
+  // The three intensities share one row equally.
+  optionRow: {
+    flexDirection: 'row',
+    gap: SPACE.xs,
+  },
+  optionInRow: {
+    flexBasis: 0,
   },
   // Two to a row: a third would not fit beside them, and they grow to fill it.
   option: {

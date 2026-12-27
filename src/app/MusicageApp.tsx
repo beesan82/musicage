@@ -15,6 +15,7 @@ import { useKeepScreenOn } from '../display/useKeepScreenOn';
 import { createSongFollower } from '../recognition/songFollow';
 import type { RecognitionPhase } from '../recognition/types';
 import { useEarRecognition } from '../recognition/useEarRecognition';
+import type { Intensity } from '../settings/intensity';
 import { useSettings } from '../settings/useSettings';
 import { chromeFont, chromeTheme, withAlpha } from '../theme/chrome';
 import type { ChromeFonts, ChromeTheme } from '../theme/chrome';
@@ -124,6 +125,7 @@ export function MusicageApp({
     playback,
     result,
     fixedPattern: fixedPatternOf(settings.pattern),
+    intensity: settings.intensity,
   });
   // Always-on object manners: no sleep while listening, and a slow wander of
   // the text layer so an OLED does not burn the stage and wordmark in.
@@ -200,6 +202,13 @@ export function MusicageApp({
     },
     [ready, update],
   );
+  const selectIntensity = useCallback(
+    (next: Intensity) => {
+      if (!ready) return;
+      void update({ intensity: next });
+    },
+    [ready, update],
+  );
 
   return (
     <View style={styles.root} testID="musicage-root">
@@ -220,6 +229,7 @@ export function MusicageApp({
           <LyricStage
             beat={stage.beat}
             beatValues={stage.beatValues}
+            intensity={settings.intensity}
             nowMonotonicMs={stage.nowMonotonicMs}
             reducedMotion={reducedMotion}
             source={stage.source}
@@ -287,6 +297,7 @@ export function MusicageApp({
       </SafeAreaView>
       <SettingsSheet
         onClose={() => setSettingsVisible(false)}
+        onSelectIntensity={selectIntensity}
         onSelectPattern={selectPattern}
         onToggleAutoRecognize={toggleAutoRecognize}
         patternReading={stage.patternReading}

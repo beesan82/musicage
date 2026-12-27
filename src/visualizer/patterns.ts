@@ -26,6 +26,9 @@
 // pattern has its own renderer, which always comes first; the stand-in is
 // kept as the fallback should one be missing.
 
+import { DEFAULT_INTENSITY, INTENSITY_GAIN, INTENSITY_OPACITY } from '../settings/intensity';
+import type { Intensity } from '../settings/intensity';
+import { VIZ_GAIN } from './discipline';
 import type { VisualizerPresence } from './discipline';
 
 /**
@@ -135,8 +138,21 @@ export interface StageVisualizerPlan {
   presence: VisualizerPresence;
   /** Multiplies the pattern's own opacity (never above 1). */
   opacityScale: number;
+  /** The gain it reads the bands at: VIZ_GAIN × the setting's factor. */
+  gain: number;
   /** The pattern keeps clear of the line on stage (LINE_CLEARANCE_PX around its bounds). */
   clearsLine: boolean;
+}
+
+/**
+ * A stage's opacity share under the setting "演出の強さ", never above 1: at 1
+ * a pattern stands at its own worst case, the one its light budget and the
+ * opacity caps (discipline.ts) are checked for, so no setting can pass them.
+ * `bold` therefore raises only what a stage dims: a back pattern on the synced
+ * stage and in its interludes, 0.6 → 0.75.
+ */
+export function intensityOpacityScale(base: number, intensity: Intensity): number {
+  return Math.min(1, base * INTENSITY_OPACITY[intensity]);
 }
 
 /**
@@ -145,12 +161,14 @@ export interface StageVisualizerPlan {
  * pattern dimmed and cut away around the line. Foot patterns everywhere keep
  * their own opacity and their place in the band. The nameplate draws a
  * pattern without a renderer as its stand-in, and whatever it draws at the
- * `plate` presence.
+ * `plate` presence. The setting "演出の強さ" scales the opacity and the gain by
+ * the same factors on every stage.
  */
 export function planStageVisualizer(
   stage: VisualizerStage,
   songPattern: VisualizerKey | null,
   drawable: (key: VisualizerKey) => boolean,
+  intensity: Intensity = DEFAULT_INTENSITY,
 ): StageVisualizerPlan {
   const requested = stagePatternKey(stage, songPattern);
   const standIn = stage === 'nameplate' ? NAMEPLATE_STAND_IN[requested] : undefined;
@@ -169,7 +187,8 @@ export function planStageVisualizer(
     key,
     place,
     presence: stage === 'nameplate' ? 'plate' : 'standard',
-    opacityScale: behindLine ? SYNCED_BACK_OPACITY_SCALE : 1,
+    opacityScale: intensityOpacityScale(behindLine ? SYNCED_BACK_OPACITY_SCALE : 1, intensity),
+    gain: VIZ_GAIN * INTENSITY_GAIN[intensity],
     clearsLine: behindLine,
   };
 }

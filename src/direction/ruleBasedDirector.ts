@@ -1,3 +1,5 @@
+import { DEFAULT_INTENSITY } from '../settings/intensity';
+import type { Intensity } from '../settings/intensity';
 import type { FontKey } from '../typesetting/fonts';
 import { fnv1a } from './hash';
 import { halfVerticalIndex, keyLastFits, keySplitIndex, lineTraitsOf, TO_DOT_MAX_LENGTH, underGrowFits } from './lineTraits';
@@ -138,6 +140,14 @@ const RARE_TRADE_LINES = 5;
 const RARE_TRADES_MAX = 3;
 /** One `condense` for this many shown lines. */
 const CONDENSE_LINES = 8;
+/** `subtle` keeps at most this share of the lines `normal` moves strongly. */
+const SUBTLE_STRONG_SHARE = 0.5;
+/** `bold` adds this share of them... */
+const BOLD_ADDED_SHARE = 0.5;
+/** ...and at least this many, so that a song without a kime line shows it too. */
+const BOLD_ADDED_MIN = 2;
+/** The entrances a whole song may use under `bold`: room for two strong ones more. */
+export const BOLD_SONG_ENTRANCES_MAX = SONG_ENTRANCES_MAX + 2;
 
 /** Whether an entrance moves the letter-spacing (gated by length and by the fold). */
 function isTracking(e: Entrance): boolean {
@@ -742,8 +752,125 @@ function widenRareParts(all: readonly (Line | null)[], result: readonly LineDire
   }
 }
 
-/** Deterministic fallback direction used when no authored/AI direction exists. */
-export function directSongByRules(lines: readonly string[], seed: string): SongDirection {
+/** The shown lines up to ENTRANCE_MEMORY away from the one at `at`, itself left out. */
+function linesNear(shown: readonly Line[], at: number): Line[] {
+  return shown.filter((_, i) => i !== at && Math.abs(i - at) <= ENTRANCE_MEMORY);
+}
+
+/**
+ * `subtle` (owner, 2026-12-27): keeps the strong motion on at most
+ * SUBTLE_STRONG_SHARE of the lines that have one, and gives the rest a quiet
+ * entrance and their section's hold. Under `replay` a repeated line is kept
+ * or quieted together with every line that copies it.
+ */
+function thinStrongLines(
+  all: readonly (Line | null)[],
+  result: readonly LineDirection[],
+  sectionHolds: ReadonlyMap<number, Hold>,
+  seed: string,
+  mode: RepeatMode,
+): void {
+  const shown = all.flatMap((line) => (line === null ? [] : [line]));
+  const directionOf = (line: Line) => result[line.t.index]!;
+  const strong = shown.filter((line) => isStrongLine(directionOf(line)));
+  const groups = new Map<string, Line[]>();
+  for (const line of strong) {
+    const key = mode === 'replay' && line.t.repeated ? `text:${line.t.text}` : `line:${line.t.index}`;
+    groups.set(key, [...(groups.get(key) ?? []), line]);
+  }
+  const ranked = heaviestN(
+    [...groups.values()].map((group) => {
+      const { chorusHead, returning, index } = group[0]!.t;
+      return [group, (chorusHead || returning ? AFFINITY : 1) * jitter(`${seed}:${index}:subtle`)] as const;
+    }),
+    groups.size,
+  );
+  let room = Math.floor(strong.length * SUBTLE_STRONG_SHARE);
+  const quieted = ranked.filter((group) => {
+    if (group.length > room) return true;
+    room -= group.length;
+    return false;
+  });
+
+  for (const group of quieted.sort((a, b) => a[0]!.t.index - b[0]!.t.index)) {
+    const first = group[0]!;
+    let entrance = directionOf(first).entrance;
+    if (isStrongEntrance(entrance)) {
+      const wornBy = (lines: readonly Line[]) =>
+        new Set(lines.filter((line) => !group.includes(line)).map((line) => directionOf(line).entrance));
+      const near = wornBy(group.flatMap((line) => linesNear(shown, shown.indexOf(line))));
+      const worn = wornBy(shown);
+      const fitting = CALM_ENTRANCES.filter((e) => !near.has(e)).map((e): [Entrance, number] => [
+        e,
+        calmEntranceWeight(e, first) * placementAffinity(e, 'center') * jitter(`${seed}:${first.t.index}:subtle:${e}`),
+      ]);
+      entrance =
+        heaviest(fitting.filter(([e]) => worn.has(e) || worn.size < SONG_ENTRANCES_MAX)) ?? heaviest(fitting) ?? 'fade';
+    }
+    for (const line of group) {
+      const direction = directionOf(line);
+      direction.entrance = entrance;
+      if (direction.hold === 'shake') direction.hold = sectionHolds.get(line.t.section) ?? 'still';
+    }
+  }
+}
+
+/**
+ * `bold` (owner, 2026-12-27): gives a strong entrance to lines that only just
+ * miss one: a kime line that drew a quiet entrance, then a section's first
+ * line, its last, then any other. Never beside another strong line, never the
+ * same entrance within ENTRANCE_MEMORY lines. Under `replay` a repeated line
+ * stays as it is, and a folded line keeps its entrance.
+ */
+function addStrongLines(all: readonly (Line | null)[], result: readonly LineDirection[], song: Song): void {
+  const { seed, mode } = song;
+  const shown = all.flatMap((line) => (line === null ? [] : [line]));
+  const directionOf = (line: Line) => result[line.t.index]!;
+  const strongAt = (at: number) => {
+    const line = shown[at];
+    return line !== undefined && isStrongLine(directionOf(line));
+  };
+  const candidates = shown.flatMap((line, at) => {
+    const { t } = line;
+    if (t.kimeFollows || (mode === 'replay' && t.repeated)) return [];
+    if (strongAt(at) || directionOf(line).layout === 'half-vertical') return [];
+    // The steps are wider than the wobble, so a later kind never goes first.
+    const rank = t.kime ? 4 : t.sectionHead ? 3 : t.sectionTail ? 2 : 1;
+    return [[at, rank * jitter(`${seed}:${t.index}:bold`)] as const];
+  });
+  const strongCount = shown.filter((_, at) => strongAt(at)).length;
+  let left = Math.max(BOLD_ADDED_MIN, Math.ceil(strongCount * BOLD_ADDED_SHARE));
+  for (const at of heaviestN(candidates, candidates.length)) {
+    if (left === 0) break;
+    if (strongAt(at - 1) || strongAt(at + 1)) continue;
+    const line = shown[at]!;
+    const near = new Set(linesNear(shown, at).map((other) => directionOf(other).entrance));
+    const worn = new Set(shown.map((other) => directionOf(other).entrance));
+    const entrance = heaviest(
+      KIME_ENTRANCES.filter(
+        (e) => isStrongEntrance(e) && !near.has(e) && (worn.has(e) || worn.size < BOLD_SONG_ENTRANCES_MAX),
+      ).map((e): [Entrance, number] => [
+        e,
+        kimeEntranceWeight(e, line, song) * jitter(`${seed}:${line.t.index}:bold:${e}`),
+      ]),
+    );
+    if (entrance === undefined) continue;
+    directionOf(line).entrance = entrance;
+    left -= 1;
+  }
+}
+
+/**
+ * Deterministic fallback direction used when no authored/AI direction exists.
+ * The intensity (the setting "演出の強さ") works on the finished `normal`
+ * direction and changes entrances and `shake` only: type, placement, colour
+ * and everything else are the same at every intensity.
+ */
+export function directSongByRules(
+  lines: readonly string[],
+  seed: string,
+  intensity: Intensity = DEFAULT_INTENSITY,
+): SongDirection {
   const mode = repeatModeFor(seed);
   const shapes = shapesOf(lines);
   const { types, blankFonts } = typeLines(shapes, mode);
@@ -953,6 +1080,7 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
 
   // One hold a section, changed from the section before.
   let previousHold: Hold | null = null;
+  const sectionHolds = new Map<number, Hold>();
   /** The lines wearing their section's hold (not a kime line's own shake or pulse). */
   const sectionHeld = new Set<number>();
   for (const [section, members] of bySection) {
@@ -968,6 +1096,7 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
       (part !== 'furin' && part !== 'notan') || members.every(line => holdWeight(part, line, song) > 0),
     );
     const hold = heaviest(scores) ?? 'still';
+    sectionHolds.set(section, hold);
     // Replay-only sections do not choose a palette.
     if (fresh.length > 0) previousHold = hold;
     for (const { t } of members) {
@@ -1028,6 +1157,9 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
 
   widenRareParts(all, result, seed, mode);
 
+  if (intensity === 'subtle') thinStrongLines(all, result, sectionHolds, seed, mode);
+  if (intensity === 'bold') addStrongLines(all, result, song);
+
   // Colour and material come from the family the lyrics point to (visual overhaul spec §3a.3).
   const family = paletteFamilyFor(lines, seed);
 
@@ -1044,4 +1176,9 @@ export function directSongByRules(lines: readonly string[], seed: string): SongD
 /** Whether an entrance is one of the strong motions (§9.3 rule 2). */
 export function isStrongEntrance(e: Entrance): boolean {
   return STRONG_ENTRANCES.has(e);
+}
+
+/** Whether a line moves strongly: a strong entrance, or a cry's `shake`. */
+export function isStrongLine(line: Pick<LineDirection, 'entrance' | 'hold'>): boolean {
+  return isStrongEntrance(line.entrance) || line.hold === 'shake';
 }

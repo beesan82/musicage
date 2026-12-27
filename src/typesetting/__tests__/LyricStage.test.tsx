@@ -2570,6 +2570,33 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(view.getByTestId('pattern-band-rule-ripple').props.opacity.value).toBe(1);
   });
 
+  test('「演出の強さ」 scales the back’s opacity and gain at once, without remounting it', async () => {
+    const { Back, life } = counted();
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const stage = (intensity: 'subtle' | 'normal' | 'bold') =>
+      inProvider(
+        <LyricStage
+          beatValues={beatValues}
+          source={withPattern(synced(TEXTS, 0), 'ripple')}
+          beat={beat}
+          intensity={intensity}
+          nowMonotonicMs={10_000}
+        />,
+      );
+    const view = await render(stage('normal'));
+    for (const [intensity, opacity, gain] of [
+      ['subtle', 0.33, 0.805],
+      ['bold', 0.75, 1.5525],
+      ['normal', 0.6, VIZ_GAIN],
+    ] as const) {
+      await view.rerender(stage(intensity));
+      const props = Back.mock.calls.at(-1)![0];
+      expect(props.opacityScale).toBeCloseTo(opacity, 9);
+      expect(props.gain).toBeCloseTo(gain, 9);
+    }
+    expect(life).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
   // Build 15b, step 1 (design spec §9.4 decision 5, §9.5): the visualizer
   // belongs to the song, not to the stage kind.
   const interludeOf = (texts: string[], index: number, pattern: string, interlude: boolean) =>

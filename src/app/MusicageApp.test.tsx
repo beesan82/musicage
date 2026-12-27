@@ -23,6 +23,7 @@ import type {
 } from '../recognition/types';
 import { useEarRecognition } from '../recognition/useEarRecognition';
 import type { EarRecognitionController } from '../recognition/useEarRecognition';
+import type { Intensity } from '../settings/intensity';
 import { useSettings } from '../settings/useSettings';
 import { OUTRO_MS } from '../sync/lineScheduler';
 import { LyricStage } from '../typesetting/LyricStage';
@@ -128,7 +129,7 @@ const createRecognition = (state: RecognitionViewState = IDLE_STATE) => ({
 }) satisfies EarRecognitionController;
 
 const createSettings = (autoRecognize = true, ready = true, pattern: PatternChoice = 'auto') => ({
-  settings: { autoRecognize, pattern },
+  settings: { autoRecognize, pattern, intensity: 'normal' as Intensity },
   ready,
   update: jest.fn().mockResolvedValue(undefined),
 });
@@ -409,6 +410,19 @@ describe('MusicageApp', () => {
     expect(settings.update).toHaveBeenCalledWith({ pattern: 'auto' });
   });
 
+  it('hands the stage the intensity, and saves another choice', async () => {
+    const settings = createSettings();
+    settings.settings.intensity = 'bold';
+    mockApp({ settings });
+    const screen = await renderApp();
+    expect(lastStageProps().intensity).toBe('bold');
+
+    await showControls(screen);
+    await fireEvent.press(screen.getByRole('button', { name: '設定' }));
+    await fireEvent.press(screen.getByTestId('intensity-option-subtle'));
+    expect(settings.update).toHaveBeenCalledWith({ intensity: 'subtle' });
+  });
+
   it('ignores a pattern choice until the settings have loaded', async () => {
     const { settings } = mockApp({ settings: createSettings(true, false) });
     const screen = await renderApp();
@@ -416,6 +430,7 @@ describe('MusicageApp', () => {
     await showControls(screen);
     await fireEvent.press(screen.getByRole('button', { name: '設定' }));
     await fireEvent.press(screen.getByTestId('pattern-option-rain'));
+    await fireEvent.press(screen.getByTestId('intensity-option-bold'));
     expect(settings.update).not.toHaveBeenCalled();
   });
 
