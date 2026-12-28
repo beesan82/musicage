@@ -93,6 +93,11 @@ export interface PatternRendererProps {
    * default) everywhere else. It changes the look only, never the state.
    */
   presence?: VisualizerPresence;
+  /**
+   * The larger picture of the setting's `bold`: more elements, larger ones or
+   * a wider travel, under the same caps. Like `presence`, the look only.
+   */
+  bold?: boolean;
   testIDPrefix: string;
 }
 
@@ -112,11 +117,16 @@ export interface PatternRenderer {
   budget: VisualizerBudget;
   /** Its worst case on the nameplate (checked against the nameplate's caps). */
   plateBudget: VisualizerBudget;
+  /** The two worst cases of the `bold` picture, checked against the same caps. */
+  boldBudget: VisualizerBudget;
+  boldPlateBudget: VisualizerBudget;
 }
 
-function Bars({ row, beat, ink, reducedMotion, gain, presence, testIDPrefix }: PatternRendererProps) {
+function Bars({ row, beat, ink, reducedMotion, gain, presence, bold, testIDPrefix }: PatternRendererProps) {
   return (
     <BandMeter
+      // Another number of rules is another row: its peaks' table starts anew.
+      key={bold === true ? 'large' : 'row'}
       x={row.x}
       width={row.width}
       baseline={row.baseline}
@@ -125,14 +135,17 @@ function Bars({ row, beat, ink, reducedMotion, gain, presence, testIDPrefix }: P
       reducedMotion={reducedMotion}
       gain={gain}
       presence={presence}
+      large={bold}
       testIDPrefix={testIDPrefix}
     />
   );
 }
 
-function BarsBold({ row, beat, ink, accent, reducedMotion, gain, presence, testIDPrefix }: PatternRendererProps) {
+function BarsBold({ row, beat, ink, accent, reducedMotion, gain, presence, bold, testIDPrefix }: PatternRendererProps) {
   return (
     <BandMeter
+      // Another number of rules is another row: its peaks' table starts anew.
+      key={bold === true ? 'large' : 'row'}
       x={row.x}
       width={row.width}
       baseline={row.baseline}
@@ -143,50 +156,45 @@ function BarsBold({ row, beat, ink, accent, reducedMotion, gain, presence, testI
       variant="bars-bold"
       gain={gain}
       presence={presence}
+      large={bold}
       testIDPrefix={testIDPrefix}
     />
   );
 }
 
+/** An entry with its four worst cases: at each presence, the picture as it is and the `bold` one. */
+function renderer(
+  Component: ComponentType<PatternRendererProps>,
+  budgetOf: (presence: VisualizerPresence, bold: boolean) => VisualizerBudget,
+): PatternRenderer {
+  return {
+    Component,
+    budget: budgetOf('standard', false),
+    plateBudget: budgetOf('plate', false),
+    boldBudget: budgetOf('standard', true),
+    boldPlateBudget: budgetOf('plate', true),
+  };
+}
+
 export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRenderer>>> = {
-  bars: { Component: Bars, budget: meterBudget('bars'), plateBudget: meterBudget('bars', 'plate') },
-  'bars-bold': {
-    Component: BarsBold,
-    budget: meterBudget('bars-bold'),
-    plateBudget: meterBudget('bars-bold', 'plate'),
-  },
-  wave: { Component: WavePattern, budget: waveBudget(), plateBudget: waveBudget(undefined, 'plate') },
-  rain: { Component: RainPattern, budget: rainBudget(), plateBudget: rainBudget('plate') },
-  lantern: { Component: LanternPattern, budget: lanternBudget(), plateBudget: lanternBudget('plate') },
-  ripple: { Component: RipplePattern, budget: rippleBudget(), plateBudget: rippleBudget('plate') },
-  suminagashi: {
-    Component: SuminagashiPattern,
-    budget: suminagashiBudget(),
-    plateBudget: suminagashiBudget('plate'),
-  },
-  moire: { Component: MoirePattern, budget: moireBudget(), plateBudget: moireBudget('plate') },
-  shadow: { Component: ShadowPattern, budget: shadowBudget(), plateBudget: shadowBudget('plate') },
-  squeeze: { Component: SqueezePattern, budget: squeezeBudget(), plateBudget: squeezeBudget('plate') },
-  strings: { Component: StringsPattern, budget: stringsBudget(), plateBudget: stringsBudget('plate') },
-  snow: { Component: SnowPattern, budget: snowBudget(), plateBudget: snowBudget('plate') },
-  fog: { Component: FogPattern, budget: fogBudget(), plateBudget: fogBudget('plate') },
-  moonpath: { Component: MoonpathPattern, budget: moonpathBudget(), plateBudget: moonpathBudget('plate') },
-  stipple: { Component: StipplePattern, budget: stippleBudget(), plateBudget: stippleBudget('plate') },
-  tatewaku: {
-    Component: TatewakuPattern,
-    budget: tatewakuBudget(),
-    plateBudget: tatewakuBudget(undefined, undefined, 'plate'),
-  },
-  ring: {
-    Component: RingPattern,
-    budget: ringBudget(),
-    plateBudget: ringBudget(undefined, undefined, 'plate'),
-  },
-  landscape: {
-    Component: LandscapePattern,
-    budget: landscapeBudget(),
-    plateBudget: landscapeBudget(undefined, undefined, 'plate'),
-  },
+  bars: renderer(Bars, (presence, bold) => meterBudget('bars', presence, bold)),
+  'bars-bold': renderer(BarsBold, (presence, bold) => meterBudget('bars-bold', presence, bold)),
+  wave: renderer(WavePattern, (presence, bold) => waveBudget(undefined, presence, bold)),
+  rain: renderer(RainPattern, rainBudget),
+  lantern: renderer(LanternPattern, lanternBudget),
+  ripple: renderer(RipplePattern, rippleBudget),
+  suminagashi: renderer(SuminagashiPattern, suminagashiBudget),
+  moire: renderer(MoirePattern, moireBudget),
+  shadow: renderer(ShadowPattern, shadowBudget),
+  squeeze: renderer(SqueezePattern, squeezeBudget),
+  strings: renderer(StringsPattern, stringsBudget),
+  snow: renderer(SnowPattern, snowBudget),
+  fog: renderer(FogPattern, fogBudget),
+  moonpath: renderer(MoonpathPattern, moonpathBudget),
+  stipple: renderer(StipplePattern, stippleBudget),
+  tatewaku: renderer(TatewakuPattern, (presence, bold) => tatewakuBudget(undefined, undefined, presence, bold)),
+  ring: renderer(RingPattern, (presence, bold) => ringBudget(undefined, undefined, presence, bold)),
+  landscape: renderer(LandscapePattern, (presence, bold) => landscapeBudget(undefined, undefined, presence, bold)),
 };
 
 /** Whether the pattern has a renderer yet. */

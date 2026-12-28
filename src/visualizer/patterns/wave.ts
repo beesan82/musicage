@@ -46,6 +46,25 @@ export const WAVE_PLATE_LINES = [
   { lag: 4, scale: 0.64, width: 2, opacity: 0.22 },
 ] as const;
 
+/**
+ * The setting's `bold`: four after-lines instead of two, trailing three times
+ * as long behind the line. The band keeps its height, which the layout counts on.
+ */
+export const WAVE_BOLD_LINES = [
+  { lag: 0, scale: 1, width: 2, opacity: FOOT_OPACITY_MAX },
+  { lag: 3, scale: 0.84, width: 1.5, opacity: 0.36 },
+  { lag: 6, scale: 0.68, width: 1.5, opacity: 0.27 },
+  { lag: 9, scale: 0.52, width: 1.5, opacity: 0.19 },
+  { lag: 12, scale: 0.36, width: 1.5, opacity: 0.12 },
+] as const;
+export const WAVE_BOLD_PLATE_LINES = [
+  { lag: 0, scale: 1, width: 3, opacity: PLATE_FOOT_OPACITY_MAX },
+  { lag: 3, scale: 0.84, width: 2, opacity: 0.4 },
+  { lag: 6, scale: 0.68, width: 2, opacity: 0.3 },
+  { lag: 9, scale: 0.52, width: 2, opacity: 0.22 },
+  { lag: 12, scale: 0.36, width: 2, opacity: 0.15 },
+] as const;
+
 export interface WaveLine {
   lag: number;
   scale: number;
@@ -60,12 +79,14 @@ export interface WaveLook {
   lines: readonly WaveLine[];
 }
 
-export function waveLook(presence: VisualizerPresence = 'standard'): WaveLook {
+export function waveLook(presence: VisualizerPresence = 'standard', bold: boolean = false): WaveLook {
   const bandHeight = footBandHeight(presence);
+  const lines = presence === 'plate' ? WAVE_PLATE_LINES : WAVE_LINES;
+  const boldLines = presence === 'plate' ? WAVE_BOLD_PLATE_LINES : WAVE_BOLD_LINES;
   return {
     bandHeight,
     span: bandHeight - WAVE_BASE - WAVE_TOP_PAD,
-    lines: presence === 'plate' ? WAVE_PLATE_LINES : WAVE_LINES,
+    lines: bold ? boldLines : lines,
   };
 }
 
@@ -229,8 +250,12 @@ export function waveFrame(
  * 12 px, about 17 px on the nameplate), its ink length × width × opacity. No
  * flash.
  */
-export function waveBudget(rowWidth: number = 430, presence: VisualizerPresence = 'standard'): VisualizerBudget {
-  const look = waveLook(presence);
+export function waveBudget(
+  rowWidth: number = 430,
+  presence: VisualizerPresence = 'standard',
+  bold: boolean = false,
+): VisualizerBudget {
+  const look = waveLook(presence, bold);
   const step = waveStepPx(rowWidth);
   const rise = WAVE_SLOPE_MAX * look.span;
   const length = (WAVE_SAMPLES - 1) * Math.hypot(step, rise);

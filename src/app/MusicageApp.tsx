@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { ListeningStatus } from '../audio/types';
 import { useEar } from '../audio/useEar';
+import { BackgroundStrip } from '../components/BackgroundStrip';
 import { ListeningControls } from '../components/ListeningControls';
 import { RecognitionControls } from '../components/RecognitionControls';
 import { SettingsSheet } from '../components/SettingsSheet';
@@ -16,13 +17,17 @@ import { createSongFollower } from '../recognition/songFollow';
 import type { RecognitionPhase } from '../recognition/types';
 import { useEarRecognition } from '../recognition/useEarRecognition';
 import type { Intensity } from '../settings/intensity';
+import { usePatternDeck } from '../settings/usePatternDeck';
 import { useSettings } from '../settings/useSettings';
 import { chromeFont, chromeTheme, withAlpha } from '../theme/chrome';
 import type { ChromeFonts, ChromeTheme } from '../theme/chrome';
 import { SPACE, TYPE } from '../theme/tokens';
 import { LyricStage } from '../typesetting/LyricStage';
+import type { StageSource } from '../typesetting/LyricStage';
 import { fixedPatternOf } from '../visualizer/patternChoice';
 import type { PatternChoice } from '../visualizer/patternChoice';
+import { VISUALIZER_PLACE } from '../visualizer/patterns';
+import type { VisualizerKey } from '../visualizer/patterns';
 import { useStageSource } from './useStageSource';
 import { CONTROLS_HOLD_MS, CONTROLS_LEAVE_MS, useTransientControls } from './useTransientControls';
 
@@ -38,6 +43,33 @@ interface MusicageAppProps {
 const CONTROLS_ENTER_MS = 180;
 
 const NO_FONTS: ChromeFonts = {};
+
+const OWN_BACKGROUND_COPY = '時計と歌詞カードの画面では、背景は変わりません。';
+/** `subtle` draws no back pattern (design spec §9.1). */
+const SUBTLE_BACKGROUND_COPY = '演出の強さが「控えめ」の間、この背景は出ません。';
+
+/**
+ * Whether the stage draws the song's pattern (design spec §9.1). The clock and
+ * the lyric sheet have their own, so a background picked there changes nothing
+ * in view, and the strip says why.
+ */
+function showsSongPattern(source: StageSource): boolean {
+  switch (source.kind) {
+    case 'unsynced':
+      return true;
+    case 'synced':
+      return !source.scheduled.isEmpty || source.interlude === true;
+    default:
+      return false;
+  }
+}
+
+/** Why the background the owner fixed is not in view, or null while it is (or none is fixed). */
+function backgroundNote(source: StageSource, fixed: VisualizerKey | null, intensity: Intensity): string | null {
+  if (fixed === null) return null;
+  if (!showsSongPattern(source)) return OWN_BACKGROUND_COPY;
+  return intensity === 'subtle' && VISUALIZER_PLACE[fixed] === 'back' ? SUBTLE_BACKGROUND_COPY : null;
+}
 
 type StatusMark = 'hollow' | 'filled' | 'ringed';
 
@@ -99,6 +131,7 @@ export function MusicageApp({
     leaveMs: reducedMotion ? 0 : CONTROLS_LEAVE_MS,
     pinned: settingsVisible,
   });
+  const { keep: keepControls } = controls;
   const controlsShown = controls.phase === 'shown';
   const controlsOpacity = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -119,12 +152,18 @@ export function MusicageApp({
   }, [controls.phase, controlsOpacity, reducedMotion]);
   const playback = useFixturePlayback();
   const { phase, result } = recognition.state;
+  const fixedPattern = fixedPatternOf(settings.pattern);
+  // The pattern on stage as the stage reports it: a draw waits for the next
+  // line, so the source alone does not tell what is in view.
+  const [shownPattern, setShownPattern] = useState<VisualizerKey | null>(null);
+  const patternDeck = usePatternDeck();
   const stage = useStageSource({
     earStream: ear.earStream,
     status: ear.status,
     playback,
     result,
-    fixedPattern: fixedPatternOf(settings.pattern),
+    patternDeck,
+    fixedPattern,
     intensity: settings.intensity,
   });
   // Always-on object manners: no sleep while listening, and a slow wander of
@@ -197,10 +236,21 @@ export function MusicageApp({
   );
   const selectPattern = useCallback(
     (next: PatternChoice) => {
+      keepControls();
       if (!ready) return;
       void update({ pattern: next });
     },
-    [ready, update],
+    [keepControls, ready, update],
+  );
+  // The strip is unmounted with the controls; it comes back where it was left.
+  // Scrolling it counts as a touch, so it does not leave under the finger.
+  const stripOffsetRef = useRef(0);
+  const stripScrolled = useCallback(
+    (offset: number) => {
+      stripOffsetRef.current = offset;
+      keepControls();
+    },
+    [keepControls],
   );
   const selectIntensity = useCallback(
     (next: Intensity) => {
@@ -209,6 +259,8 @@ export function MusicageApp({
     },
     [ready, update],
   );
+
+  const note = backgroundNote(stage.source, fixedPattern, settings.intensity);
 
   return (
     <View style={styles.root} testID="musicage-root">
@@ -229,8 +281,10 @@ export function MusicageApp({
           <LyricStage
             beat={stage.beat}
             beatValues={stage.beatValues}
+            fixedPattern={fixedPattern}
             intensity={settings.intensity}
             nowMonotonicMs={stage.nowMonotonicMs}
+            onPatternShown={setShownPattern}
             reducedMotion={reducedMotion}
             source={stage.source}
           />
@@ -287,6 +341,24 @@ export function MusicageApp({
                   status={ear.status}
                   theme={theme}
                 />
+                <View style={styles.backgroundPicker}>
+                  {note === null ? null : (
+                    <Text
+                      style={[styles.stripNote, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}
+                      testID="background-note"
+                    >
+                      {note}
+                    </Text>
+                  )}
+                  <BackgroundStrip
+                    choice={settings.pattern}
+                    offsetRef={stripOffsetRef}
+                    onScrolled={stripScrolled}
+                    onSelect={selectPattern}
+                    shown={shownPattern}
+                    theme={theme}
+                  />
+                </View>
               </Animated.View>
             )}
           </View>
@@ -298,9 +370,8 @@ export function MusicageApp({
       <SettingsSheet
         onClose={() => setSettingsVisible(false)}
         onSelectIntensity={selectIntensity}
-        onSelectPattern={selectPattern}
         onToggleAutoRecognize={toggleAutoRecognize}
-        patternReading={stage.patternReading}
+        patternReading={__DEV__ ? stage.patternReading : undefined}
         settings={settings}
         theme={theme}
         visible={settingsVisible}
@@ -321,8 +392,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   // The stage keeps 28pt clear for this row and 130pt for the controls
-  // (typesetting/layout.ts). This row is 8 + 20 = 28; two button rows, their gap
-  // and the foot are 44 + 16 + 44 + 16 = 120.
+  // (typesetting/layout.ts). This row is 8 + 20 = 28; the button row, its gap,
+  // the background strip and the foot are 44 + 8 + 68 + 8 = 128.
   wordmarkRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -360,11 +431,21 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     justifyContent: 'flex-end',
-    paddingBottom: SPACE.md,
+    paddingBottom: SPACE.xs,
     paddingHorizontal: SPACE.lg,
   },
   controlsStack: {
     alignItems: 'flex-start',
-    gap: SPACE.md,
+    gap: SPACE.xs,
+  },
+  // Out to both edges of the screen, past the controls' side margins.
+  backgroundPicker: {
+    alignSelf: 'stretch',
+    gap: SPACE.xs,
+    marginHorizontal: -SPACE.lg,
+  },
+  stripNote: {
+    ...TYPE.note,
+    paddingHorizontal: SPACE.lg,
   },
 });

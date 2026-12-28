@@ -4,6 +4,7 @@ import type { Intensity } from '../../settings/intensity';
 import { lineTraitsOf } from '../lineTraits';
 import {
   BOLD_SONG_ENTRANCES_MAX,
+  BOLD_XL_LINES_MAX,
   directSongByRules,
   ENTRANCE_MEMORY,
   isStrongEntrance,
@@ -13,7 +14,8 @@ import type { LineDirection } from '../types';
 import { validateSongDirection } from '../validateDirection';
 
 // The setting "演出の強さ" in the rules (design spec §9.3 rule 2, owner's
-// instruction of 2026-12-27), over the song bundle of partCounts.test.ts.
+// instructions of 2026-12-27 and 2026-12-28), over the song bundle of
+// partCounts.test.ts.
 // `PART_COUNTS=1 npx jest direction/__tests__/intensity --watchman=false`
 // prints the counts per song.
 
@@ -27,13 +29,21 @@ const directed = SONG_BUNDLE.map((song) => {
   const traits = lineTraitsOf(song.lines, mode).flatMap((t) => (t === null ? [] : [t]));
   const shown = (intensity: Intensity) => traits.map((t) => by[intensity].lines[t.index]!);
   const strong = (intensity: Intensity) => shown(intensity).filter(isStrongLine).length;
-  return { song, by, mode, traits, shown, strong };
+  const xl = (intensity: Intensity) => shown(intensity).filter((line) => line.size === 'xl').length;
+  return { song, by, mode, traits, shown, strong, xl };
 });
 
 const total = (intensity: Intensity) => directed.reduce((sum, { strong }) => sum + strong(intensity), 0);
+const totalXl = (intensity: Intensity) => directed.reduce((sum, { xl }) => sum + xl(intensity), 0);
 
-/** What an intensity must leave alone: everything but the entrance and the hold. */
-const still = ({ entrance: _entrance, hold: _hold, ...rest }: LineDirection) => rest;
+/** The strong lines the owner's instruction of 2026-12-28 asks to pass clearly (51 of the bundle's 156). */
+const STRONG_BEFORE = 51;
+
+/** What each intensity must leave alone. */
+const still: Record<'subtle' | 'bold', (line: LineDirection) => Partial<LineDirection>> = {
+  subtle: ({ entrance: _entrance, hold: _hold, ...rest }: LineDirection) => rest,
+  bold: ({ entrance: _entrance, size: _size, ...rest }: LineDirection) => rest,
+};
 
 test('without an intensity the rules give `normal`', () => {
   for (const { song, by } of directed) {
@@ -41,35 +51,69 @@ test('without an intensity the rules give `normal`', () => {
   }
 });
 
-test('strong lines over the bundle: subtle at most 0.6 × normal, bold at least 1.3 ×', () => {
+test('strong lines over the bundle: subtle at most 0.6 × normal, bold at least 1.5 × and well past the 51 before', () => {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
   if (env?.PART_COUNTS === '1') {
     const row = (name: string, count: (intensity: Intensity) => number) =>
       `${name}: ${INTENSITIES.map((intensity) => `${intensity} ${count(intensity)}`).join(', ')}`;
-    console.log([...directed.map(({ song, strong }) => row(song.key, strong)), row('total', total)].join('\n'));
+    console.log(
+      [
+        ...directed.flatMap(({ song, strong, xl }) => [row(`${song.key} strong`, strong), row(`${song.key} xl`, xl)]),
+        row('total strong', total),
+        row('total xl', totalXl),
+      ].join('\n'),
+    );
   }
   expect(total('subtle')).toBeGreaterThan(0);
   expect(total('subtle')).toBeLessThanOrEqual(total('normal') * 0.6);
-  expect(total('bold')).toBeGreaterThanOrEqual(total('normal') * 1.3);
+  expect(total('bold')).toBeGreaterThanOrEqual(total('normal') * 1.5);
+  expect(total('bold')).toBeGreaterThanOrEqual(STRONG_BEFORE * 1.1);
+});
+
+test('xl lines over the bundle: as many in subtle as in normal, at least 1.2 × in bold', () => {
+  expect(totalXl('subtle')).toBe(totalXl('normal'));
+  expect(totalXl('bold')).toBeGreaterThanOrEqual(totalXl('normal') * 1.2);
 });
 
 test('no song moves against the setting', () => {
-  for (const { strong } of directed) {
+  for (const { strong, xl } of directed) {
     expect(strong('subtle')).toBeLessThanOrEqual(strong('normal'));
     expect(strong('bold')).toBeGreaterThanOrEqual(strong('normal'));
+    expect(xl('bold')).toBeGreaterThanOrEqual(xl('normal'));
   }
 });
 
-test.each(['subtle', 'bold'] as const)('%s changes entrances and `shake` only, and passes the validator', (intensity) => {
+test('subtle changes entrances and `shake` only, bold entrances and the size of its new xl lines; both pass the validator', () => {
   for (const { song, by } of directed) {
-    const { lines, ...rest } = by[intensity];
-    const { lines: before, ...restBefore } = by.normal;
-    expect(rest).toEqual(restBefore);
-    expect(lines.map(still)).toEqual(before.map(still));
-    lines.forEach((line, i) => {
-      if (line.hold !== before[i]!.hold) expect(before[i]!.hold).toBe('shake');
+    for (const intensity of ['subtle', 'bold'] as const) {
+      const { lines, ...rest } = by[intensity];
+      const { lines: before, ...restBefore } = by.normal;
+      expect(rest).toEqual(restBefore);
+      expect(lines.map(still[intensity])).toEqual(before.map(still[intensity]));
+      lines.forEach((line, i) => {
+        if (line.hold !== before[i]!.hold) expect(before[i]!.hold).toBe('shake');
+        if (line.size !== before[i]!.size) expect(line.size).toBe('xl');
+      });
+    }
+    // Only the rules' own `bold` has the larger xl budget; anything from outside keeps three.
+    expect(validateSongDirection(by.subtle, song.lines)).not.toBeNull();
+    expect(validateSongDirection(by.bold, song.lines, BOLD_XL_LINES_MAX)).not.toBeNull();
+  }
+});
+
+test('a line bold sets in xl moves strongly, is short and plainly laid out, and stands apart from other xl lines', () => {
+  for (const { shown, traits } of directed) {
+    const before = shown('normal');
+    const after = shown('bold');
+    after.forEach((line, k) => {
+      if (line.size === before[k]!.size) return;
+      expect(isStrongLine(line)).toBe(true);
+      expect(traits[k]!.length).toBeLessThanOrEqual(line.entrance === 'unroll' ? 4 : 8);
+      expect(line.layout ?? 'plain').toBe('plain');
+      expect(['furin', 'under-grow']).not.toContain(line.hold);
+      for (const next of [after[k - 1], after[k + 1]]) if (next) expect(next.size).not.toBe('xl');
     });
-    expect(validateSongDirection(by[intensity], song.lines)).not.toBeNull();
+    expect(after.filter((line) => line.size === 'xl').length).toBeLessThanOrEqual(BOLD_XL_LINES_MAX);
   }
 });
 
@@ -82,7 +126,10 @@ test.each(INTENSITIES)('%s is deterministic, and a replay stays its first appear
       const line = by[intensity].lines[t.index]!;
       const original = first.get(t.text);
       if (original === undefined) first.set(t.text, line);
-      else expect({ entrance: line.entrance, hold: line.hold }).toEqual({ entrance: original.entrance, hold: original.hold });
+      else {
+        const { entrance, hold, size } = original;
+        expect({ entrance: line.entrance, hold: line.hold, size: line.size }).toEqual({ entrance, hold, size });
+      }
     }
   }
 });

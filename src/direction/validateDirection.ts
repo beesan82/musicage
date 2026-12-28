@@ -160,10 +160,12 @@ function parseLine(raw: unknown, text: string): LineDirection | null {
 /**
  * Validates an untrusted direction (fixture or model response) against the song's line texts.
  * Returns a clean SongDirection, or null if any type, enum, count or stage constraint is broken.
+ * `maxXlLines` is the song's xl budget: larger only for the rules' own `bold` direction.
  */
 export function validateSongDirection(
   input: unknown,
   lineTexts: readonly string[],
+  maxXlLines: number = MAX_XL_LINES,
 ): SongDirection | null {
   if (!isRecord(input)) return null;
   const { palette, texture, tempoFeel, idleGlyphs, lines, repeatMode } = input;
@@ -204,7 +206,7 @@ export function validateSongDirection(
   }
 
   if (new Set(parsed.map((l) => l.font)).size > MAX_FONTS) return null;
-  if (parsed.filter((l) => l.size === 'xl').length > MAX_XL_LINES) return null;
+  if (parsed.filter((l) => l.size === 'xl').length > maxXlLines) return null;
   for (let i = 1; i < parsed.length; i++) {
     const prev = parsed[i - 1];
     const cur = parsed[i];

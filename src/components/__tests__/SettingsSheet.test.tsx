@@ -8,7 +8,6 @@ import { MIN_TOUCH, TYPE } from '../../theme/tokens';
 import { earLevelFromDb } from '../../audio/earLevel';
 import { INTENSITY_OPTIONS } from '../../settings/intensity';
 import type { Intensity } from '../../settings/intensity';
-import { PATTERN_OPTIONS } from '../../visualizer/patternChoice';
 import type { PatternChoice } from '../../visualizer/patternChoice';
 import { patternReadingLines } from '../../visualizer/patternReading';
 import type { PatternReading } from '../../visualizer/patternReading';
@@ -20,7 +19,7 @@ test('shows the auto-recognize switch with its value and calls onToggleAutoRecog
   const screen = await render(
     <SettingsSheet
       onClose={onClose}
-      onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()}
+      onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={onToggle}
       settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
       visible
@@ -48,7 +47,7 @@ const renderSheet = (theme?: ChromeTheme) =>
   render(
     <SettingsSheet
       onClose={jest.fn()}
-      onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
+      onSelectIntensity={jest.fn()} onToggleAutoRecognize={jest.fn()}
       settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
       theme={theme}
       visible
@@ -76,7 +75,7 @@ test('the sheet is printed from the theme (stage F)', async () => {
     fontSize: TYPE.heading.fontSize,
     letterSpacing: 2,
   });
-  for (const title of ['曲の自動読み取り', '演出の強さ', '背景パターン']) {
+  for (const title of ['曲の自動読み取り', '演出の強さ']) {
     expect(styleOf(screen.getByText(title))).toMatchObject({
       color: theme.ink,
       fontFamily: 'Gothic-B',
@@ -95,16 +94,24 @@ test('the sheet is printed from the theme (stage F)', async () => {
 });
 
 describe('the development readout of the pattern choice (design spec §9.1)', () => {
-  const sheetWith = (patternReading?: PatternReading | null) =>
-    render(
-      <SettingsSheet
-        onClose={jest.fn()}
-        onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()} onToggleAutoRecognize={jest.fn()}
-        patternReading={patternReading}
-        settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
-        visible
-      />,
-    );
+  const sheet = (patternReading?: PatternReading | null, pattern: PatternChoice = 'auto') => (
+    <SettingsSheet
+      onClose={jest.fn()}
+      onSelectIntensity={jest.fn()}
+      onToggleAutoRecognize={jest.fn()}
+      patternReading={patternReading}
+      settings={{ autoRecognize: true, pattern, intensity: 'normal' }}
+      visible
+    />
+  );
+  const sheetWith = (patternReading?: PatternReading | null) => render(sheet(patternReading));
+
+  test('says when a fixed pattern stands in for the draw', async () => {
+    const screen = await render(sheet(null));
+    expect(screen.getByText('開発用：音の見え方の選択')).toBeTruthy();
+    await screen.rerender(sheet(null, 'fog'));
+    expect(screen.getByText('開発用：音の見え方の選択（固定中は使いません）')).toBeTruthy();
+  });
 
   test('not drawn when the app passes nothing', async () => {
     const screen = await sheetWith(undefined);
@@ -121,7 +128,7 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
   test('after a draw: the key, where it was drawn from and the summary, as patternReadingLines gives them', async () => {
     const reading: PatternReading = {
       key: 'ripple',
-      wildcard: false,
+      from: 'row',
       fallback: false,
       summary: {
         bpm: 124,
@@ -139,14 +146,16 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     expect(lines).toHaveLength(5);
     expect(lines[0]).toBe('ripple · 観測 · 候補から抽選');
     lines.forEach((line, i) => expect(screen.getByTestId(`pattern-reading-line-${i}`).props.children).toBe(line));
-    // A wildcard says so: the classes below it did not decide the key.
-    expect(patternReadingLines({ ...reading, wildcard: true })[0]).toBe('ripple · 観測 · 全パターンから抽選');
+    // Any other draw says so: the classes below it did not decide the key.
+    expect(patternReadingLines({ ...reading, from: 'wildcard' })[0]).toBe('ripple · 観測 · 残りの札すべてから抽選');
+    expect(patternReadingLines({ ...reading, from: 'newest' })[0]).toBe('ripple · 観測 · 新しい4種から抽選');
+    expect(patternReadingLines({ ...reading, from: 'rest' })[0]).toBe('ripple · 観測 · 候補は使用済み、残りの札から抽選');
   });
 
   test('a song not heard enough (rules v4): the fallback key, said to be unobserved', () => {
     const reading: PatternReading = {
       key: 'wave',
-      wildcard: false,
+      from: 'row',
       summary: { bpm: null, bpmSpread: null, tempoCoverage: 0, confidence: 0, energy: 0, low: 0, mid: 0, high: 0 },
       fallback: true,
     };
@@ -155,47 +164,6 @@ describe('the development readout of the pattern choice (design spec §9.1)', ()
     expect(lines[0]).toContain('wave');
     expect(lines[0]).toContain('観測できず');
     expect(lines[1]).toContain('音が足りず');
-  });
-});
-
-describe('the back pattern choice (design spec §9.1)', () => {
-  const sheet = (pattern: PatternChoice, onSelectPattern = jest.fn()) => (
-    <SettingsSheet
-      onClose={jest.fn()}
-      onSelectIntensity={jest.fn()}
-      onSelectPattern={onSelectPattern}
-      onToggleAutoRecognize={() => undefined}
-      patternReading={null}
-      settings={{ autoRecognize: true, pattern, intensity: 'normal' }}
-      visible
-    />
-  );
-
-  test('offers every option by name, with the current one checked', async () => {
-    const screen = await render(sheet('snow'));
-    for (const { value, label } of PATTERN_OPTIONS) {
-      const option = screen.getByTestId(`pattern-option-${value}`);
-      expect(option.props.accessibilityLabel).toBe(label);
-      expect(option.props.accessibilityState).toEqual(expect.objectContaining({ checked: value === 'snow' }));
-    }
-  });
-
-  test('a press picks a pattern, and the draw again', async () => {
-    const onSelect = jest.fn();
-    const screen = await render(sheet('auto', onSelect));
-    await fireEvent.press(screen.getByTestId('pattern-option-moonpath'));
-    expect(onSelect).toHaveBeenLastCalledWith('moonpath');
-
-    await screen.rerender(sheet('moonpath', onSelect));
-    await fireEvent.press(screen.getByTestId('pattern-option-auto'));
-    expect(onSelect).toHaveBeenLastCalledWith('auto');
-  });
-
-  test('the development readout says when a fixed pattern stands in for the draw', async () => {
-    const screen = await render(sheet('auto'));
-    expect(screen.getByText('開発用：音の見え方の選択')).toBeTruthy();
-    await screen.rerender(sheet('fog'));
-    expect(screen.getByText('開発用：音の見え方の選択（固定中は使いません）')).toBeTruthy();
   });
 });
 
@@ -208,7 +176,6 @@ describe('the intensity choice (design spec §7)', () => {
     <SettingsSheet
       onClose={jest.fn()}
       onSelectIntensity={onSelectIntensity}
-      onSelectPattern={() => undefined}
       onToggleAutoRecognize={() => undefined}
       settings={{ autoRecognize: true, pattern: 'auto', intensity }}
       theme={theme}
@@ -250,48 +217,31 @@ describe('the operating layer rules (docs/design-tokens.md)', () => {
     regular: 'Gothic-R',
     bold: 'Gothic-B',
   });
-  const sheet = (autoRecognize: boolean, pattern: PatternChoice, onToggle = jest.fn()) => (
+  const sheet = (autoRecognize: boolean, onToggle = jest.fn()) => (
     <SettingsSheet
       onClose={jest.fn()}
-      onSelectIntensity={jest.fn()} onSelectPattern={jest.fn()}
+      onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={onToggle}
-      settings={{ autoRecognize, pattern, intensity: 'normal' }}
+      settings={{ autoRecognize, pattern: 'auto', intensity: 'normal' }}
       theme={theme}
       visible
     />
   );
 
   test('everything that takes a tap is at least 44pt high', async () => {
-    const screen = await render(sheet(true, 'auto'));
-    const ids = [
-      'auto-recognize-row',
-      'settings-close',
-      ...PATTERN_OPTIONS.map(({ value }) => `pattern-option-${value}`),
-    ];
-    for (const id of ids) {
+    const screen = await render(sheet(true));
+    for (const id of ['auto-recognize-row', 'settings-close']) {
       expect(styleOf(screen.getByTestId(id)).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
-    }
-  });
-
-  test('only the current option has the tick, the bold name and the accent rule', async () => {
-    const screen = await render(sheet(true, 'snow'));
-    for (const { value, label } of PATTERN_OPTIONS) {
-      const current = value === 'snow';
-      expect(screen.queryByTestId(`pattern-check-${value}`) !== null).toBe(current);
-      expect(styleOf(screen.getByText(label)).fontFamily).toBe(current ? 'Gothic-B' : 'Gothic-R');
-      expect(styleOf(screen.getByTestId(`pattern-option-${value}`)).borderColor).toBe(
-        current ? theme.accent : theme.border,
-      );
     }
   });
 
   test('a tap anywhere on the auto-recognize row flips the switch', async () => {
     const onToggle = jest.fn();
-    const screen = await render(sheet(true, 'auto', onToggle));
+    const screen = await render(sheet(true, onToggle));
     await fireEvent.press(screen.getByTestId('auto-recognize-row'));
     expect(onToggle).toHaveBeenLastCalledWith(false);
 
-    await screen.rerender(sheet(false, 'auto', onToggle));
+    await screen.rerender(sheet(false, onToggle));
     await fireEvent.press(screen.getByTestId('auto-recognize-row'));
     expect(onToggle).toHaveBeenLastCalledWith(true);
   });

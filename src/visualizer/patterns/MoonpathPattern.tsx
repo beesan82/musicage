@@ -38,7 +38,7 @@ function Row({ row, flow, swell, ink, id }: {
  * glints stand where the seed puts them, without the beat's.
  */
 export function MoonpathPattern({
-  area, songSeed, state, beat, ink, presence, reducedMotion, testIDPrefix,
+  area, songSeed, state, beat, ink, presence, bold, reducedMotion, testIDPrefix,
 }: PatternRendererProps) {
   const { pace, flow, lift, swell, onsetSeenAtMs } = state.moonpath;
   const { confidence, silence, lastOnsetAtMs } = beat;
@@ -68,8 +68,8 @@ export function MoonpathPattern({
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
   const rows = useMemo(
-    () => (area === null ? [] : moonpathRows(songSeed, area, presence)),
-    [area, presence, songSeed],
+    () => (area === null ? [] : moonpathRows(songSeed, area, presence, bold)),
+    [area, bold, presence, songSeed],
   );
   if (!drawn) return null;
   const print: PrintArea = area;

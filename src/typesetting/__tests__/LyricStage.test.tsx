@@ -2491,6 +2491,45 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(long.getByTestId('pattern-line-band-rule-bars-bold')).toBeTruthy();
   });
 
+  test('the owner’s pick takes the stage at once, mid-line and with no crossfade; the draw still waits, and the stage tells which is on', async () => {
+    const onPatternShown = jest.fn();
+    const texts = ['夜の底で', '灯をさがす'];
+    const stage = (index: number, pattern: string | null, fixedPattern: LyricStageProps['fixedPattern']) =>
+      inProvider(
+        <LyricStage
+          beatValues={beatValues}
+          source={withPattern(synced(texts, index), pattern)}
+          beat={beat}
+          fixedPattern={fixedPattern}
+          nowMonotonicMs={10_000}
+          onPatternShown={onPatternShown}
+        />,
+      );
+    const view = await render(stage(0, null, null));
+    expect(onPatternShown).toHaveBeenLastCalledWith('bars');
+
+    // The song's draw arrives mid-line: held back, and not reported as shown.
+    await view.rerender(stage(0, 'wave', null));
+    expect(view.getByTestId('pattern-line-band-rule-bars')).toBeTruthy();
+    expect(onPatternShown).toHaveBeenLastCalledWith('bars');
+
+    // The owner picks: on the same line, and nothing is left fading out.
+    await view.rerender(stage(0, 'snow', 'snow'));
+    expect(view.getByTestId('pattern-line-band-rule-snow')).toBeTruthy();
+    expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
+    expect(onPatternShown).toHaveBeenLastCalledWith('snow');
+
+    // Back to 自動: the song's draw, at once too.
+    await view.rerender(stage(0, 'wave', null));
+    expect(view.getByTestId('pattern-line-band-rule-wave')).toBeTruthy();
+    expect(onPatternShown).toHaveBeenLastCalledWith('wave');
+
+    // Picking what the draw already shows changes nothing on stage.
+    await view.rerender(stage(0, 'wave', 'wave'));
+    expect(view.getByTestId('pattern-line-band-rule-wave')).toBeTruthy();
+    expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
+  });
+
   test('15d-3: off the synced stage the song’s pattern does not wait (the nameplate has no line)', async () => {
     const view = await render(at(nameplate(null)));
     await view.rerender(at(nameplate('bars-bold')));
@@ -2570,31 +2609,47 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(view.getByTestId('pattern-band-rule-ripple').props.opacity.value).toBe(1);
   });
 
-  test('「演出の強さ」 scales the back’s opacity and gain at once, without remounting it', async () => {
+  const atIntensity = (source: LyricStageProps['source'], intensity: 'subtle' | 'normal' | 'bold') =>
+    inProvider(
+      <LyricStage beatValues={beatValues} source={source} beat={beat} intensity={intensity} nowMonotonicMs={10_000} />,
+    );
+
+  test('「演出の強さ」: 派手 asks the same back for its larger picture at once, without remounting it', async () => {
     const { Back, life } = counted();
     renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
-    const stage = (intensity: 'subtle' | 'normal' | 'bold') =>
-      inProvider(
-        <LyricStage
-          beatValues={beatValues}
-          source={withPattern(synced(TEXTS, 0), 'ripple')}
-          beat={beat}
-          intensity={intensity}
-          nowMonotonicMs={10_000}
-        />,
-      );
-    const view = await render(stage('normal'));
+    const source = withPattern(synced(TEXTS, 0), 'ripple');
+    const view = await render(atIntensity(source, 'normal'));
+    expect(Back.mock.calls.at(-1)![0].bold).toBe(false);
     for (const [intensity, opacity, gain] of [
-      ['subtle', 0.33, 0.805],
       ['bold', 0.75, 1.5525],
       ['normal', 0.6, VIZ_GAIN],
     ] as const) {
-      await view.rerender(stage(intensity));
+      await view.rerender(atIntensity(source, intensity));
       const props = Back.mock.calls.at(-1)![0];
+      expect(props.bold).toBe(intensity === 'bold');
       expect(props.opacityScale).toBeCloseTo(opacity, 9);
       expect(props.gain).toBeCloseTo(gain, 9);
     }
     expect(life).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  test('「演出の強さ」: 控えめ takes the back away at once and leaves a faint `bars` at the foot', async () => {
+    const { Back, life } = counted();
+    renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+    const source = withPattern(synced(TEXTS, 0), 'ripple');
+    const view = await render(atIntensity(source, 'normal'));
+    await view.rerender(atIntensity(source, 'subtle'));
+    expect(life).toEqual({ mounts: 1, unmounts: 1 });
+    expect(view.queryByTestId('pattern-line-band-rule-ripple')).toBeNull();
+    expect(view.getByTestId('pattern-line-band-rule-bars').props.opacity.value).toBeCloseTo(0.55, 9);
+    expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
+  });
+
+  test('「演出の強さ」: under 控えめ the clock comes between the lines, whatever the song’s pattern', async () => {
+    jest.setSystemTime(CLOCK_NOW);
+    const view = await render(atIntensity(interludeOf(['夜の底で', ''], 1, 'ripple', true), 'subtle'));
+    expect(view.getByTestId('idle-shadow')).toBeTruthy();
+    expect(view.getByTestId('pattern-line-band-rule-bars')).toBeTruthy();
   });
 
   // Build 15b, step 1 (design spec §9.4 decision 5, §9.5): the visualizer

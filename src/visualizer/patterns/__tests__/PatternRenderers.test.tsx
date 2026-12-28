@@ -28,6 +28,10 @@ import {
   LANDSCAPE_ROCK_SLOTS,
 } from '../landscape';
 import { LandscapePattern } from '../LandscapePattern';
+import { MoirePattern } from '../MoirePattern';
+import { MoonpathPattern } from '../MoonpathPattern';
+import { SqueezePattern } from '../SqueezePattern';
+import { SuminagashiPattern } from '../SuminagashiPattern';
 import { RING_BASE, RING_RULES, RING_STROKE } from '../ring';
 import { RingPattern } from '../RingPattern';
 import { RIPPLE_MAX_RINGS, RIPPLE_STILL_OPACITY, RIPPLE_STILL_RADII } from '../ripple';
@@ -484,6 +488,19 @@ describe('the 15b renderers under the Skia mock', () => {
       }
       expect(STIPPLE_PLATE_R_MAX).toBeGreaterThan(STIPPLE_R_MAX);
     });
+  });
+
+  test.each([
+    ['moire', MoirePattern, /-moire-ring-\d+-\d+$/, 20, 26],
+    ['moonpath', MoonpathPattern, /-moonpath-row-\d+$/, 24, 34],
+    ['squeeze', SqueezePattern, /-squeeze-rule-\d+$/, 12, 20],
+    ['suminagashi', SuminagashiPattern, /-suminagashi-field-\d+-strand-\d+$/, 12, 16],
+  ] as const)('`%s` on the nameplate draws more under `bold` than without it', async (_key, Pattern, id, normal, bold) => {
+    const view = await renderPattern(Pattern, { presence: 'plate' });
+    expect(view.getAllByTestId(id)).toHaveLength(normal);
+    await view.unmount();
+    const larger = await renderPattern(Pattern, { presence: 'plate', bold: true });
+    expect(larger.getAllByTestId(id)).toHaveLength(bold);
   });
 
   test('`opacityScale` is told, never applied again by a renderer (no 0.6 × 0.6)', async () => {

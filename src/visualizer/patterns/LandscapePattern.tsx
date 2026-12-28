@@ -6,11 +6,10 @@ import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
 import {
-  LANDSCAPE_CONTOURS,
   LANDSCAPE_RIDGE_LAYERS,
-  LANDSCAPE_ROCK_SLOTS,
   landscapeContour,
   landscapeContourDepth,
+  landscapeContours,
   landscapeFrame,
   landscapeHorizonY,
   landscapeLook,
@@ -18,14 +17,15 @@ import {
   landscapeRidgePoints,
   landscapeRockOpacity,
   landscapeRockPoints,
+  landscapeRockSlots,
 } from './landscape';
 import type { Area, LandscapeLook } from './landscape';
 
 /**
  * `landscape` (landscape.ts): the horizon and the rays, still;
- * LANDSCAPE_CONTOURS contours that run from the horizon to the foot as
+ * the contours (landscapeContours) that run from the horizon to the foot as
  * `travel` grows; over the horizon three ridges that drift sideways with it;
- * on the ground up to LANDSCAPE_ROCK_SLOTS rocks that come with it. One frame
+ * on the ground the rocks (landscapeRockSlots) that come with it. One frame
  * callback integrates the speed into `travel` (numbers only), and everything
  * that moves is derived from `travel` alone: each contour is a Rect, each
  * ridge and each rock a Points whose array is rebuilt only on a frame that
@@ -44,6 +44,7 @@ export function LandscapePattern({
   state,
   link,
   presence = 'standard',
+  bold = false,
 }: PatternRendererProps) {
   const look = useMemo(() => landscapeLook(presence), [presence]);
   const { speed, boost, travel, onsetSeenAtMs, lastKickAtMs, started, kimeSeenAtMs } = state.landscape;
@@ -137,6 +138,7 @@ export function LandscapePattern({
           area={box}
           stroke={look.stroke}
           opacity={look.ridgeOpacities[layer] ?? 0}
+          bold={bold}
           ink={ink}
           testID={`viz-${testIDPrefix}-landscape-ridge-${layer}`}
         />
@@ -159,24 +161,26 @@ export function LandscapePattern({
         opacity={look.rayOpacity}
         {...({ testID: `viz-${testIDPrefix}-landscape-rays` } as object)}
       />
-      {Array.from({ length: LANDSCAPE_CONTOURS }, (_, n) => (
+      {Array.from({ length: landscapeContours(bold) }, (_, n) => (
         <Contour
           key={n}
           n={n}
           travel={travel}
           area={box}
           look={look}
+          bold={bold}
           ink={ink}
           testID={`viz-${testIDPrefix}-landscape-contour-${n}`}
         />
       ))}
-      {Array.from({ length: LANDSCAPE_ROCK_SLOTS }, (_, slot) => (
+      {Array.from({ length: landscapeRockSlots(bold) }, (_, slot) => (
         <Rock
           key={`rock-${slot}`}
           slot={slot}
           travel={travel}
           area={box}
           look={look}
+          bold={bold}
           ink={ink}
           testID={`viz-${testIDPrefix}-landscape-rock-${slot}`}
         />
@@ -191,15 +195,16 @@ interface RidgeProps {
   area: Area;
   stroke: number;
   opacity: number;
+  bold: boolean;
   ink: SharedValue<string>;
   testID: string;
 }
 
-function Ridge({ layer, travel, area, stroke, opacity, ink, testID }: RidgeProps) {
+function Ridge({ layer, travel, area, stroke, opacity, bold, ink, testID }: RidgeProps) {
   const { left, right, top, bottom } = area;
   const points = useDerivedValue(
-    () => landscapeRidgePoints(layer, travel.value, { left, right, top, bottom }),
-    [layer, left, right, top, bottom],
+    () => landscapeRidgePoints(layer, travel.value, { left, right, top, bottom }, bold),
+    [layer, left, right, top, bottom, bold],
   );
   return (
     <Points
@@ -219,20 +224,21 @@ interface RockProps {
   travel: SharedValue<number>;
   area: Area;
   look: LandscapeLook;
+  bold: boolean;
   ink: SharedValue<string>;
   testID: string;
 }
 
-function Rock({ slot, travel, area, look, ink, testID }: RockProps) {
+function Rock({ slot, travel, area, look, bold, ink, testID }: RockProps) {
   const { left, right, top, bottom } = area;
   const { stroke, contourOpacityMin: lo, contourOpacityMax: hi } = look;
   const points = useDerivedValue(
-    () => landscapeRockPoints(slot, travel.value, { left, right, top, bottom }),
-    [slot, left, right, top, bottom],
+    () => landscapeRockPoints(slot, travel.value, { left, right, top, bottom }, bold),
+    [slot, left, right, top, bottom, bold],
   );
   const opacity = useDerivedValue(
-    () => landscapeRockOpacity(slot, travel.value, { left, right, top, bottom }, lo, hi),
-    [slot, left, right, top, bottom, lo, hi],
+    () => landscapeRockOpacity(slot, travel.value, { left, right, top, bottom }, lo, hi, bold),
+    [slot, left, right, top, bottom, lo, hi, bold],
   );
   return (
     <Points
@@ -254,28 +260,29 @@ interface ContourProps {
   travel: SharedValue<number>;
   area: Area;
   look: LandscapeLook;
+  bold: boolean;
   ink: SharedValue<string>;
   testID: string;
 }
 
-function Contour({ n, travel, area, look, ink, testID }: ContourProps) {
+function Contour({ n, travel, area, look, bold, ink, testID }: ContourProps) {
   const { left, right, top, bottom } = area;
   const { stroke, contourOpacityMin: lo, contourOpacityMax: hi } = look;
   const x = useDerivedValue(
-    () => landscapeContour(landscapeContourDepth(travel.value, n), { left, right, top, bottom }, stroke, lo, hi).x,
-    [n, left, right, top, bottom, stroke, lo, hi],
+    () => landscapeContour(landscapeContourDepth(travel.value, n, bold), { left, right, top, bottom }, stroke, lo, hi).x,
+    [n, left, right, top, bottom, stroke, lo, hi, bold],
   );
   const y = useDerivedValue(
-    () => landscapeContour(landscapeContourDepth(travel.value, n), { left, right, top, bottom }, stroke, lo, hi).y,
-    [n, left, right, top, bottom, stroke, lo, hi],
+    () => landscapeContour(landscapeContourDepth(travel.value, n, bold), { left, right, top, bottom }, stroke, lo, hi).y,
+    [n, left, right, top, bottom, stroke, lo, hi, bold],
   );
   const width = useDerivedValue(
-    () => landscapeContour(landscapeContourDepth(travel.value, n), { left, right, top, bottom }, stroke, lo, hi).width,
-    [n, left, right, top, bottom, stroke, lo, hi],
+    () => landscapeContour(landscapeContourDepth(travel.value, n, bold), { left, right, top, bottom }, stroke, lo, hi).width,
+    [n, left, right, top, bottom, stroke, lo, hi, bold],
   );
   const opacity = useDerivedValue(
-    () => landscapeContour(landscapeContourDepth(travel.value, n), { left, right, top, bottom }, stroke, lo, hi).opacity,
-    [n, left, right, top, bottom, stroke, lo, hi],
+    () => landscapeContour(landscapeContourDepth(travel.value, n, bold), { left, right, top, bottom }, stroke, lo, hi).opacity,
+    [n, left, right, top, bottom, stroke, lo, hi, bold],
   );
   return <Rect x={x} y={y} width={width} height={stroke} color={ink} opacity={opacity} {...({ testID } as object)} />;
 }

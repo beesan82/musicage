@@ -41,6 +41,12 @@ export const MOONPATH_GLINT_MIN = 0.2;
 const SWAY_MS = 6500;
 const SWAY_HEAD = 1.5;
 const SWAY_FOOT = 6;
+/** The setting's `bold`: more rows, a wider column broken into more glints, a wider swell. */
+export const MOONPATH_BOLD_ROWS = 34;
+export const MOONPATH_BOLD_GLINTS_MAX = 7;
+export const MOONPATH_BOLD_HALF_FOOT = 0.4;
+const BOLD_SWAY_HEAD = 4;
+const BOLD_SWAY_FOOT = 16;
 /** How far the swell lags from one row to the next, radians: it runs down the column. */
 const SWAY_LAG = 0.55;
 
@@ -61,7 +67,12 @@ type Area = { left: number; right: number; top: number; bottom: number };
  * just under +2/255 and the 2 px line cap; the standard one leaves it room to
  * be 1.5 × as strong on every row (1.25 × the stroke, 1.22 × the opacity).
  */
-export function moonpathLook(presence?: VisualizerPresence) {
+export function moonpathLook(presence?: VisualizerPresence, bold?: boolean) {
+  if (bold === true) {
+    return presence === 'plate'
+      ? { strokeHead: 1, strokeFoot: 2, head: 0.3, foot: 0.21 }
+      : { strokeHead: 0.8, strokeFoot: 1.6, head: 0.34, foot: 0.24 };
+  }
   return presence === 'plate'
     ? { strokeHead: 1, strokeFoot: 2, head: 0.5, foot: 0.36 }
     : { strokeHead: 0.8, strokeFoot: 1.6, head: 0.41, foot: 0.295 };
@@ -69,14 +80,21 @@ export function moonpathLook(presence?: VisualizerPresence) {
 
 const between = (head: number, foot: number, down: number) => head + (foot - head) * down;
 
+/** The rows of the column. */
+export function moonpathRowCount(bold: boolean = false): number {
+  return bold ? MOONPATH_BOLD_ROWS : MOONPATH_ROWS;
+}
+
 /** The column's half width `down` its length (0 head .. 1 foot) in a print area `width` wide. */
-export function moonpathHalf(down: number, width: number): number {
-  return between(Math.min(MOONPATH_HALF_HEAD, MOONPATH_HALF_FOOT * width), MOONPATH_HALF_FOOT * width, down ** 1.3);
+export function moonpathHalf(down: number, width: number, bold: boolean = false): number {
+  const foot = (bold ? MOONPATH_BOLD_HALF_FOOT : MOONPATH_HALF_FOOT) * width;
+  return between(Math.min(MOONPATH_HALF_HEAD, foot), foot, down ** 1.3);
 }
 
 /** How many glints the column is broken into `down` its length. */
-export function moonpathCount(down: number): number {
-  return Math.min(MOONPATH_GLINTS_MAX, 1 + Math.floor(MOONPATH_GLINTS_MAX * down));
+export function moonpathCount(down: number, bold: boolean = false): number {
+  const most = bold ? MOONPATH_BOLD_GLINTS_MAX : MOONPATH_GLINTS_MAX;
+  return Math.min(most, 1 + Math.floor(most * down));
 }
 
 export interface MoonpathGlint {
@@ -102,20 +120,26 @@ export interface MoonpathRow {
 }
 
 /** The song's rows, from the head to the foot. */
-export function moonpathRows(seed: number, area: Area, presence?: VisualizerPresence): MoonpathRow[] {
-  const { strokeHead, strokeFoot, head, foot } = moonpathLook(presence);
+export function moonpathRows(
+  seed: number,
+  area: Area,
+  presence?: VisualizerPresence,
+  bold: boolean = false,
+): MoonpathRow[] {
+  const { strokeHead, strokeFoot, head, foot } = moonpathLook(presence, bold);
+  const rowCount = moonpathRowCount(bold);
   const width = area.right - area.left;
   const height = area.bottom - area.top;
   // Off the middle by the seed, with room for the column's foot on both sides.
   const x = area.left + (0.42 + 0.16 * scatter(seed, 0)) * width;
   const swell = 2 * Math.PI * scatter(seed, 1);
   // Numbers of its own for every row: its height, then four per glint.
-  const numbers = 1 + 4 * (MOONPATH_GLINTS_MAX + 1);
-  return Array.from({ length: MOONPATH_ROWS }, (_, index) => {
+  const numbers = 1 + 4 * ((bold ? MOONPATH_BOLD_GLINTS_MAX : MOONPATH_GLINTS_MAX) + 1);
+  return Array.from({ length: rowCount }, (_, index) => {
     const own = 2 + index * numbers;
-    const down = (index + 0.5 + ROW_JITTER * (2 * scatter(seed, own) - 1)) / MOONPATH_ROWS;
-    const half = moonpathHalf(down, width);
-    const count = moonpathCount(down);
+    const down = (index + 0.5 + ROW_JITTER * (2 * scatter(seed, own) - 1)) / rowCount;
+    const half = moonpathHalf(down, width, bold);
+    const count = moonpathCount(down, bold);
     const slot = (2 * half) / count;
     const glint = (i: number, extra: boolean): MoonpathGlint => {
       const from = own + 1 + 4 * i;
@@ -139,7 +163,7 @@ export function moonpathRows(seed: number, area: Area, presence?: VisualizerPres
       y: area.top + (0.08 + 0.88 * down ** 1.2) * height,
       stroke: between(strokeHead, strokeFoot, down),
       opacity: between(head, foot, down),
-      sway: between(SWAY_HEAD, SWAY_FOOT, down),
+      sway: bold ? between(BOLD_SWAY_HEAD, BOLD_SWAY_FOOT, down) : between(SWAY_HEAD, SWAY_FOOT, down),
       swayPhase: swell - SWAY_LAG * index,
       glints,
     };
@@ -222,14 +246,15 @@ export function moonpathFrame(from: MoonpathValues, input: MoonpathInput, dtMs: 
  * widest, thickest and brightest its jitter allows. The beat's glints are
  * counted here, not as a flash: they grow slowly and are no brighter.
  */
-export function moonpathBudget(presence?: VisualizerPresence): VisualizerBudget {
-  const { strokeHead, strokeFoot, head, foot } = moonpathLook(presence);
+export function moonpathBudget(presence?: VisualizerPresence, bold: boolean = false): VisualizerBudget {
+  const { strokeHead, strokeFoot, head, foot } = moonpathLook(presence, bold);
+  const rows = moonpathRowCount(bold);
   let steadyInk = 0;
-  for (let i = 0; i < MOONPATH_ROWS; i += 1) {
-    const highest = (i + 0.5 - ROW_JITTER) / MOONPATH_ROWS;
-    const lowest = (i + 0.5 + ROW_JITTER) / MOONPATH_ROWS;
-    const width = 2 * moonpathHalf(lowest, WIDTH_MAX);
-    const extra = lowest >= EXTRA_FROM ? (EXTRA_LENGTH * width) / moonpathCount(highest) : 0;
+  for (let i = 0; i < rows; i += 1) {
+    const highest = (i + 0.5 - ROW_JITTER) / rows;
+    const lowest = (i + 0.5 + ROW_JITTER) / rows;
+    const width = 2 * moonpathHalf(lowest, WIDTH_MAX, bold);
+    const extra = lowest >= EXTRA_FROM ? (EXTRA_LENGTH * width) / moonpathCount(highest, bold) : 0;
     steadyInk +=
       (GLINT_LENGTH * width + extra) * between(strokeHead, strokeFoot, lowest) * between(head, foot, highest);
   }

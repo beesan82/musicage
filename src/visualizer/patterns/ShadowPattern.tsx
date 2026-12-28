@@ -9,7 +9,7 @@ import { LANTERN_COLORS, LANTERN_POSITIONS, lanternEnvelope } from './lantern';
 import { shadowGeometry, shadowLook, shadowOpacity } from './shadow';
 
 export function ShadowPattern({
-  area, typeBounds = null, songSeed, state, beat, reducedMotion, gain, presence, testIDPrefix,
+  area, typeBounds = null, songSeed, state, beat, reducedMotion, gain, presence, bold, testIDPrefix,
 }: PatternRendererProps) {
   const envelope = state.shadowEnvelope;
   const { energy, silence } = beat;
@@ -31,13 +31,13 @@ export function ShadowPattern({
   const frame = useFrameCallback(onFrame, active);
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
-  const look = shadowLook(presence);
+  const look = shadowLook(presence, bold);
   const { maxOpacity } = look;
   const opacity = useDerivedValue(() => shadowOpacity(reducedMotion ? 0 : envelope.value, maxOpacity));
 
   if (area === null || area.right <= area.left || area.bottom <= area.top) return null;
   const { left, right, top, bottom } = area;
-  const { anchor, horizon, radiusX, angle, length, paths } = shadowGeometry(songSeed, area, typeBounds);
+  const { anchor, horizon, radiusX, angle, length, paths } = shadowGeometry(songSeed, area, typeBounds, bold);
   return (
     <Group clip={{ x: left, y: top, width: right - left, height: bottom - top }}>
       <Group origin={horizon} transform={[{ scaleY: look.radiusY / radiusX }]}>

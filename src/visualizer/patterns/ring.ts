@@ -36,6 +36,20 @@ export const RING_OPACITY = BACK_OPACITY_MAX;
 /** On the nameplate (design spec §9.6): thicker rules at the nameplate's back cap. */
 export const RING_PLATE_STROKE = 2;
 export const RING_PLATE_OPACITY = PLATE_BACK_OPACITY_MAX;
+/**
+ * The setting's `bold`: more rules, longer ones on a smaller circle (so they
+ * still end inside the area), and a wider breath. The rules are thinner.
+ */
+export const RING_BOLD_RULES = 80;
+export const RING_BOLD_RADIUS = 0.29;
+export const RING_BOLD_REACH = 0.18;
+export const RING_BOLD_BREATH = 0.05;
+
+/** The rules on the circle. */
+export function ringRules(bold?: boolean): number {
+  'worklet';
+  return bold === true ? RING_BOLD_RULES : RING_RULES;
+}
 
 export interface Area {
   left: number;
@@ -50,7 +64,8 @@ export interface RingLook {
   opacity: number;
 }
 
-export function ringLook(presence: VisualizerPresence = 'standard'): RingLook {
+export function ringLook(presence: VisualizerPresence = 'standard', bold: boolean = false): RingLook {
+  if (bold) return presence === 'plate' ? { stroke: 1.5, opacity: 0.58 } : { stroke: 1, opacity: RING_OPACITY };
   return presence === 'plate'
     ? { stroke: RING_PLATE_STROKE, opacity: RING_PLATE_OPACITY }
     : { stroke: RING_STROKE, opacity: RING_OPACITY };
@@ -71,16 +86,18 @@ export function ringSize(area: Area): number {
  * surge (build 15d-3, link.ts). The rules' lengths do not depend on it, so
  * the light budget does not either.
  */
-export function ringRadius(size: number, breath: number): number {
+export function ringRadius(size: number, breath: number, bold?: boolean): number {
   'worklet';
+  const radius = bold === true ? RING_BOLD_RADIUS : RING_RADIUS;
+  const most = bold === true ? RING_BOLD_BREATH : RING_BREATH;
   const b = Number.isFinite(breath) ? (breath < 0 ? 0 : breath > REACH_MAX ? REACH_MAX : breath) : 0;
-  return RING_RADIUS * (size > 0 ? size : 0) * (1 + RING_BREATH * b);
+  return radius * (size > 0 ? size : 0) * (1 + most * b);
 }
 
 /** A rule's length for its band reading 0..1 and its shape factor: RING_BASE … RING_REACH × size. */
-export function ringRuleLength(band: number, shape: number, size: number): number {
+export function ringRuleLength(band: number, shape: number, size: number, bold?: boolean): number {
   'worklet';
-  const reach = RING_REACH * (size > 0 ? size : 0);
+  const reach = (bold === true ? RING_BOLD_REACH : RING_REACH) * (size > 0 ? size : 0);
   const travel = reach > RING_BASE ? reach - RING_BASE : 0;
   const s = Number.isFinite(shape) ? (shape < 0 ? 0 : shape > 1 ? 1 : shape) : 0;
   return RING_BASE + travel * clamp01(band) * s;
@@ -90,9 +107,9 @@ export function ringRuleLength(band: number, shape: number, size: number): numbe
  * The band reading of rule `m` of a side (0 at the foot of the circle … the
  * last at its top): low at the foot, mid at the sides, high at the top.
  */
-export function ringBandAt(m: number, low: number, mid: number, high: number): number {
+export function ringBandAt(m: number, low: number, mid: number, high: number, bold?: boolean): number {
   'worklet';
-  const half = RING_RULES / 2;
+  const half = ringRules(bold) / 2;
   const q = half <= 1 ? 0 : m / (half - 1);
   return clamp01(meterBandAt(q, clamp01(low), clamp01(mid), clamp01(high)));
 }
@@ -177,16 +194,17 @@ export function ringPoints(
   high: number,
   breath: number,
   area: Area,
+  bold?: boolean,
 ): { x: number; y: number }[] {
   'worklet';
   const points: { x: number; y: number }[] = [];
   const size = ringSize(area);
   const cx = (area.left + area.right) / 2;
   const cy = (area.top + area.bottom) / 2;
-  const r = ringRadius(size, breath);
-  const half = RING_RULES / 2;
+  const r = ringRadius(size, breath, bold);
+  const half = ringRules(bold) / 2;
   for (let m = 0; m < half; m += 1) {
-    const length = ringRuleLength(ringBandAt(m, low, mid, high), meterShape(m, half), size);
+    const length = ringRuleLength(ringBandAt(m, low, mid, high, bold), meterShape(m, half), size, bold);
     // 0 at the foot of the circle (y grows downward), π at its top.
     const angle = ((m + 0.5) * Math.PI) / half;
     const sx = Math.sin(angle);
@@ -215,9 +233,10 @@ export function ringBudget(
   width: number = 430,
   height: number = 932,
   presence: VisualizerPresence = 'standard',
+  bold: boolean = false,
 ): VisualizerBudget {
-  const look = ringLook(presence);
+  const look = ringLook(presence, bold);
   const size = ringSize({ left: 0, right: width, top: 0, bottom: height });
-  const longest = ringRuleLength(1, 1, size);
-  return { steadyInk: RING_RULES * longest * look.stroke * look.opacity, flashArea: 0, flashInk: 0 };
+  const longest = ringRuleLength(1, 1, size, bold);
+  return { steadyInk: ringRules(bold) * longest * look.stroke * look.opacity, flashArea: 0, flashInk: 0 };
 }

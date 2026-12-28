@@ -71,7 +71,7 @@ function Band({ layer, left, drift, density, ink, id }: {
  * where the seed puts them, at their quiet density.
  */
 export function FogPattern({
-  area, songSeed, state, beat, ink, presence, reducedMotion, gain, testIDPrefix,
+  area, songSeed, state, beat, ink, presence, bold, reducedMotion, gain, testIDPrefix,
 }: PatternRendererProps) {
   const { pace, drift, density } = state.fog;
   const { energy, silence } = beat;
@@ -92,8 +92,11 @@ export function FogPattern({
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
   const scene = useMemo(
-    () => (area === null ? null : { layers: fogLayers(songSeed, area, presence), moon: fogMoon(songSeed, area) }),
-    [area, presence, songSeed],
+    () =>
+      area === null
+        ? null
+        : { layers: fogLayers(songSeed, area, presence, bold), moon: fogMoon(songSeed, area, bold) },
+    [area, bold, presence, songSeed],
   );
   if (!drawn || scene === null) return null;
   const { left, right, top, bottom } = area;
@@ -103,7 +106,7 @@ export function FogPattern({
   return (
     <Group clip={{ x: left, y: top, width: right - left, height: bottom - top }} {...({ testID: id } as object)}>
       <Circle
-        cx={moon.x} cy={moon.y} r={moon.radius} opacity={fogLook(presence).moon}
+        cx={moon.x} cy={moon.y} r={moon.radius} opacity={fogLook(presence, bold).moon}
         {...({ testID: `${id}-moon` } as object)}
       >
         <RadialGradient c={centre} r={moon.radius} {...FOG_MOON_GRADIENT} />

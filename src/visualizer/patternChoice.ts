@@ -1,5 +1,5 @@
 import type { VisualizerKey } from './patterns';
-import { WILDCARD_CANDIDATES } from './selectPattern';
+import { NEWEST_PATTERNS, WILDCARD_CANDIDATES } from './selectPattern';
 
 // The owner's choice of the back pattern (design spec §9.1 "手動の固定",
 // 2026-12-23): `auto` leaves every song to its draw (selectPattern.ts); a key
@@ -11,7 +11,7 @@ export type PatternChoice = 'auto' | VisualizerKey;
 
 export const AUTO_PATTERN = 'auto';
 
-/** The patterns' names as the settings sheet prints them (design spec §9.1's table). */
+/** The patterns' names as the background strip prints them (design spec §9.1's table). */
 export const PATTERN_NAMES: Readonly<Record<VisualizerKey, string>> = {
   bars: '罫バー',
   'bars-bold': '罫バー強化版',
@@ -33,10 +33,18 @@ export const PATTERN_NAMES: Readonly<Record<VisualizerKey, string>> = {
   moonpath: '月の道',
 };
 
-/** What the settings sheet offers: the draw, then every pattern but the stand-in `bars`. */
+/**
+ * What the background strip offers, in its order: the draw, the newest four
+ * (where they need no long scroll), then every other pattern but the stand-in
+ * `bars`. The draw keeps an order of its own (WILDCARD_CANDIDATES), which this
+ * one must not change.
+ */
 export const PATTERN_OPTIONS: readonly { value: PatternChoice; label: string }[] = [
   { value: AUTO_PATTERN, label: '自動' },
-  ...WILDCARD_CANDIDATES.map((key) => ({ value: key, label: PATTERN_NAMES[key] })),
+  ...[...NEWEST_PATTERNS, ...WILDCARD_CANDIDATES.filter((key) => !NEWEST_PATTERNS.includes(key))].map((key) => ({
+    value: key,
+    label: PATTERN_NAMES[key],
+  })),
 ];
 
 /** Whether a stored value is still one of the options (a later build may drop a key). */

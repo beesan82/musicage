@@ -28,10 +28,12 @@ import type { IdleTrack } from '../typesetting/idleComposition';
 import { plainParagraphs } from '../typesetting/plainSheet';
 import { useBeatSharedValues } from '../typesetting/useBeatSharedValues';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
+import { createPatternDeck } from '../visualizer/patternDeck';
+import type { PatternDeck } from '../visualizer/patternDeck';
 import type { PatternReading } from '../visualizer/patternReading';
 import type { VisualizerKey } from '../visualizer/patterns';
 import { createPatternObserver } from '../visualizer/selectPattern';
-import type { PatternObserver, RandomSource } from '../visualizer/selectPattern';
+import type { PatternObserver } from '../visualizer/selectPattern';
 
 const SCHEDULER_INTERVAL_MS = 50;
 /** A steady bed publishes the beat at most this often; a new pulse head at once. */
@@ -58,15 +60,14 @@ export interface StageSourceInput {
   playback: FixturePlayback;
   result: LyricResult | null;
   /**
-   * What the songs' visualizer patterns are drawn with (Math.random by
-   * default). Must be the same function across renders: another one starts
-   * the song's observation over.
+   * The deck the songs' visualizer patterns are drawn from; must be the same
+   * object across renders. By default one that lives with the hook.
    */
-  patternRandom?: RandomSource;
+  patternDeck?: PatternDeck;
   /**
    * The pattern fixed in the settings: every song shows it from its
-   * confirmation on, in place of its draw. Null (the default) leaves the song
-   * to the draw.
+   * confirmation on, in place of its draw, and takes no card from the deck.
+   * Null (the default) leaves the song to the draw.
    */
   fixedPattern?: VisualizerKey | null;
   /**
@@ -135,7 +136,7 @@ export function useStageSource({
   status,
   playback,
   result,
-  patternRandom = Math.random,
+  patternDeck,
   fixedPattern = null,
   intensity = DEFAULT_INTENSITY,
 }: StageSourceInput): StageInputs {
@@ -145,6 +146,8 @@ export function useStageSource({
   // has none yet, the ear subscription feeds its observer and publishes the
   // draw it ends with.
   const watchRef = useRef<{ id: string; observer: PatternObserver } | null>(null);
+  const [ownDeck] = useState(() => createPatternDeck());
+  const deck = patternDeck ?? ownDeck;
   const [chosen, setChosen] = useState<{ id: string; reading: PatternReading } | null>(null);
   // The surge (design spec §4): the acoustic profile of the song so far, OR'd
   // with the accent line on stage, smoothed, written to `beatValues.surge`
@@ -250,8 +253,7 @@ export function useStageSource({
           setChosen({
             id: watch.id,
             reading: {
-              key: verdict.key,
-              wildcard: verdict.wildcard,
+              ...deck.draw(verdict.row),
               summary: watch.observer.summary(),
               fallback: verdict.status === 'gave-up',
             },
@@ -299,7 +301,7 @@ export function useStageSource({
         setBeat(next);
       }
     });
-  }, [beatValues, earStream, status]);
+  }, [beatValues, deck, earStream, status]);
 
   const timed = result?.kind === 'timestamped' ? result : null;
   const timedLines = timed?.lines ?? null;
@@ -490,19 +492,27 @@ export function useStageSource({
 
   // The song's visualizer pattern (design spec §9.1, §9.4 decision 4). Every
   // confirmation (a new trackId on stage, or the fixture starting) is watched
-  // until its observer has heard enough, and gets a draw of its own
-  // (selectPattern.ts): nothing is remembered, so the same song may get
-  // another pattern next time (owner's instruction of 2026-12-23). A re-anchor
-  // of the song on stage keeps the trackId, and with it the pattern: it never
-  // changes mid-song.
+  // until its observer has heard enough, and gets a draw of its own from the
+  // deck (patternDeck.ts). The deck remembers no song, so the same song may
+  // get another pattern next time (owner's instruction of 2026-12-23). A
+  // re-anchor of the song on stage keeps the trackId, and with it the pattern:
+  // it never changes mid-song.
   const patternId = active ? FIXTURE_PATTERN_ID : namedTrackId;
   useEffect(() => {
     // The last draw goes too, or a song coming back would show it until the new one.
     setChosen(null);
     watchRef.current =
-      patternId === null ? null : { id: patternId, observer: createPatternObserver(patternRandom) };
-  }, [patternId, patternRandom]);
+      patternId === null ? null : { id: patternId, observer: createPatternObserver() };
+  }, [patternId]);
   const patternReading = chosen !== null && chosen.id === patternId ? chosen.reading : null;
+  // The card leaves the deck only when the song really uses its draw: not
+  // under a fixed pattern, and once when the owner goes back to `auto`.
+  const takenRef = useRef<PatternReading | null>(null);
+  useEffect(() => {
+    if (fixedPattern !== null || patternReading === null || takenRef.current === patternReading) return;
+    takenRef.current = patternReading;
+    deck.take(patternReading.key);
+  }, [deck, fixedPattern, patternReading]);
   // A pattern fixed in the settings goes before the draw. The song is still
   // observed under it, so going back to `auto` finds the song's draw ready.
   const songPattern = fixedPattern ?? patternReading?.key ?? null;

@@ -1,11 +1,12 @@
 import { fixedPatternOf, isPatternChoice, PATTERN_NAMES, PATTERN_OPTIONS } from '../patternChoice';
 import { VISUALIZER_KEYS } from '../patterns';
 
-test('the options are the draw, then every pattern but `bars`', () => {
-  expect(PATTERN_OPTIONS.map((option) => option.value)).toEqual([
-    'auto',
-    ...VISUALIZER_KEYS.filter((key) => key !== 'bars'),
-  ]);
+test('the options are the draw, the newest four, then the other 13 (every pattern but `bars`)', () => {
+  const values = PATTERN_OPTIONS.map((option) => option.value);
+  const newest = ['strings', 'snow', 'fog', 'moonpath'];
+  expect(values.slice(0, 5)).toEqual(['auto', ...newest]);
+  expect(values.slice(5)).toEqual(VISUALIZER_KEYS.filter((key) => key !== 'bars' && !newest.includes(key)));
+  expect(values.slice(5)).toHaveLength(13);
   expect(PATTERN_OPTIONS[0]!.label).toBe('自動');
 });
 

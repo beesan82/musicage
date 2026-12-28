@@ -36,8 +36,9 @@ export function WavePattern({
   testIDPrefix,
   state,
   presence: stagePresence = 'standard',
+  bold = false,
 }: PatternRendererProps) {
-  const look = useMemo(() => waveLook(stagePresence), [stagePresence]);
+  const look = useMemo(() => waveLook(stagePresence, bold), [bold, stagePresence]);
   const { level, presence, head, history, settled } = state.wave;
   const { low, mid, high, silence } = beat;
   const width = row.width;

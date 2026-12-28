@@ -161,6 +161,10 @@ export interface LyricStageProps {
   reducedMotion?: boolean;
   /** The setting "演出の強さ" for the back pattern; the lines' own is in `source.direction`. */
   intensity?: Intensity;
+  /** The owner's choice of the back pattern (null: the draw); a change of it shows at once. */
+  fixedPattern?: VisualizerKey | null;
+  /** Told the pattern really on stage, for the mark in the background strip. */
+  onPatternShown?: (key: VisualizerKey | null) => void;
 }
 
 type StageFonts = (key: FontKey, weight: FontWeight, sizePx: number) => SkFont;
@@ -477,6 +481,8 @@ export function LyricStage({
   nowMonotonicMs,
   reducedMotion = false,
   intensity,
+  fixedPattern,
+  onPatternShown,
 }: LyricStageProps) {
   const fonts = useStageFonts();
   const insets = useSafeAreaInsets();
@@ -583,7 +589,7 @@ export function LyricStage({
   // was read with instead of losing an ornament halfway.
   const syncedPattern = source.kind === 'synced' ? (source.pattern ?? null) : null;
   const songUnderBack =
-    syncedPattern !== null && planStageVisualizer('synced', syncedPattern, isDrawable).place === 'back';
+    syncedPattern !== null && planStageVisualizer('synced', syncedPattern, isDrawable, intensity).place === 'back';
   const underBackRef = useRef<{ lines: readonly LyricLine[] | null; index: number; back: boolean }>({
     lines: null,
     index: Number.NaN,
@@ -925,7 +931,7 @@ export function LyricStage({
   // print area over the song's pattern at the foot.
   const songPattern = source.kind === 'idle' ? null : (source.pattern ?? null);
   const interlude = source.kind === 'synced' && source.interlude === true && scene === null;
-  const interludeKeepsArea = interlude && !interludeShowsClock(songPattern, isDrawable);
+  const interludeKeepsArea = interlude && !interludeShowsClock(songPattern, isDrawable, intensity);
   const showIdle = fonts !== null && scene === null && !interludeKeepsArea;
   const trackTitle = source.track?.title ?? null;
   const trackArtist = source.track?.artist ?? null;
@@ -1424,6 +1430,8 @@ export function LyricStage({
               songSeed={fnv1a(vizKey)}
               stage={vizStage}
               songPattern={songPattern}
+              fixedPattern={fixedPattern}
+              onPatternShown={onPatternShown}
               row={vizRow}
               area={area}
               lineBounds={vizStage === 'synced' ? (scene?.layout.bounds ?? null) : null}

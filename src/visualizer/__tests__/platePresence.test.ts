@@ -112,12 +112,15 @@ describe('the nameplate’s caps', () => {
   test.each(SCREENS)('every registered pattern’s nameplate look keeps within the nameplate’s caps on $name', ({ width, height }) => {
     const entries = Object.entries(PATTERN_RENDERERS);
     expect(entries.length).toBeGreaterThanOrEqual(5);
-    for (const [, renderer] of entries) {
-      const light = lightBudgetOf(renderer!.plateBudget, width, height, 'plate');
-      expect(light.steady255).toBeLessThanOrEqual(PLATE_STEADY_LIGHT_MAX_255);
-      expect(light.flash255).toBeLessThanOrEqual(FLASH_LIGHT_MAX_255);
-      expect(light.flashFraction).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
-      expect(light.ok).toBe(true);
+    for (const [key, renderer] of entries) {
+      // The picture as it is, and the larger one of the setting's `bold`.
+      for (const budget of [renderer!.plateBudget, renderer!.boldPlateBudget]) {
+        const light = lightBudgetOf(budget, width, height, 'plate');
+        expect(light.steady255).toBeLessThanOrEqual(PLATE_STEADY_LIGHT_MAX_255);
+        expect(light.flash255).toBeLessThanOrEqual(FLASH_LIGHT_MAX_255);
+        expect(light.flashFraction).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
+        expect({ key, ok: light.ok }).toEqual({ key, ok: true });
+      }
     }
   });
 

@@ -38,6 +38,15 @@ export const RIPPLE_PLATE_STROKE = 2;
 export const RIPPLE_PLATE_OPACITY = PLATE_BACK_OPACITY_MAX;
 export const RIPPLE_PLATE_STILL_OPACITY = 0.3;
 
+/**
+ * The setting's `bold`: the rings spread half as fast again (so half as far),
+ * and each has a second ring inside it at this share of its radius.
+ */
+export const RIPPLE_BOLD_SPEED_MIN = 100;
+export const RIPPLE_BOLD_SPEED_MAX = 210;
+export const RIPPLE_BOLD_INNER = 0.62;
+export const RIPPLE_BOLD_STILL_RADII = [48, 96, 144] as const;
+
 /** How the rings are drawn at a presence. */
 export interface RippleLook {
   stroke: number;
@@ -58,19 +67,22 @@ export const RIPPLE_FIELDS = 4;
 /**
  * How fast a ring born now spreads, px/s: the energy's reading over MIN..MAX.
  * A surge's reach (link.ts, 1 … REACH_MAX) widens the reading, never past
- * RIPPLE_SPEED_MAX (the budget's speed).
+ * the fastest (the budget's speed).
  */
-export function rippleSpeed(energy: number, silence: number, gain: number, reach?: number): number {
+export function rippleSpeed(energy: number, silence: number, gain: number, reach?: number, bold?: boolean): number {
   'worklet';
+  const slow = bold === true ? RIPPLE_BOLD_SPEED_MIN : RIPPLE_SPEED_MIN;
+  const fast = bold === true ? RIPPLE_BOLD_SPEED_MAX : RIPPLE_SPEED_MAX;
   const reading = bandTarget(energy, silence, gain) * reachOf(reach);
-  return RIPPLE_SPEED_MIN + (RIPPLE_SPEED_MAX - RIPPLE_SPEED_MIN) * (reading > 1 ? 1 : reading);
+  return slow + (fast - slow) * (reading > 1 ? 1 : reading);
 }
 
 /** A ring's radius `ageMs` after its birth at `speed` px/s. */
-export function rippleRadius(ageMs: number, speed: number): number {
+export function rippleRadius(ageMs: number, speed: number, bold?: boolean): number {
   'worklet';
+  const fast = bold === true ? RIPPLE_BOLD_SPEED_MAX : RIPPLE_SPEED_MAX;
   const a = ageMs > 0 ? (ageMs > RIPPLE_LIFE_MS ? RIPPLE_LIFE_MS : ageMs) : 0;
-  const s = Number.isFinite(speed) ? (speed < 0 ? 0 : speed > RIPPLE_SPEED_MAX ? RIPPLE_SPEED_MAX : speed) : 0;
+  const s = Number.isFinite(speed) ? (speed < 0 ? 0 : speed > fast ? fast : speed) : 0;
   return RIPPLE_R0 + (s * a) / 1000;
 }
 
@@ -100,17 +112,26 @@ export function rippleAlive(rings: readonly number[], i: number, now: number): b
   return born >= 0 && now - born < RIPPLE_LIFE_MS;
 }
 
+/** The slots to look through: RIPPLE_MAX_RINGS, or as many as a longer table (the bold rain's) holds. */
+function rippleSlots(rings: readonly number[]): number {
+  'worklet';
+  const held = Math.floor(rings.length / RIPPLE_FIELDS);
+  return held > RIPPLE_MAX_RINGS ? held : RIPPLE_MAX_RINGS;
+}
+
 /** Whether any ring is alive at `now`. */
 export function rippleAnyAlive(rings: readonly number[], now: number): boolean {
   'worklet';
-  for (let i = 0; i < RIPPLE_MAX_RINGS; i += 1) if (rippleAlive(rings, i, now)) return true;
+  const slots = rippleSlots(rings);
+  for (let i = 0; i < slots; i += 1) if (rippleAlive(rings, i, now)) return true;
   return false;
 }
 
 /**
  * The table with a ring born at `now`: in an empty (or expired) slot, or else
  * in the oldest ring's (it is near the end of its life and all but gone; a
- * dropped kick would be the more visible loss). A new array.
+ * dropped kick would be the more visible loss). A new array, of `slots`
+ * slots (RIPPLE_MAX_RINGS when left out).
  */
 export function rippleBirth(
   rings: readonly number[],
@@ -118,12 +139,14 @@ export function rippleBirth(
   cx: number,
   cy: number,
   speed: number,
+  slots?: number,
 ): number[] {
   'worklet';
+  const count = slots ?? RIPPLE_MAX_RINGS;
   let slot = -1;
   let oldest = 0;
   let oldestBorn = Infinity;
-  for (let i = 0; i < RIPPLE_MAX_RINGS; i += 1) {
+  for (let i = 0; i < count; i += 1) {
     if (!rippleAlive(rings, i, now)) {
       slot = i;
       break;
@@ -135,8 +158,8 @@ export function rippleBirth(
     }
   }
   if (slot < 0) slot = oldest;
-  const next = rings.slice(0, RIPPLE_MAX_RINGS * RIPPLE_FIELDS);
-  while (next.length < RIPPLE_MAX_RINGS * RIPPLE_FIELDS) next.push(next.length % RIPPLE_FIELDS === 0 ? -1 : 0);
+  const next = rings.slice(0, count * RIPPLE_FIELDS);
+  while (next.length < count * RIPPLE_FIELDS) next.push(next.length % RIPPLE_FIELDS === 0 ? -1 : 0);
   next[slot * RIPPLE_FIELDS] = now;
   next[slot * RIPPLE_FIELDS + 1] = cx;
   next[slot * RIPPLE_FIELDS + 2] = cy;
@@ -147,9 +170,10 @@ export function rippleBirth(
 /** The slot of the youngest ring alive at `now`, or −1. */
 export function rippleYoungest(rings: readonly number[], now: number): number {
   'worklet';
+  const slots = rippleSlots(rings);
   let best = -1;
   let bestBorn = -Infinity;
-  for (let i = 0; i < RIPPLE_MAX_RINGS; i += 1) {
+  for (let i = 0; i < slots; i += 1) {
     if (!rippleAlive(rings, i, now)) continue;
     const born = rings[i * RIPPLE_FIELDS]!;
     if (born > bestBorn) {
@@ -238,15 +262,18 @@ export function rippleFrame(
  * The worst case (discipline.ts): every ring at the age where its
  * circumference × opacity peaks, all RIPPLE_MAX_RINGS at once (more than the
  * refractory time allows); the flash is the newborn ring's accent twin, its
- * stroke at the largest radius it can reach while it is drawn.
+ * stroke at the largest radius it can reach while it is drawn. `bold` adds
+ * each ring's inner one (which never flashes).
  */
-export function rippleBudget(presence: VisualizerPresence = 'standard'): VisualizerBudget {
+export function rippleBudget(presence: VisualizerPresence = 'standard', bold: boolean = false): VisualizerBudget {
   const look = rippleLook(presence);
+  const fast = bold ? RIPPLE_BOLD_SPEED_MAX : RIPPLE_SPEED_MAX;
+  const rings = RIPPLE_MAX_RINGS * (bold ? 1 + RIPPLE_BOLD_INNER : 1);
   let peak = 0;
   for (let a = 0; a <= RIPPLE_LIFE_MS; a += 10) {
-    const ink = 2 * Math.PI * rippleRadius(a, RIPPLE_SPEED_MAX) * look.stroke * rippleOpacity(a, look.opacity);
+    const ink = 2 * Math.PI * rippleRadius(a, fast, bold) * look.stroke * rippleOpacity(a, look.opacity);
     if (ink > peak) peak = ink;
   }
-  const flashArea = 2 * Math.PI * rippleRadius(RIPPLE_FLASH_MS, RIPPLE_SPEED_MAX) * look.stroke;
-  return { steadyInk: peak * RIPPLE_MAX_RINGS, flashArea, flashInk: flashArea * look.opacity };
+  const flashArea = 2 * Math.PI * rippleRadius(RIPPLE_FLASH_MS, fast, bold) * look.stroke;
+  return { steadyInk: peak * rings, flashArea, flashInk: flashArea * look.opacity };
 }

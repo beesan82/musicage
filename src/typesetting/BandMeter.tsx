@@ -44,6 +44,8 @@ export interface BandMeterProps {
   gain?: number;
   /** `plate` on the nameplate: a taller band, thicker rules, a darker ink (design spec §9.6). */
   presence?: VisualizerPresence;
+  /** The setting "演出の強さ" at its strongest: more rules (meterRuleCount). Fixed for a mount: the peaks' table is as long as the row. */
+  large?: boolean;
   count?: number;
   /**
    * testID of each rule is `${testIDPrefix}-${index}`; of a `bars-bold`
@@ -75,12 +77,13 @@ export const BandMeter = memo(function BandMeter({
   accent,
   gain = VIZ_GAIN,
   presence = 'standard',
+  large = false,
   count: countProp,
   testIDPrefix = 'band-rule',
 }: BandMeterProps) {
-  const count = countProp ?? meterRuleCount(variant);
+  const count = countProp ?? meterRuleCount(variant, large);
   const bold = variant === 'bars-bold';
-  const look = useMemo(() => meterLook(variant, presence), [variant, presence]);
+  const look = useMemo(() => meterLook(variant, presence, large), [variant, presence, large]);
   const lookOpacity = look.opacity;
   const lowNow = useSharedValue(0);
   const midNow = useSharedValue(0);

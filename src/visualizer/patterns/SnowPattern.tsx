@@ -9,15 +9,16 @@ import type { PatternRendererProps } from '../registry';
 import { snowAt, snowFlakes, snowPace } from './snow';
 import type { SnowFlake } from './snow';
 
-function Flake({ flake, area, fall, ink, id }: {
+function Flake({ flake, area, fall, bold, ink, id }: {
   flake: SnowFlake;
+  bold: boolean;
   area: PrintArea;
   /** How far the snow has fallen; undefined for the still picture. */
   fall: SharedValue<number> | undefined;
   ink: SharedValue<string>;
   id: string;
 }) {
-  const at = useDerivedValue(() => snowAt(flake, area, fall?.value));
+  const at = useDerivedValue(() => snowAt(flake, area, fall?.value, bold));
   return (
     <Circle c={at} r={flake.radius} color={ink} opacity={flake.opacity} {...({ testID: id } as object)}>
       <BlurMask blur={flake.blur} style="normal" />
@@ -32,7 +33,7 @@ function Flake({ flake, area, fall, ink, id }: {
  * where the seed puts them.
  */
 export function SnowPattern({
-  area, songSeed, state, beat, ink, presence, reducedMotion, gain, testIDPrefix,
+  area, songSeed, state, beat, ink, presence, bold = false, reducedMotion, gain, testIDPrefix,
 }: PatternRendererProps) {
   const { pace, fall } = state.snow;
   const { energy, silence } = beat;
@@ -50,7 +51,7 @@ export function SnowPattern({
   const frame = useFrameCallback(onFrame, active);
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
-  const flakes = useMemo(() => snowFlakes(songSeed, presence), [presence, songSeed]);
+  const flakes = useMemo(() => snowFlakes(songSeed, presence, bold), [bold, presence, songSeed]);
   if (!drawn) return null;
   const print: PrintArea = area;
   const { left, right, top, bottom } = print;
@@ -63,6 +64,7 @@ export function SnowPattern({
           flake={flake}
           area={print}
           fall={active ? fall : undefined}
+          bold={bold}
           ink={ink}
           id={`${id}-flake-${flake.index}`}
         />

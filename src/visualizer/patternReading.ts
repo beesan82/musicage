@@ -1,3 +1,4 @@
+import type { DrawSource } from './patternDeck';
 import type { VisualizerKey } from './patterns';
 import { levelDb, OBSERVE_LIMIT_MS, quantize } from './selectPattern';
 import type { AcousticClass, AcousticSummary } from './selectPattern';
@@ -9,14 +10,14 @@ import type { AcousticClass, AcousticSummary } from './selectPattern';
 
 export interface PatternReading {
   key: VisualizerKey;
-  /** Drawn from every pattern, so the classes in the summary did not decide the key. */
-  wildcard: boolean;
+  /** Which cards the key was drawn from. Only for `row` did the classes in the summary narrow them. */
+  from: DrawSource;
   /** What had been heard of the song at the draw. */
   summary: AcousticSummary;
   /**
-   * The observer could not hear enough within the limit, so the draw was
-   * fallbackPattern's (selectPattern.ts). The summary is then the little that
-   * was heard, not what chose the row.
+   * The observer could not hear enough within the limit, so the row was the
+   * table's last (selectPattern.ts). The summary is then the little that was
+   * heard, not what chose the row.
    */
   fallback: boolean;
 }
@@ -25,6 +26,12 @@ const TEMPO: Record<AcousticClass['tempo'], string> = { slow: '遅い', mid: '�
 const ENERGY: Record<AcousticClass['energy'], string> = { low: '低', mid: '中', high: '高' };
 const BALANCE: Record<AcousticClass['balance'], string> = { low: '低域優勢', even: '均等', high: '高域優勢' };
 const STABILITY: Record<AcousticClass['stability'], string> = { steady: '安定', fair: '中', loose: '不安定' };
+const FROM: Record<DrawSource, string> = {
+  row: '候補から抽選',
+  wildcard: '残りの札すべてから抽選',
+  newest: '新しい4種から抽選',
+  rest: '候補は使用済み、残りの札から抽選',
+};
 
 const db = (level: number) => `${Math.round(levelDb(level))}`;
 const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v))}`;
@@ -35,7 +42,7 @@ const fixed = (v: number | null, digits: number) =>
 export function patternReadingLines(reading: PatternReading | null): string[] {
   if (reading === null) return ['曲の確定後、音を 8 秒聴くと表示します'];
   const origin = reading.fallback ? '観測できず' : '観測';
-  const head = `${reading.key} · ${origin} · ${reading.wildcard ? '全パターンから抽選' : '候補から抽選'}`;
+  const head = `${reading.key} · ${origin} · ${FROM[reading.from]}`;
   if (reading.fallback) return [head, `${OBSERVE_LIMIT_MS / 1000} 秒で音が足りず、曲の性格は使っていません`];
   const s = reading.summary;
   const c = quantize(s);

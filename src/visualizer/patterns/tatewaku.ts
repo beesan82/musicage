@@ -57,6 +57,14 @@ export const TATEWAKU_OPACITY = BACK_OPACITY_MAX;
  */
 export const TATEWAKU_PLATE_STROKE = 2;
 export const TATEWAKU_PLATE_OPACITY = BACK_OPACITY_MAX;
+/**
+ * The setting's `bold`: the same six lines swing much wider, and a beat swells
+ * them twice as far. Still under half a column, so a line never meets its
+ * mirror. The longer lines are a little fainter.
+ */
+export const TATEWAKU_BOLD_AMP_MAX = 0.42;
+export const TATEWAKU_BOLD_AMP_BEAT = 0.1;
+export const TATEWAKU_BOLD_OPACITY = 0.41;
 
 export interface Area {
   left: number;
@@ -71,7 +79,10 @@ export interface TatewakuLook {
   opacity: number;
 }
 
-export function tatewakuLook(presence: VisualizerPresence = 'standard'): TatewakuLook {
+export function tatewakuLook(presence: VisualizerPresence = 'standard', bold: boolean = false): TatewakuLook {
+  if (bold) {
+    return { stroke: presence === 'plate' ? TATEWAKU_PLATE_STROKE : TATEWAKU_STROKE, opacity: TATEWAKU_BOLD_OPACITY };
+  }
   return presence === 'plate'
     ? { stroke: TATEWAKU_PLATE_STROKE, opacity: TATEWAKU_PLATE_OPACITY }
     : { stroke: TATEWAKU_STROKE, opacity: TATEWAKU_OPACITY };
@@ -92,20 +103,23 @@ export function tatewakuRise(energyReading: number): number {
 
 /**
  * A line's swing to each side, px, in columns `pitch` wide: the rest swing,
- * widened by the sway, and by a beat's swell; never over TATEWAKU_AMP_MAX of
- * the column, so a line stays in its own column and never meets its mirror.
+ * widened by the sway, and by a beat's swell; never over TATEWAKU_AMP_MAX
+ * (`bold`: TATEWAKU_BOLD_AMP_MAX) of the column, so a line stays in its own
+ * column and never meets its mirror.
  */
-export function tatewakuAmplitude(sway: number, swell: number, pitch: number): number {
+export function tatewakuAmplitude(sway: number, swell: number, pitch: number, bold?: boolean): number {
   'worklet';
+  const most = bold === true ? TATEWAKU_BOLD_AMP_MAX : TATEWAKU_AMP_MAX;
+  const beat = bold === true ? TATEWAKU_BOLD_AMP_BEAT : TATEWAKU_AMP_BEAT;
   const p = pitch > 0 ? pitch : 0;
   // A surge's swell may reach REACH_MAX (build 15d-3, link.ts); the whole
-  // swing is still capped at TATEWAKU_AMP_MAX below, so the budget holds.
+  // swing is still capped at `most` below, so the budget holds.
   const s = Number.isFinite(swell) ? (swell < 0 ? 0 : swell > REACH_MAX ? REACH_MAX : swell) : 0;
   const share =
     TATEWAKU_AMP_REST +
-    (TATEWAKU_AMP_MAX - TATEWAKU_AMP_BEAT - TATEWAKU_AMP_REST) * clamp01(sway) +
-    TATEWAKU_AMP_BEAT * s;
-  return p * (share > TATEWAKU_AMP_MAX ? TATEWAKU_AMP_MAX : share);
+    (most - beat - TATEWAKU_AMP_REST) * clamp01(sway) +
+    beat * s;
+  return p * (share > most ? most : share);
 }
 
 export interface TatewakuFrame {
@@ -197,6 +211,7 @@ export function tatewakuLinePoints(
   swell: number,
   phase: number,
   area: Area,
+  bold?: boolean,
 ): { x: number; y: number }[] {
   'worklet';
   const points: { x: number; y: number }[] = [];
@@ -205,7 +220,7 @@ export function tatewakuLinePoints(
   const pitch = width > 0 ? width / TATEWAKU_LINES : 0;
   const x0 = area.left + pitch * (line + 0.5);
   const side = line % 2 === 0 ? 1 : -1;
-  const amplitude = tatewakuAmplitude(sway, swell, pitch);
+  const amplitude = tatewakuAmplitude(sway, swell, pitch, bold);
   const wave = TATEWAKU_WAVELENGTH * pitch;
   const turn = Number.isFinite(phase) ? phase : 0;
   for (let s = 0; s <= TATEWAKU_SEGMENTS; s += 1) {
@@ -231,9 +246,10 @@ export function tatewakuBudget(
   width: number = 430,
   height: number = 932,
   presence: VisualizerPresence = 'standard',
+  bold: boolean = false,
 ): VisualizerBudget {
-  const look = tatewakuLook(presence);
-  const steepest = (2 * Math.PI * TATEWAKU_AMP_MAX) / TATEWAKU_WAVELENGTH;
+  const look = tatewakuLook(presence, bold);
+  const steepest = (2 * Math.PI * (bold ? TATEWAKU_BOLD_AMP_MAX : TATEWAKU_AMP_MAX)) / TATEWAKU_WAVELENGTH;
   const line = (width > 0 && height > 0 ? height : 0) * Math.hypot(1, steepest);
   return { steadyInk: TATEWAKU_LINES * line * look.stroke * look.opacity, flashArea: 0, flashInk: 0 };
 }

@@ -27,8 +27,9 @@ export function TatewakuPattern({
   state,
   link,
   presence = 'standard',
+  bold = false,
 }: PatternRendererProps) {
-  const look = useMemo(() => tatewakuLook(presence), [presence]);
+  const look = useMemo(() => tatewakuLook(presence, bold), [bold, presence]);
   const { sway, swell, speed, phase, onsetSeenAtMs, kimeSeenAtMs } = state.tatewaku;
   const { energy, confidence, silence, lastOnsetAtMs } = beat;
   // The ties to the type (link.ts, build 15d-3): a surge's reach, the kime landing.
@@ -110,6 +111,7 @@ export function TatewakuPattern({
           area={box}
           stroke={look.stroke}
           opacity={look.opacity}
+          bold={bold}
           ink={ink}
           testID={`viz-${testIDPrefix}-tatewaku-line-${line}`}
         />
@@ -126,15 +128,16 @@ interface LineProps {
   area: Area;
   stroke: number;
   opacity: number;
+  bold: boolean;
   ink: SharedValue<string>;
   testID: string;
 }
 
-function Line({ line, sway, swell, phase, area, stroke, opacity, ink, testID }: LineProps) {
+function Line({ line, sway, swell, phase, area, stroke, opacity, bold, ink, testID }: LineProps) {
   const { left, right, top, bottom } = area;
   const points = useDerivedValue(
-    () => tatewakuLinePoints(line, sway.value, swell.value, phase.value, { left, right, top, bottom }),
-    [line, left, right, top, bottom],
+    () => tatewakuLinePoints(line, sway.value, swell.value, phase.value, { left, right, top, bottom }, bold),
+    [line, left, right, top, bottom, bold],
   );
   // Butt ends (the default): the segments are drawn one by one, and round
   // ends would overlap at every joint and bead the translucent line.

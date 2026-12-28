@@ -66,6 +66,17 @@ export const STIPPLE_BEAT_CONFIDENCE = 0.5;
 export const STIPPLE_PLATE_R_MIN = 1.25;
 export const STIPPLE_PLATE_R_MAX = 3;
 export const STIPPLE_PLATE_OPACITY = 0.5;
+/**
+ * The setting's `bold`: dots about a third larger, at rest and at their
+ * fullest, so each swell is twice the disc it was. Every dot at its fullest at
+ * once must still keep under the caps, so they are fainter.
+ */
+export const STIPPLE_BOLD_R_MIN = 1.3;
+export const STIPPLE_BOLD_R_MAX = 3.3;
+export const STIPPLE_BOLD_OPACITY = 0.29;
+export const STIPPLE_BOLD_PLATE_R_MIN = 1.7;
+export const STIPPLE_BOLD_PLATE_R_MAX = 4;
+export const STIPPLE_BOLD_PLATE_OPACITY = 0.38;
 
 export interface Area {
   left: number;
@@ -81,7 +92,12 @@ export interface StippleLook {
   opacity: number;
 }
 
-export function stippleLook(presence: VisualizerPresence = 'standard'): StippleLook {
+export function stippleLook(presence: VisualizerPresence = 'standard', bold: boolean = false): StippleLook {
+  if (bold) {
+    return presence === 'plate'
+      ? { rMin: STIPPLE_BOLD_PLATE_R_MIN, rMax: STIPPLE_BOLD_PLATE_R_MAX, opacity: STIPPLE_BOLD_PLATE_OPACITY }
+      : { rMin: STIPPLE_BOLD_R_MIN, rMax: STIPPLE_BOLD_R_MAX, opacity: STIPPLE_BOLD_OPACITY };
+  }
   return presence === 'plate'
     ? { rMin: STIPPLE_PLATE_R_MIN, rMax: STIPPLE_PLATE_R_MAX, opacity: STIPPLE_PLATE_OPACITY }
     : { rMin: STIPPLE_R_MIN, rMax: STIPPLE_R_MAX, opacity: STIPPLE_OPACITY };
@@ -279,8 +295,8 @@ export function stippleSwellRowsMax(): number {
  * touch at once, each dot at the largest radius, lit at the look's opacity on
  * top of its ink.
  */
-export function stippleBudget(presence: VisualizerPresence = 'standard'): VisualizerBudget {
-  const look = stippleLook(presence);
+export function stippleBudget(presence: VisualizerPresence = 'standard', bold: boolean = false): VisualizerBudget {
+  const look = stippleLook(presence, bold);
   const disc = Math.PI * look.rMax * look.rMax;
   const steadyInk = STIPPLE_COLS * STIPPLE_ROWS * disc * look.opacity;
   const flashArea = stippleSwellRowsMax() * STIPPLE_COLS * disc;

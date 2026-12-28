@@ -25,6 +25,12 @@
 // stand-in (NAMEPLATE_STAND_IN) rather than as `bars`. Since 2026-12-09 every
 // pattern has its own renderer, which always comes first; the stand-in is
 // kept as the fallback should one be missing.
+//
+// The setting "演出の強さ" (§9.1, 2026-12-28) gives each level a picture of its
+// own: `subtle` draws no back pattern at all (the quiet `bars` at the foot
+// takes its place), `normal` is the picture as it was, and `bold` draws every
+// pattern larger, denser or moving wider (`bold` in the plan; each pattern's
+// file has its own numbers) under the same light caps.
 
 import { DEFAULT_INTENSITY, INTENSITY_GAIN, INTENSITY_OPACITY } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
@@ -131,7 +137,10 @@ export function stagePatternKey(stage: VisualizerStage, songPattern: VisualizerK
 export interface StageVisualizerPlan {
   /** The pattern the stage asks for (what a song's choice says). */
   requested: VisualizerKey;
-  /** The pattern drawn: `requested`, or while it has no renderer `bars` (on the nameplate, its stand-in). */
+  /**
+   * The pattern drawn: `requested`, or while it has no renderer `bars` (on the
+   * nameplate, its stand-in). Under `subtle` a back pattern gives way to `bars`.
+   */
   key: VisualizerKey;
   place: VisualizerPlace;
   /** How strongly it is drawn: `plate` on the nameplate, `standard` elsewhere. */
@@ -142,6 +151,8 @@ export interface StageVisualizerPlan {
   gain: number;
   /** The pattern keeps clear of the line on stage (LINE_CLEARANCE_PX around its bounds). */
   clearsLine: boolean;
+  /** The pattern is drawn as its larger picture, the one of the setting's `bold`. */
+  bold: boolean;
 }
 
 /**
@@ -162,7 +173,8 @@ export function intensityOpacityScale(base: number, intensity: Intensity): numbe
  * their own opacity and their place in the band. The nameplate draws a
  * pattern without a renderer as its stand-in, and whatever it draws at the
  * `plate` presence. The setting "演出の強さ" scales the opacity and the gain by
- * the same factors on every stage.
+ * the same factors on every stage; besides, `subtle` leaves the back empty and
+ * `bold` asks for the pattern's larger picture.
  */
 export function planStageVisualizer(
   stage: VisualizerStage,
@@ -172,11 +184,12 @@ export function planStageVisualizer(
 ): StageVisualizerPlan {
   const requested = stagePatternKey(stage, songPattern);
   const standIn = stage === 'nameplate' ? NAMEPLATE_STAND_IN[requested] : undefined;
-  const key = drawable(requested)
+  const own = drawable(requested)
     ? requested
     : standIn !== undefined && drawable(standIn)
       ? standIn
       : DEFAULT_PATTERN;
+  const key = intensity === 'subtle' && VISUALIZER_PLACE[own] === 'back' ? DEFAULT_PATTERN : own;
   const place = VISUALIZER_PLACE[key];
   // Between lines the back pattern keeps the synced stage's dimming (no jump
   // in brightness at each blank line) and its cut-out, which then only closes
@@ -190,19 +203,22 @@ export function planStageVisualizer(
     opacityScale: intensityOpacityScale(behindLine ? SYNCED_BACK_OPACITY_SCALE : 1, intensity),
     gain: VIZ_GAIN * INTENSITY_GAIN[intensity],
     clearsLine: behindLine,
+    bold: intensity === 'bold',
   };
 }
 
 /**
  * Whether the synced song's interlude puts the clock in the empty print area
  * (decision 5): yes under a foot pattern (and `bars` before the song's is
- * chosen), no under a back pattern, which keeps the print area.
+ * chosen), no under a back pattern, which keeps the print area. Under `subtle`
+ * there is never a back pattern, so the clock always comes.
  */
 export function interludeShowsClock(
   songPattern: VisualizerKey | null,
   drawable: (key: VisualizerKey) => boolean,
+  intensity: Intensity = DEFAULT_INTENSITY,
 ): boolean {
-  return planStageVisualizer('interlude', songPattern, drawable).place === 'foot';
+  return planStageVisualizer('interlude', songPattern, drawable, intensity).place === 'foot';
 }
 
 export interface Box {

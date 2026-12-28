@@ -11,7 +11,7 @@ import {
 import { scrollRevealEdge, scrollRodPosition, toDotOpacity, underLiftFrame, underSinkFrame } from '../typesetting/lineParts';
 import { vizReading } from '../visualizer/discipline';
 import { lanternEnvelope, lanternLight } from '../visualizer/patterns/lantern';
-import { landscapeContour, landscapeRockOpacity } from '../visualizer/patterns/landscape';
+import { landscapeContour, landscapeRidgeY, landscapeRock, landscapeRockOpacity } from '../visualizer/patterns/landscape';
 import { shadowOpacity } from '../visualizer/patterns/shadow';
 import { suminagashiDrift } from '../visualizer/patterns/suminagashi';
 import { moireOffset } from '../visualizer/patterns/moire';
@@ -28,8 +28,10 @@ import {
 import { snowAt, snowFlakes, snowPace } from '../visualizer/patterns/snow';
 import { fogAt, fogDensity, fogLayers, fogPace } from '../visualizer/patterns/fog';
 import { moonpathFrame, moonpathPoints, moonpathRows, moonpathShimmer } from '../visualizer/patterns/moonpath';
-import { rainShape } from '../visualizer/patterns/rain';
-import { rippleFlashOpacity, rippleOpacity } from '../visualizer/patterns/ripple';
+import { rainShape, rainSlots } from '../visualizer/patterns/rain';
+import { ringRadius, ringRuleLength } from '../visualizer/patterns/ring';
+import { rippleFlashOpacity, rippleOpacity, rippleRadius, rippleSpeed } from '../visualizer/patterns/ripple';
+import { tatewakuLinePoints } from '../visualizer/patterns/tatewaku';
 import {
   stippleBandAt,
   stippleCrest,
@@ -224,6 +226,39 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
     ],
     ['stippleWaveMs', () => onUiRuntime(stippleWaveMs)(500), () => stippleWaveMs(500)],
     ['stippleRowPoints', () => onUiRuntime(stippleRowPoints)(3, area, 2.5), () => stippleRowPoints(3, area, 2.5)],
+    // The setting's `bold` (2026-12-28): the same worklets with their last argument on.
+    ['rainSlots (bold)', () => onUiRuntime(rainSlots)(true), () => rainSlots(true)],
+    ['rainShape (bold)', () => onUiRuntime(rainShape)(50, true), () => rainShape(50, true)],
+    ['rippleSpeed (bold)', () => onUiRuntime(rippleSpeed)(0.6, 0, 1.15, 1, true), () => rippleSpeed(0.6, 0, 1.15, 1, true)],
+    ['rippleRadius (bold)', () => onUiRuntime(rippleRadius)(900, 200, true), () => rippleRadius(900, 200, true)],
+    ['moireOffset (bold)', () => onUiRuntime(moireOffset)(3000, 3250, 500, true), () => moireOffset(3000, 3250, 500, true)],
+    ['suminagashiDrift (bold)', () => onUiRuntime(suminagashiDrift)(0.7, 5000, true), () => suminagashiDrift(0.7, 5000, true)],
+    ['squeezeBandAt (bold)', () => onUiRuntime(squeezeBandAt)(1200, 1500, 500, true), () => squeezeBandAt(1200, 1500, 500, true)],
+    ['squeezePositions (bold)', () => onUiRuntime(squeezePositions)(640, 0.5, true), () => squeezePositions(640, 0.5, true)],
+    [
+      'stringsFrame (bold)',
+      () => onUiRuntime(stringsFrame)(stringsStart(), 17, STRINGS_INPUT, 16, true),
+      () => stringsFrame(stringsStart(), 17, STRINGS_INPUT, 16, true),
+    ],
+    [
+      'stringsAmplitude (bold)',
+      () => onUiRuntime(stringsAmplitude)(5, 40, 0, 1, 0, 5, 1, true),
+      () => stringsAmplitude(5, 40, 0, 1, 0, 5, 1, true),
+    ],
+    [
+      'snowAt (bold)',
+      () => onUiRuntime(snowAt)(snowFlakes(17, 'plate', true)[9]!, area, 95_000, true),
+      () => snowAt(snowFlakes(17, 'plate', true)[9]!, area, 95_000, true),
+    ],
+    ['ringRadius (bold)', () => onUiRuntime(ringRadius)(300, 0.8, true), () => ringRadius(300, 0.8, true)],
+    ['ringRuleLength (bold)', () => onUiRuntime(ringRuleLength)(0.6, 0.9, 300, true), () => ringRuleLength(0.6, 0.9, 300, true)],
+    [
+      'tatewakuLinePoints (bold)',
+      () => onUiRuntime(tatewakuLinePoints)(2, 0.6, 0.4, 1, area, true),
+      () => tatewakuLinePoints(2, 0.6, 0.4, 1, area, true),
+    ],
+    ['landscapeRidgeY (bold)', () => onUiRuntime(landscapeRidgeY)(1, 120, 0.3, area, true), () => landscapeRidgeY(1, 120, 0.3, area, true)],
+    ['landscapeRock (bold)', () => onUiRuntime(landscapeRock)(4, 0.3, area, true), () => landscapeRock(4, 0.3, area, true)],
   ];
   test.each(cases)('%s', (_name, onUi, inJest) => {
     expect(onUi).not.toThrow();

@@ -27,8 +27,9 @@ export function RingPattern({
   state,
   link,
   presence = 'standard',
+  bold = false,
 }: PatternRendererProps) {
-  const look = useMemo(() => ringLook(presence), [presence]);
+  const look = useMemo(() => ringLook(presence, bold), [bold, presence]);
   const { low, mid, high, breath, onsetSeenAtMs, kimeSeenAtMs } = state.ring;
   const { low: lowBand, mid: midBand, high: highBand, confidence, silence, lastOnsetAtMs } = beat;
   // The ties to the type (link.ts, build 15d-3): a surge's reach, the kime landing.
@@ -103,8 +104,8 @@ export function RingPattern({
   const top = area?.top ?? 0;
   const bottom = area?.bottom ?? 0;
   const points = useDerivedValue(
-    () => ringPoints(low.value, mid.value, high.value, breath.value, { left, right, top, bottom }),
-    [left, right, top, bottom],
+    () => ringPoints(low.value, mid.value, high.value, breath.value, { left, right, top, bottom }, bold),
+    [left, right, top, bottom, bold],
   );
   if (area === null) return null;
   return (

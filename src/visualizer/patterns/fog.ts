@@ -41,6 +41,46 @@ const MOON_Y = 0.24;
 const MOON_RADIUS_MAX = 0.26;
 export const FOG_MOON_RADIUS = 72;
 
+/**
+ * How many bands, how thick, how fast and from where: the picture as it is,
+ * and the setting's `bold`, whose thicker bands overlap and reach down to
+ * about seven tenths of the area (TOP + 5 × STEP + JITTER + HEIGHT_MAX = 0.7).
+ */
+export interface FogShape {
+  layers: number;
+  heightFar: number;
+  heightNear: number;
+  heightMax: number;
+  speedFar: number;
+  speedNear: number;
+  layerTop: number;
+  moonRadius: number;
+}
+const SHAPE: FogShape = {
+  layers: FOG_LAYERS,
+  heightFar: FOG_HEIGHT_FAR,
+  heightNear: FOG_HEIGHT_NEAR,
+  heightMax: LAYER_HEIGHT_MAX,
+  speedFar: FOG_SPEED_FAR,
+  speedNear: FOG_SPEED_NEAR,
+  layerTop: LAYER_TOP,
+  moonRadius: FOG_MOON_RADIUS,
+};
+const BOLD_SHAPE: FogShape = {
+  layers: 6,
+  heightFar: 18,
+  heightNear: 40,
+  heightMax: 0.085,
+  speedFar: 9,
+  speedNear: 24,
+  layerTop: 0.1,
+  moonRadius: 88,
+};
+
+export function fogShape(bold: boolean = false): FogShape {
+  return bold ? BOLD_SHAPE : SHAPE;
+}
+
 /** The bands' density while the song is quiet, against 1 at its loudest. */
 export const FOG_DENSITY_MIN = 0.8;
 /** How slowly the density follows the energy, ms: seconds, not beats. */
@@ -76,12 +116,17 @@ export const FOG_MOON_GRADIENT = gradientOf(MOON_STOPS);
 
 type Area = { left: number; right: number; top: number; bottom: number };
 
-export function fogLook(presence?: VisualizerPresence) {
+export function fogLook(presence?: VisualizerPresence, bold?: boolean) {
+  // Six thick bands share the light four thin ones had: each is thinner air.
+  if (bold === true) {
+    return presence === 'plate' ? { far: 0.12, near: 0.095, moon: 0.4 } : { far: 0.058, near: 0.047, moon: 0.24 };
+  }
   return presence === 'plate' ? { far: 0.2, near: 0.17, moon: 0.48 } : { far: 0.12, near: 0.1, moon: 0.34 };
 }
 
-/** A value `index` bands down, from the farthest's to the nearest's. */
-const across = (far: number, near: number, index: number) => far + ((near - far) * index) / (FOG_LAYERS - 1);
+/** A value `index` bands down of `layers`, from the farthest's to the nearest's. */
+const across = (far: number, near: number, index: number, layers: number) =>
+  far + ((near - far) * index) / (layers - 1);
 
 export interface FogBank {
   /** Its centre's height, px. */
@@ -104,29 +149,30 @@ export interface FogLayer {
 }
 
 /** The song's bands, the farthest first (the order they are drawn in). */
-export function fogLayers(seed: number, area: Area, presence?: VisualizerPresence): FogLayer[] {
-  const { far, near } = fogLook(presence);
+export function fogLayers(seed: number, area: Area, presence?: VisualizerPresence, bold?: boolean): FogLayer[] {
+  const { far, near } = fogLook(presence, bold);
+  const { layers, heightFar, heightNear, heightMax, speedFar, speedNear, layerTop } = fogShape(bold);
   const width = area.right - area.left;
   const height = area.bottom - area.top;
   const radiusX = FOG_REACH * width;
   // One wind for the song.
   const wind = scatter(seed, 0) < 0.5 ? -1 : 1;
-  return Array.from({ length: FOG_LAYERS }, (_, index) => {
+  return Array.from({ length: layers }, (_, index) => {
     const start = scatter(seed, 2 + index);
-    const radiusY = Math.min(across(FOG_HEIGHT_FAR, FOG_HEIGHT_NEAR, index), LAYER_HEIGHT_MAX * height);
+    const radiusY = Math.min(across(heightFar, heightNear, index, layers), heightMax * height);
     return {
       index,
-      opacity: across(far, near, index),
+      opacity: across(far, near, index, layers),
       banks: Array.from({ length: FOG_BANKS }, (_bank, i) => {
-        const own = 2 + FOG_LAYERS + 2 * (index * FOG_BANKS + i);
+        const own = 2 + layers + 2 * (index * FOG_BANKS + i);
         const jitter = LAYER_JITTER * (2 * scatter(seed, own) - 1);
         return {
-          y: area.top + (LAYER_TOP + LAYER_STEP * index + jitter) * height,
+          y: area.top + (layerTop + LAYER_STEP * index + jitter) * height,
           radiusX,
           radiusY: radiusY * (0.75 + 0.25 * scatter(seed, own + 1)),
           start: (start + i / FOG_BANKS) % 1,
           span: width + 2 * radiusX,
-          speed: wind * across(FOG_SPEED_FAR, FOG_SPEED_NEAR, index),
+          speed: wind * across(speedFar, speedNear, index, layers),
         };
       }),
     };
@@ -134,12 +180,12 @@ export function fogLayers(seed: number, area: Area, presence?: VisualizerPresenc
 }
 
 /** The moon: behind the bands, at one place for the song. */
-export function fogMoon(seed: number, area: Area): { x: number; y: number; radius: number } {
+export function fogMoon(seed: number, area: Area, bold?: boolean): { x: number; y: number; radius: number } {
   const height = area.bottom - area.top;
   return {
     x: area.left + (0.3 + 0.4 * scatter(seed, 1)) * (area.right - area.left),
     y: area.top + MOON_Y * height,
-    radius: Math.min(FOG_MOON_RADIUS, MOON_RADIUS_MAX * height),
+    radius: Math.min(fogShape(bold).moonRadius, MOON_RADIUS_MAX * height),
   };
 }
 
@@ -192,12 +238,13 @@ function meanAlpha(stops: readonly Stop[]): number {
  * The worst case: the whole moon, and of every band one whole bank at full
  * height and density (FOG_REACH: the area never shows more).
  */
-export function fogBudget(presence?: VisualizerPresence): VisualizerBudget {
-  const { far, near, moon } = fogLook(presence);
-  let steadyInk = Math.PI * FOG_MOON_RADIUS ** 2 * meanAlpha(MOON_STOPS) * moon;
-  for (let i = 0; i < FOG_LAYERS; i += 1) {
-    const area = Math.PI * FOG_REACH * WIDTH_MAX * across(FOG_HEIGHT_FAR, FOG_HEIGHT_NEAR, i);
-    steadyInk += area * meanAlpha(BANK_STOPS) * across(far, near, i);
+export function fogBudget(presence?: VisualizerPresence, bold?: boolean): VisualizerBudget {
+  const { far, near, moon } = fogLook(presence, bold);
+  const { layers, heightFar, heightNear, moonRadius } = fogShape(bold);
+  let steadyInk = Math.PI * moonRadius ** 2 * meanAlpha(MOON_STOPS) * moon;
+  for (let i = 0; i < layers; i += 1) {
+    const area = Math.PI * FOG_REACH * WIDTH_MAX * across(heightFar, heightNear, i, layers);
+    steadyInk += area * meanAlpha(BANK_STOPS) * across(far, near, i, layers);
   }
   return { steadyInk, flashArea: 0, flashInk: 0 };
 }

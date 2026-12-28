@@ -26,7 +26,7 @@ import {
  * the strings at rest, no amber. On the nameplate (`plate`) they are thicker.
  */
 export function StringsPattern({
-  area, songSeed, state, beat, ink, link, reducedMotion, gain, presence, testIDPrefix,
+  area, songSeed, state, beat, ink, link, reducedMotion, gain, presence, bold = false, testIDPrefix,
 }: PatternRendererProps) {
   const s = state.strings;
   const {
@@ -65,6 +65,7 @@ export function StringsPattern({
         kimeAtMs: takeKime(kimeAt?.value, kimeSeenAtMs, stageTime?.value),
       },
       info.timeSincePreviousFrame ?? 0,
+      bold,
     );
     if (onsetSeenAtMs.value !== f.onsetSeenAtMs) onsetSeenAtMs.value = f.onsetSeenAtMs;
     if (f.settled) return;
@@ -80,7 +81,7 @@ export function StringsPattern({
       pluckCount.value = f.pluckCount;
     }
   }, [
-    beatAtMs, clock, confidence, gain, kimeAt, kimeSeenAtMs, lastOnsetAtMs, low, mean, mid, onsetSeenAtMs, pluckAtMs,
+    beatAtMs, bold, clock, confidence, gain, kimeAt, kimeSeenAtMs, lastOnsetAtMs, low, mean, mid, onsetSeenAtMs, pluckAtMs,
     pluckCount, pluckOnsetAtMs, pluckReach, pluckString, reach, silence, songSeed, stageTime, strength,
   ]);
   const drawn = area !== null && area.right > area.left && area.bottom > area.top;
@@ -88,9 +89,12 @@ export function StringsPattern({
   const frame = useFrameCallback(onFrame, active);
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
-  const geometry = useMemo(() => (drawn && area !== null ? stringsGeometry(songSeed, area) : null), [area, drawn, songSeed]);
+  const geometry = useMemo(
+    () => (drawn && area !== null ? stringsGeometry(songSeed, area, bold) : null),
+    [area, bold, drawn, songSeed],
+  );
   if (area === null || geometry === null) return null;
-  const { stroke, opacity, peak, node, nodeOpacity } = stringsLook(presence);
+  const { stroke, opacity, peak, node, nodeOpacity } = stringsLook(presence, bold);
   const { x, width, ys } = geometry;
   const id = `viz-${testIDPrefix}-strings`;
   return (
@@ -101,13 +105,13 @@ export function StringsPattern({
       {ys.map((y, index) => (
         <InkString
           key={index} index={index} state={s} still={reducedMotion} x={x} y={y} width={width}
-          stroke={stroke} opacity={opacity} ink={ink} testID={`${id}-string-${index}`}
+          stroke={stroke} opacity={opacity} bold={bold} ink={ink} testID={`${id}-string-${index}`}
         />
       ))}
       {reducedMotion ? null : (
         <Pluck
           state={s} x={x} ys={ys} width={width} stroke={stroke} rest={opacity} peak={peak}
-          node={node} nodeOpacity={nodeOpacity} testID={id}
+          node={node} nodeOpacity={nodeOpacity} bold={bold} testID={id}
         />
       )}
     </Group>
@@ -123,20 +127,21 @@ interface InkStringProps {
   width: number;
   stroke: number;
   opacity: number;
+  bold: boolean;
   ink: SharedValue<string>;
   testID: string;
 }
 
-function InkString({ index, state, still, x, y, width, stroke, opacity, ink, testID }: InkStringProps) {
+function InkString({ index, state, still, x, y, width, stroke, opacity, bold, ink, testID }: InkStringProps) {
   const { clock, beatAtMs, strength, pluckAtMs, pluckString, pluckReach } = state;
   // The swing is a number of its own, so a string at rest rebuilds no points.
   const swing = useDerivedValue(
     () => (still
       ? 0
       : stringsAmplitude(
-        index, clock.value, beatAtMs.value, strength.value, pluckAtMs.value, pluckString.value, pluckReach.value,
+        index, clock.value, beatAtMs.value, strength.value, pluckAtMs.value, pluckString.value, pluckReach.value, bold,
       )),
-    [index, still],
+    [bold, index, still],
   );
   const points = useDerivedValue(() => stringsPoints(x, width, y, swing.value), [x, width, y]);
   // The plucked string's ink gives way to its amber twin.
@@ -172,11 +177,12 @@ interface PluckProps {
   /** The node's radius. */
   node: number;
   nodeOpacity: number;
+  bold: boolean;
   testID: string;
 }
 
 /** The plucked string's amber twin and the node running along it; dark between plucks. */
-function Pluck({ state, x, ys, width, stroke, rest, peak, node, nodeOpacity, testID }: PluckProps) {
+function Pluck({ state, x, ys, width, stroke, rest, peak, node, nodeOpacity, bold, testID }: PluckProps) {
   const { clock, beatAtMs, strength, pluckAtMs, pluckString, pluckCount, pluckReach } = state;
   const age = useDerivedValue(() => (pluckAtMs.value < 0 ? -1 : clock.value - pluckAtMs.value));
   const y = useDerivedValue(() => ys[pluckString.value] ?? 0, [ys]);
@@ -185,7 +191,7 @@ function Pluck({ state, x, ys, width, stroke, rest, peak, node, nodeOpacity, tes
       ? 0
       : stringsAmplitude(
         pluckString.value, clock.value, beatAtMs.value, strength.value, pluckAtMs.value, pluckString.value,
-        pluckReach.value,
+        pluckReach.value, bold,
       ),
   );
   const points = useDerivedValue(() => stringsPoints(x, width, y.value, swing.value), [x, width]);

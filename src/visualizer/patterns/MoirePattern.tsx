@@ -2,7 +2,7 @@ import { Circle, Group } from '@shopify/react-native-skia';
 import { useDerivedValue } from 'react-native-reanimated';
 
 import type { PatternRendererProps } from '../registry';
-import { MOIRE_RINGS, moireGeometry, moireLook, moireOffset } from './moire';
+import { moireGeometry, moireLook, moireOffset, moireRings } from './moire';
 
 export function MoirePattern(props: PatternRendererProps) {
   const { area } = props;
@@ -11,7 +11,7 @@ export function MoirePattern(props: PatternRendererProps) {
 }
 
 function MoireField({
-  area, songSeed, link, beat, ink, reducedMotion, presence, testIDPrefix,
+  area, songSeed, link, beat, ink, reducedMotion, presence, bold, testIDPrefix,
 }: PatternRendererProps & { area: NonNullable<PatternRendererProps['area']> }) {
   const [first, second] = moireGeometry(songSeed, area);
   const clock = reducedMotion ? undefined : link?.time;
@@ -21,9 +21,9 @@ function MoireField({
   const secondX = second.x;
   const movingX = useDerivedValue(() => {
     const time = clock && !silence?.value ? clock.value : undefined;
-    return secondX + (time === undefined ? 0 : moireOffset(time, nextBeatAtMs?.value, periodMs?.value));
+    return secondX + (time === undefined ? 0 : moireOffset(time, nextBeatAtMs?.value, periodMs?.value, bold));
   });
-  const look = moireLook(presence);
+  const look = moireLook(presence, bold);
 
   return (
     <Group
@@ -31,7 +31,7 @@ function MoireField({
       {...({ testID: `viz-${testIDPrefix}-moire` } as object)}
     >
       {[first, second].map(({ x, y, gap }, field) =>
-        Array.from({ length: MOIRE_RINGS }, (_, index) => (
+        Array.from({ length: moireRings(bold) }, (_, index) => (
           <Circle
             key={`${field}-${index}`}
             cx={field === 0 ? x : movingX}

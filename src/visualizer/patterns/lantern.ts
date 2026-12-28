@@ -15,7 +15,13 @@ const STOPS = [
 export const LANTERN_COLORS = STOPS.map(({ rgb, alpha }) => `rgba(${rgb}, ${alpha})`);
 export const LANTERN_POSITIONS = STOPS.map(({ position }) => position);
 
-export function lanternLook(presence: VisualizerPresence = 'standard') {
+export function lanternLook(presence: VisualizerPresence = 'standard', bold: boolean = false) {
+  // The setting's `bold`: a wider halo, still within a tenth of the smallest screen.
+  if (bold) {
+    return presence === 'plate'
+      ? { minRadius: 50, maxRadius: 88, maxOpacity: 0.48 }
+      : { minRadius: 44, maxRadius: 84, maxOpacity: 0.4 };
+  }
   return presence === 'plate'
     ? { minRadius: 38, maxRadius: 65, maxOpacity: 0.52 }
     : { minRadius: 34, maxRadius: 60, maxOpacity: 0.4 };
@@ -64,8 +70,8 @@ export function lanternWeightedArea(radius: number): number {
   return Math.PI * radius ** 2 * weightedArea;
 }
 
-export function lanternBudget(presence: VisualizerPresence = 'standard'): VisualizerBudget {
-  const { maxRadius, maxOpacity } = lanternLook(presence);
+export function lanternBudget(presence: VisualizerPresence = 'standard', bold: boolean = false): VisualizerBudget {
+  const { maxRadius, maxOpacity } = lanternLook(presence, bold);
   return {
     steadyInk: lanternWeightedArea(maxRadius) * maxOpacity,
     flashArea: 0,

@@ -1,11 +1,19 @@
 import { INTENSITY_OPTIONS } from '../../settings/intensity';
 import { lightBudgetOf, VIZ_GAIN, vizReading } from '../discipline';
-import { planStageVisualizer, SYNCED_BACK_OPACITY_SCALE, VISUALIZER_KEYS, VISUALIZER_PLACE } from '../patterns';
+import {
+  interludeShowsClock,
+  planStageVisualizer,
+  SYNCED_BACK_OPACITY_SCALE,
+  VISUALIZER_KEYS,
+  VISUALIZER_PLACE,
+} from '../patterns';
 import type { VisualizerStage } from '../patterns';
 import { isDrawable, rendererFor } from '../registry';
 
-// The setting "演出の強さ" on the back (design spec §9.1, owner's instruction
-// of 2026-12-27): the same factors on every stage, inside the light caps.
+// The setting "演出の強さ" on the back (design spec §9.1, owner's instructions
+// of 2026-12-27 and 2026-12-28): `subtle` leaves the back empty, `bold` asks
+// for each pattern's larger picture, and every level keeps the light caps.
+// The pictures' own numbers are in intensitySteps.test.ts.
 
 const STAGES: VisualizerStage[] = ['clock', 'nameplate', 'sheet', 'synced', 'interlude'];
 const SCREENS = [
@@ -24,18 +32,28 @@ describe.each(STAGES)('on the %s stage', (stage) => {
       expect(plan).toEqual(planStageVisualizer(stage, key, isDrawable));
       expect(plan.opacityScale).toBe(dimmed(stage, key) ? SYNCED_BACK_OPACITY_SCALE : 1);
       expect(plan.gain).toBe(VIZ_GAIN);
+      expect(plan.bold).toBe(false);
     }
   });
 
-  test('subtle: 0.55 × the opacity and 0.7 × the gain; bold: 1.25 ×, held at 1, and 1.35 ×', () => {
+  test('subtle: nothing at the back, `bars` at the foot in its place, 0.55 × the opacity and 0.7 × the gain', () => {
     for (const key of VISUALIZER_KEYS) {
-      const base = dimmed(stage, key) ? 0.6 : 1;
-      const subtle = planStageVisualizer(stage, key, isDrawable, 'subtle');
-      expect(subtle.opacityScale).toBeCloseTo(base * 0.55, 9);
-      expect(subtle.gain).toBeCloseTo(1.15 * 0.7, 9);
-      const bold = planStageVisualizer(stage, key, isDrawable, 'bold');
-      expect(bold.opacityScale).toBeCloseTo(dimmed(stage, key) ? 0.75 : 1, 9);
-      expect(bold.gain).toBeCloseTo(1.15 * 1.35, 9);
+      const normal = planStageVisualizer(stage, key, isDrawable, 'normal');
+      const plan = planStageVisualizer(stage, key, isDrawable, 'subtle');
+      expect(plan.key).toBe(normal.place === 'back' ? 'bars' : normal.key);
+      expect(plan).toMatchObject({ place: 'foot', clearsLine: false, bold: false });
+      expect(plan.opacityScale).toBeCloseTo(0.55, 9);
+      expect(plan.gain).toBeCloseTo(1.15 * 0.7, 9);
+    }
+  });
+
+  test('bold: the same pattern in its larger picture, 1.25 × the opacity held at 1, 1.35 × the gain', () => {
+    for (const key of VISUALIZER_KEYS) {
+      const normal = planStageVisualizer(stage, key, isDrawable, 'normal');
+      const plan = planStageVisualizer(stage, key, isDrawable, 'bold');
+      expect(plan).toMatchObject({ key: normal.key, place: normal.place, presence: normal.presence, bold: true });
+      expect(plan.opacityScale).toBeCloseTo(dimmed(stage, key) ? 0.75 : 1, 9);
+      expect(plan.gain).toBeCloseTo(1.15 * 1.35, 9);
     }
   });
 
@@ -44,7 +62,10 @@ describe.each(STAGES)('on the %s stage', (stage) => {
       for (const song of VISUALIZER_KEYS) {
         const plan = planStageVisualizer(stage, song, isDrawable, intensity);
         const renderer = rendererFor(plan.key);
-        const worst = plan.presence === 'plate' ? renderer.plateBudget : renderer.budget;
+        const plate = plan.presence === 'plate';
+        const worst = plan.bold
+          ? plate ? renderer.boldPlateBudget : renderer.boldBudget
+          : plate ? renderer.plateBudget : renderer.budget;
         const light = lightBudgetOf(
           {
             steadyInk: worst.steadyInk * plan.opacityScale,
@@ -61,6 +82,15 @@ describe.each(STAGES)('on the %s stage', (stage) => {
       }
     }
   });
+});
+
+test('between the lines the clock comes under every pattern in `subtle`, and as before in the other two', () => {
+  for (const key of VISUALIZER_KEYS) {
+    const foot = VISUALIZER_PLACE[key] === 'foot';
+    expect(interludeShowsClock(key, isDrawable, 'subtle')).toBe(true);
+    expect(interludeShowsClock(key, isDrawable, 'normal')).toBe(foot);
+    expect(interludeShowsClock(key, isDrawable, 'bold')).toBe(foot);
+  }
 });
 
 test('bold’s gain answers more, but never past the full reach the budgets assume', () => {

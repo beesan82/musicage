@@ -109,12 +109,26 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     expect(entries.map(([key]) => key).sort()).toEqual(
       ['bars', 'bars-bold', 'fog', 'landscape', 'lantern', 'moire', 'moonpath', 'rain', 'ring', 'ripple', 'shadow', 'snow', 'squeeze', 'stipple', 'strings', 'suminagashi', 'tatewaku', 'wave'],
     );
-    for (const [, renderer] of entries) {
-      const light = lightBudgetOf(renderer!.budget, width, height);
-      expect(light.steady255).toBeLessThanOrEqual(STEADY_LIGHT_MAX_255);
-      expect(light.flash255).toBeLessThanOrEqual(FLASH_LIGHT_MAX_255);
-      expect(light.flashFraction).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
-      expect(light.ok).toBe(true);
+    for (const [key, renderer] of entries) {
+      // The picture as it is, and the larger one of the setting's `bold`.
+      for (const budget of [renderer!.budget, renderer!.boldBudget]) {
+        const light = lightBudgetOf(budget, width, height);
+        expect(light.steady255).toBeLessThanOrEqual(STEADY_LIGHT_MAX_255);
+        expect(light.flash255).toBeLessThanOrEqual(FLASH_LIGHT_MAX_255);
+        expect(light.flashFraction).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
+        expect({ key, ok: light.ok }).toEqual({ key, ok: true });
+      }
+    }
+  });
+
+  test.each(SCREENS)('the patterns held to +2/255 keep it in all four pictures, flash included, on $name', ({ width, height }) => {
+    for (const key of ['moire', 'suminagashi', 'snow', 'moonpath', 'shadow', 'lantern', 'strings'] as const) {
+      const { budget, plateBudget, boldBudget, boldPlateBudget } = PATTERN_RENDERERS[key]!;
+      for (const worst of [budget, plateBudget, boldBudget, boldPlateBudget]) {
+        const light = lightBudgetOf(worst, width, height);
+        expect(light.steady255).toBeGreaterThan(0);
+        expect(light.steady255 + light.flash255).toBeLessThanOrEqual(2);
+      }
     }
   });
 
@@ -127,6 +141,9 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     for (const [, renderer] of Object.entries(PATTERN_RENDERERS)) {
       // The nameplate lights the same elements only (§9.6).
       expect(renderer!.plateBudget.flashArea > 0).toBe(renderer!.budget.flashArea > 0);
+      // So does `bold`, on every stage.
+      expect(renderer!.boldBudget.flashArea > 0).toBe(renderer!.budget.flashArea > 0);
+      expect(renderer!.boldPlateBudget.flashArea > 0).toBe(renderer!.budget.flashArea > 0);
     }
   });
 
@@ -178,9 +195,11 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     expect(light.steady255).toBeLessThanOrEqual(2);
     expect(light.flashFraction).toBe(0);
     expect(light.flash255).toBe(0);
-    const { maxOpacity, maxRadius } = lanternLook(presence);
-    expect(maxOpacity).toBeLessThanOrEqual(presence === 'plate' ? PLATE_BACK_OPACITY_MAX : BACK_OPACITY_MAX);
-    expect(Math.PI * maxRadius ** 2 / (375 * 667)).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
+    for (const bold of [false, true]) {
+      const { maxOpacity, maxRadius } = lanternLook(presence, bold);
+      expect(maxOpacity).toBeLessThanOrEqual(presence === 'plate' ? PLATE_BACK_OPACITY_MAX : BACK_OPACITY_MAX);
+      expect(Math.PI * maxRadius ** 2 / (375 * 667)).toBeLessThanOrEqual(FLASH_AREA_MAX_FRACTION);
+    }
   });
 
   test('`bars` never flashes; `bars-bold` flashes only its low-side ticks, a sliver of the screen', () => {

@@ -6,13 +6,13 @@ import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 import { bandTarget } from '../follow';
 import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
-import { rainBirth, rainLook, rainPoint, rainShape } from './rain';
-import { RIPPLE_FIELDS, RIPPLE_MAX_RINGS, rippleFrame } from './ripple';
+import { rainBirth, rainLook, rainPoint, rainShape, rainSlots } from './rain';
+import { RIPPLE_FIELDS, rippleFrame } from './ripple';
 
 export function RainPattern({
-  area, songSeed, state, ink, accent, link, reducedMotion, beat, gain, presence, testIDPrefix,
+  area, songSeed, state, ink, accent, link, reducedMotion, beat, gain, presence, bold = false, testIDPrefix,
 }: PatternRendererProps) {
-  const look = rainLook(presence);
+  const look = rainLook(presence, bold);
   const { clock, rings, onsetSeenAtMs, lastKickAtMs, kimeSeenAtMs, nextIndex } = state.rain;
   const { silence, energy, low, lastOnsetAtMs } = beat;
   const reach = link?.reach;
@@ -35,12 +35,14 @@ export function RainPattern({
     if (frame.kick) {
       lastKickAtMs.value = frame.lastKickAtMs;
       const reading = bandTarget(energy.value, quiet, gain) * (reach?.value ?? 1);
-      const birth = rainBirth(rings.value, frame.clock, songSeed, nextIndex.value, reading, { left, right, top, bottom });
+      const birth = rainBirth(
+        rings.value, frame.clock, songSeed, nextIndex.value, reading, { left, right, top, bottom }, bold,
+      );
       rings.value = birth.rings;
       nextIndex.value = birth.nextIndex;
     }
   }, [clock, rings, onsetSeenAtMs, lastKickAtMs, lastOnsetAtMs, low, silence, gain, kime,
-    kimeSeenAtMs, time, energy, reach, songSeed, nextIndex, left, right, top, bottom]);
+    kimeSeenAtMs, time, energy, reach, songSeed, nextIndex, left, right, top, bottom, bold]);
   const active = !reducedMotion && area !== null;
   const frame = useFrameCallback(onFrame, active);
   useEffect(() => { frame.setActive(active); }, [frame, active]);
@@ -52,8 +54,8 @@ export function RainPattern({
         const point = rainPoint(songSeed, i, area);
         return <Circle key={i} cx={point.x} cy={point.y} r={r} style="stroke"
           strokeWidth={look.stroke} color={ink} opacity={look.opacity} {...({ testID: `viz-${testIDPrefix}-rain-still-${i}` } as object)} />;
-      }) : Array.from({ length: RIPPLE_MAX_RINGS }, (_, slot) => (
-        <RainSlot key={slot} slot={slot} rings={rings} clock={clock} ink={ink} accent={accent} {...look} />
+      }) : Array.from({ length: rainSlots(bold) }, (_, slot) => (
+        <RainSlot key={slot} slot={slot} rings={rings} clock={clock} ink={ink} accent={accent} bold={bold} {...look} />
       ))}
     </Group>
   );
@@ -63,15 +65,16 @@ type SlotProps = ReturnType<typeof rainLook> & Pick<PatternRendererProps, 'ink' 
   slot: number;
   rings: SharedValue<number[]>;
   clock: SharedValue<number>;
+  bold: boolean;
 };
 
-function RainSlot({ slot, rings, clock, ink, accent, opacity, stroke, dropRadius }: SlotProps) {
+function RainSlot({ slot, rings, clock, ink, accent, bold, opacity, stroke, dropRadius }: SlotProps) {
   const at = slot * RIPPLE_FIELDS;
   const x = useDerivedValue(() => rings.value[at + 1] ?? 0);
   const y = useDerivedValue(() => rings.value[at + 2] ?? 0);
   const shape = useDerivedValue(() => {
     const born = rings.value[at] ?? -1;
-    return rainShape(born < 0 ? -1 : clock.value - born);
+    return rainShape(born < 0 ? -1 : clock.value - born, bold);
   });
   const dropY = useDerivedValue(() => y.value - shape.value.lift);
   const dropInk = useDerivedValue(() => opacity * shape.value.drop);

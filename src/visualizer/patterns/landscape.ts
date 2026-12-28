@@ -107,6 +107,29 @@ export const LANDSCAPE_ROCK_SHAPES: readonly (readonly number[])[] = [
   [-0.5, 0, -0.2, 0.8, 0.1, 0.66, 0.3, 1, 0.5, 0],
 ];
 
+/**
+ * The setting's `bold`: ridges 1.7 × as high, more contours on the ground, and
+ * more and larger rocks, which head farther out so that they still leave by
+ * the side (LANDSCAPE_ROCK_FAR's rule).
+ */
+export const LANDSCAPE_BOLD_CONTOURS = 10;
+export const LANDSCAPE_BOLD_RIDGE_HEIGHTS = [0.19, 0.14, 0.085] as const;
+export const LANDSCAPE_BOLD_ROCK_SLOTS = 5;
+export const LANDSCAPE_BOLD_ROCK_SIZE_MAX = 72;
+export const LANDSCAPE_BOLD_ROCK_FAR = 0.63;
+
+/** The contours on the ground at once. */
+export function landscapeContours(bold?: boolean): number {
+  'worklet';
+  return bold === true ? LANDSCAPE_BOLD_CONTOURS : LANDSCAPE_CONTOURS;
+}
+
+/** The rocks on the ground at once at most. */
+export function landscapeRockSlots(bold?: boolean): number {
+  'worklet';
+  return bold === true ? LANDSCAPE_BOLD_ROCK_SLOTS : LANDSCAPE_ROCK_SLOTS;
+}
+
 /** How the land is drawn at a presence: the lines' width and their opacities. */
 export interface LandscapeLook {
   stroke: number;
@@ -254,9 +277,9 @@ export function landscapeHorizonY(area: Area): number {
 }
 
 /** Contour `n`'s depth at `travel`: 0 at the horizon … 1 at the foot (it is born again at 0). */
-export function landscapeContourDepth(travel: number, n: number): number {
+export function landscapeContourDepth(travel: number, n: number, bold?: boolean): number {
   'worklet';
-  const t = (Number.isFinite(travel) ? travel : 0) + n / LANDSCAPE_CONTOURS;
+  const t = (Number.isFinite(travel) ? travel : 0) + n / landscapeContours(bold);
   const f = t - Math.floor(t);
   return f < 0 ? 0 : f >= 1 ? 0 : f;
 }
@@ -352,14 +375,15 @@ export function landscapeRidgeProfile(layer: number, at: number): number {
 }
 
 /** Ridge `layer`'s y at screen `x` when the land has run `travel`: over the horizon by its profile. */
-export function landscapeRidgeY(layer: number, x: number, travel: number, area: Area): number {
+export function landscapeRidgeY(layer: number, x: number, travel: number, area: Area, bold?: boolean): number {
   'worklet';
+  const heights = bold === true ? LANDSCAPE_BOLD_RIDGE_HEIGHTS : LANDSCAPE_RIDGE_HEIGHTS;
   const width = area.right - area.left;
   const yH = landscapeHorizonY(area);
   const wavelength = (LANDSCAPE_RIDGE_WAVELENGTHS[layer] ?? 1) * width;
   if (!(wavelength > 0)) return yH;
   const at = (x - area.left - landscapeRidgeOffset(travel, layer, width)) / wavelength;
-  const rise = (area.bottom - area.top) * (LANDSCAPE_RIDGE_HEIGHTS[layer] ?? 0) * landscapeRidgeProfile(layer, at);
+  const rise = (area.bottom - area.top) * (heights[layer] ?? 0) * landscapeRidgeProfile(layer, at);
   return yH - rise;
 }
 
@@ -369,7 +393,12 @@ export function landscapeRidgeY(layer: number, x: number, travel: number, area: 
  * drawn only when both its ends stand over every nearer layer's outline, so
  * the far mountains go behind the near hills without anything being filled.
  */
-export function landscapeRidgePoints(layer: number, travel: number, area: Area): { x: number; y: number }[] {
+export function landscapeRidgePoints(
+  layer: number,
+  travel: number,
+  area: Area,
+  bold?: boolean,
+): { x: number; y: number }[] {
   'worklet';
   const points: { x: number; y: number }[] = [];
   const width = area.right - area.left;
@@ -378,10 +407,10 @@ export function landscapeRidgePoints(layer: number, travel: number, area: Area):
   let pSeen = false;
   for (let s = 0; s <= LANDSCAPE_RIDGE_SAMPLES; s += 1) {
     const x = area.left + (width * s) / LANDSCAPE_RIDGE_SAMPLES;
-    const y = landscapeRidgeY(layer, x, travel, area);
+    const y = landscapeRidgeY(layer, x, travel, area, bold);
     let seen = true;
     for (let near = layer + 1; near < LANDSCAPE_RIDGE_LAYERS; near += 1) {
-      if (!(y < landscapeRidgeY(near, x, travel, area))) {
+      if (!(y < landscapeRidgeY(near, x, travel, area, bold))) {
         seen = false;
         break;
       }
@@ -417,20 +446,23 @@ export interface LandscapeRock {
  * middle of the horizon, grows and moves outward by the ground's perspective,
  * and is gone once it is past the side of the area.
  */
-export function landscapeRock(slot: number, travel: number, area: Area): LandscapeRock {
+export function landscapeRock(slot: number, travel: number, area: Area, bold?: boolean): LandscapeRock {
   'worklet';
-  const run = (Number.isFinite(travel) ? travel : 0) + slot / LANDSCAPE_ROCK_SLOTS;
+  const slots = landscapeRockSlots(bold);
+  const largest = bold === true ? LANDSCAPE_BOLD_ROCK_SIZE_MAX : LANDSCAPE_ROCK_SIZE_MAX;
+  const farthest = bold === true ? LANDSCAPE_BOLD_ROCK_FAR : LANDSCAPE_ROCK_FAR;
+  const run = (Number.isFinite(travel) ? travel : 0) + slot / slots;
   const pass = Math.floor(run);
   const depth = run - pass;
-  const key = pass * LANDSCAPE_ROCK_SLOTS + slot;
+  const key = pass * slots + slot;
   const width = area.right - area.left;
   const cx = (area.left + area.right) / 2;
   const t = Math.pow(clamp01(depth), LANDSCAPE_PERSPECTIVE);
   const lateral = landscapeHash(key, 23);
   const side = landscapeHash(key, 31) < 0.5 ? -1 : 1;
   const near = LANDSCAPE_ROCK_NEAR + LANDSCAPE_ROCK_NEAR_SPREAD * lateral;
-  const far = LANDSCAPE_ROCK_FAR + LANDSCAPE_ROCK_FAR_SPREAD * lateral;
-  const size = LANDSCAPE_ROCK_SIZE_MIN + (LANDSCAPE_ROCK_SIZE_MAX - LANDSCAPE_ROCK_SIZE_MIN) * t;
+  const far = farthest + LANDSCAPE_ROCK_FAR_SPREAD * lateral;
+  const size = LANDSCAPE_ROCK_SIZE_MIN + (largest - LANDSCAPE_ROCK_SIZE_MIN) * t;
   const x = cx + side * (near + (far - near) * t) * width;
   const y = landscapeDepthY(depth, area);
   const picked = Math.floor(landscapeHash(key, 41) * LANDSCAPE_ROCK_SHAPES.length);
@@ -444,10 +476,15 @@ export function landscapeRock(slot: number, travel: number, area: Area): Landsca
  * shows none. A rock leaving by the side has points past the area's edge; the
  * renderer clips the land to the area.
  */
-export function landscapeRockPoints(slot: number, travel: number, area: Area): { x: number; y: number }[] {
+export function landscapeRockPoints(
+  slot: number,
+  travel: number,
+  area: Area,
+  bold?: boolean,
+): { x: number; y: number }[] {
   'worklet';
   const points: { x: number; y: number }[] = [];
-  const rock = landscapeRock(slot, travel, area);
+  const rock = landscapeRock(slot, travel, area, bold);
   if (!rock.shown) return points;
   const outline = LANDSCAPE_ROCK_SHAPES[rock.shape] ?? [];
   for (let i = 0; i + 1 < outline.length; i += 2) {
@@ -466,11 +503,12 @@ export function landscapeRockOpacity(
   area: Area,
   opacityMinArg?: number,
   opacityMaxArg?: number,
+  bold?: boolean,
 ): number {
   'worklet';
   const opacityMin = opacityMinArg ?? LANDSCAPE_CONTOUR_OPACITY_MIN;
   const opacityMax = opacityMaxArg ?? LANDSCAPE_CONTOUR_OPACITY_MAX;
-  const rock = landscapeRock(slot, travel, area);
+  const rock = landscapeRock(slot, travel, area, bold);
   if (!rock.shown) return 0;
   return opacityMin + (opacityMax - opacityMin) * clamp01(rock.depth);
 }
@@ -481,7 +519,7 @@ export function landscapeRockOpacity(
  * by how it is built, not by "everything at the cap":
  * - the horizon, and every ray at the longest a ray can be;
  * - the contours: they are evenly spaced in depth, so the k-th from the
- *   horizon is never deeper than k / LANDSCAPE_CONTOURS, and a contour's
+ *   horizon is never deeper than k / their number, and a contour's
  *   width × opacity only grows with depth;
  * - the ridges: a layer's outline cannot be steeper than its profile's
  *   steepest ease (1.5 × its swing per cell), nothing hidden;
@@ -492,20 +530,25 @@ export function landscapeBudget(
   width: number = 430,
   height: number = 932,
   presence: VisualizerPresence = 'standard',
+  bold: boolean = false,
 ): VisualizerBudget {
   const look = landscapeLook(presence);
+  const contourCount = landscapeContours(bold);
+  const heights = bold ? LANDSCAPE_BOLD_RIDGE_HEIGHTS : LANDSCAPE_RIDGE_HEIGHTS;
+  const slots = landscapeRockSlots(bold);
+  const largest = bold ? LANDSCAPE_BOLD_ROCK_SIZE_MAX : LANDSCAPE_ROCK_SIZE_MAX;
   const area: Area = { left: 0, right: width, top: 0, bottom: height };
   const horizon = width * look.stroke * look.horizonOpacity;
   const ray = Math.hypot((LANDSCAPE_FAN * width) / 2, height * LANDSCAPE_HORIZON);
   const rays = LANDSCAPE_RAYS * ray * look.stroke * look.rayOpacity;
   let contours = 0;
-  for (let k = 1; k <= LANDSCAPE_CONTOURS; k += 1) {
-    const c = landscapeContour(k / LANDSCAPE_CONTOURS, area, look.stroke, look.contourOpacityMin, look.contourOpacityMax);
+  for (let k = 1; k <= contourCount; k += 1) {
+    const c = landscapeContour(k / contourCount, area, look.stroke, look.contourOpacityMin, look.contourOpacityMax);
     contours += c.width * look.stroke * c.opacity;
   }
   let ridges = 0;
   for (let layer = 0; layer < LANDSCAPE_RIDGE_LAYERS; layer += 1) {
-    const swing = (1 - LANDSCAPE_RIDGE_FLOOR) * (LANDSCAPE_RIDGE_HEIGHTS[layer] ?? 0) * height;
+    const swing = (1 - LANDSCAPE_RIDGE_FLOOR) * (heights[layer] ?? 0) * height;
     const cell = (LANDSCAPE_RIDGE_WAVELENGTHS[layer] ?? 1) * width;
     const steepest = cell > 0 ? (1.5 * swing) / cell : 0;
     ridges += width * Math.hypot(1, steepest) * look.stroke * (look.ridgeOpacities[layer] ?? 0);
@@ -519,11 +562,11 @@ export function landscapeBudget(
     if (length > outline) outline = length;
   }
   let rocks = 0;
-  for (let k = 1; k <= LANDSCAPE_ROCK_SLOTS; k += 1) {
-    const depth = k / LANDSCAPE_ROCK_SLOTS;
+  for (let k = 1; k <= slots; k += 1) {
+    const depth = k / slots;
     const size =
       LANDSCAPE_ROCK_SIZE_MIN +
-      (LANDSCAPE_ROCK_SIZE_MAX - LANDSCAPE_ROCK_SIZE_MIN) * Math.pow(depth, LANDSCAPE_PERSPECTIVE);
+      (largest - LANDSCAPE_ROCK_SIZE_MIN) * Math.pow(depth, LANDSCAPE_PERSPECTIVE);
     const opacity = look.contourOpacityMin + (look.contourOpacityMax - look.contourOpacityMin) * depth;
     rocks += outline * size * look.stroke * opacity;
   }

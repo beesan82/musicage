@@ -35,6 +35,13 @@ export interface StageVisualizerProps {
   stage: VisualizerStage;
   /** The song's chosen pattern; null until it is chosen (and on the clock). */
   songPattern: VisualizerKey | null;
+  /**
+   * The owner's choice (null: the draw). When it changes, the back is swapped
+   * in that render: no wait for the next line, no crossfade.
+   */
+  fixedPattern?: VisualizerKey | null;
+  /** Told the pattern on stage, each time it changes; null when the visualizer goes. */
+  onPatternShown?: (key: VisualizerKey | null) => void;
   row: { x: number; width: number; baseline: number };
   area: PrintArea | null;
   /** The line on stage's bounds (the synced stage only): a back pattern keeps clear of them. */
@@ -69,7 +76,10 @@ export interface StageVisualizerProps {
   kimeAtMs?: number | null;
   /** When the song's end lets the ties go (link.ts songEndingFromMs), stage clock; null before it. */
   endingFromMs?: number | null;
-  /** The setting "演出の強さ": scales the pattern's opacity and gain, at once. */
+  /**
+   * The setting "演出の強さ", followed at once: the pattern's opacity and gain,
+   * its larger picture (`bold`), and no back pattern at all (`subtle`).
+   */
   intensity?: Intensity;
 }
 
@@ -93,9 +103,10 @@ interface Shown {
  * When the song's pattern arrives while a stage is up (it is chosen 8 s or
  * more into the song), the pattern on show hands over to it once, by a
  * PATTERN_CROSSFADE_MS crossfade on the UI thread; under reduced motion it is
- * swapped at once. So is a back pattern replaced by another choice in the
- * settings. A change of the stage kind swaps at once too (the stages'
- * own hand-over, as before build 15b), never by a crossfade.
+ * swapped at once. So is any pattern when the owner makes another choice in
+ * the background strip (`fixedPattern`), also in the middle of a line. A
+ * change of the stage kind swaps at once too (the stages' own hand-over, as
+ * before build 15b), never by a crossfade.
  *
  * A back pattern behind the synced line is drawn inside LineCutout, which
  * keeps it clear of the line (E3 + M3, or E2 + M1, decision 6). The cut-out
@@ -111,6 +122,8 @@ export function StageVisualizer({
   songSeed,
   stage,
   songPattern,
+  fixedPattern = null,
+  onPatternShown,
   row,
   area,
   lineBounds,
@@ -132,7 +145,11 @@ export function StageVisualizer({
 }: StageVisualizerProps) {
   // The song's pattern takes the stage on a line change (link.ts, 15d-3): one
   // that arrives while a line is on the synced stage is held back until the
-  // next line (or HANDOVER_WAIT_MAX_MS), then hands over as before.
+  // next line (or HANDOVER_WAIT_MAX_MS), then hands over as before. The
+  // owner's own pick is not held back: they are watching the stage for it.
+  const choiceRef = useRef<VisualizerKey | null>(fixedPattern);
+  const picked = choiceRef.current !== fixedPattern;
+  choiceRef.current = fixedPattern;
   const appliedRef = useRef<VisualizerKey | null>(songPattern);
   const pendingRef = useRef<(PendingHandover & { key: VisualizerKey | null }) | null>(null);
   if (songPattern !== appliedRef.current) {
@@ -142,7 +159,7 @@ export function StageVisualizer({
       pending = { key: songPattern, lineKey, sinceMs: now };
       pendingRef.current = pending;
     }
-    if (songPattern === null || handoverDue(stage, lineKey, pending, now)) {
+    if (picked || songPattern === null || handoverDue(stage, lineKey, pending, now)) {
       appliedRef.current = songPattern;
       pendingRef.current = null;
     }
@@ -157,16 +174,26 @@ export function StageVisualizer({
   const leavingRef = useRef<{ key: VisualizerKey; atMs: number } | null>(null);
   if (shownRef.current.key !== plan.key) {
     const previous = shownRef.current.key;
-    // Only a foot pattern fades out: the outgoing pattern is drawn without the
-    // cut-out and the synced stage's dimming, so a back pattern replaced
-    // mid-song (another choice in the settings) would run over the line.
+    // A pick is answered at once. Otherwise only a foot pattern fades out: the
+    // outgoing pattern is drawn without the cut-out and the synced stage's
+    // dimming, so a back pattern replaced mid-song would run over the line.
     const fade =
-      !reducedMotion && stageRef.current === stage && VISUALIZER_PLACE[previous] === 'foot';
+      !picked && !reducedMotion && stageRef.current === stage && VISUALIZER_PLACE[previous] === 'foot';
     const now = performance.now();
     leavingRef.current = fade ? { key: previous, atMs: now } : null;
     shownRef.current = { key: plan.key, sinceMs: fade ? now : null };
   }
   stageRef.current = stage;
+  const shownKey = plan.key;
+  useEffect(() => {
+    onPatternShown?.(shownKey);
+  }, [onPatternShown, shownKey]);
+  useEffect(
+    () => () => {
+      onPatternShown?.(null);
+    },
+    [onPatternShown],
+  );
   const leaving = leavingRef.current;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const leavingAtMs = leaving?.atMs ?? null;
@@ -258,6 +285,7 @@ export function StageVisualizer({
     // The nameplate's stronger look (§9.6). The outgoing pattern of a
     // crossfade is on the same stage, so it has the same presence.
     presence: plan.presence,
+    bold: plan.bold,
   };
   const Shown = rendererFor(plan.key).Component;
   const Leaving = leaving !== null ? rendererFor(leaving.key).Component : null;

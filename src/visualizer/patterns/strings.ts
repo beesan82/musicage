@@ -31,6 +31,14 @@ export const STRINGS_BEAT_AMP = 1;
 export const STRINGS_BEAT_LIFE_MS = 700;
 /** The plucked string's swing, px. */
 export const STRINGS_PLUCK_AMP = 4;
+/**
+ * The setting's `bold`: more strings, each swinging twice as far. The first and
+ * the last keep STRINGS_BOLD_INSET more off the edges, for their swing.
+ */
+export const STRINGS_BOLD_COUNT = 19;
+export const STRINGS_BOLD_BEAT_AMP = 2;
+export const STRINGS_BOLD_PLUCK_AMP = 8;
+const STRINGS_BOLD_INSET = 8;
 /** How long a pluck lasts (the node's run from end to end), ms. */
 export const STRINGS_PLUCK_LIFE_MS = 780;
 /** The amber turns back to ink over the end of a pluck, ms. */
@@ -57,26 +65,35 @@ function unit(seed: number, index: number): number {
   return ((v ^ (v >>> 16)) >>> 0) / 0x1_0000_0000;
 }
 
+/** How many strings are stretched. */
+export function stringsCount(bold?: boolean): number {
+  'worklet';
+  return bold === true ? STRINGS_BOLD_COUNT : STRINGS_COUNT;
+}
+
 /** Where the strings lie: top to bottom, half a gap clear of the edges but for the seed's small jitter. */
-export function stringsGeometry(seed: number, area: Area) {
+export function stringsGeometry(seed: number, area: Area, bold: boolean = false) {
   const width = Math.min(STRINGS_MAX_WIDTH, area.right - area.left);
-  const gap = (area.bottom - area.top) / STRINGS_COUNT;
+  const count = stringsCount(bold);
+  const inset = bold ? STRINGS_BOLD_INSET : 0;
+  const gap = (area.bottom - area.top - 2 * inset) / count;
   return {
     x: (area.left + area.right - width) / 2,
     width,
     ys: Array.from(
-      { length: STRINGS_COUNT },
-      (_, i) => area.top + gap * (i + 0.5 + STRINGS_JITTER * (2 * unit(seed, i) - 1)),
+      { length: count },
+      (_, i) => area.top + inset + gap * (i + 0.5 + STRINGS_JITTER * (2 * unit(seed, i) - 1)),
     ),
   };
 }
 
 /** The string pluck number `index` sounds: the seed's choice, never the one before (`previous`, −1 for none). */
-export function stringsPick(seed: number, index: number, previous: number): number {
+export function stringsPick(seed: number, index: number, previous: number, bold?: boolean): number {
   'worklet';
-  const u = unit(seed, STRINGS_COUNT + index);
-  if (!(previous >= 0)) return Math.floor(u * STRINGS_COUNT);
-  return (previous + 1 + Math.floor(u * (STRINGS_COUNT - 1))) % STRINGS_COUNT;
+  const count = stringsCount(bold);
+  const u = unit(seed, count + index);
+  if (!(previous >= 0)) return Math.floor(u * count);
+  return (previous + 1 + Math.floor(u * (count - 1))) % count;
 }
 
 /** A damped swing `ageMs` after it was set off, −1..1: from rest at 0 to exactly 0 at `lifeMs`. */
@@ -157,6 +174,7 @@ export function stringsFrame(
   seed: number,
   input: StringsInput,
   dtMs: number,
+  bold?: boolean,
 ): StringsValues & { settled: boolean } {
   'worklet';
   // Spelled out: an object spread may compile to a helper the UI runtime lacks.
@@ -206,7 +224,7 @@ export function stringsFrame(
   }
   if (pluckOnset > 0) {
     next.pluckAtMs = next.clock;
-    next.pluckString = stringsPick(seed, from.pluckCount, from.pluckString);
+    next.pluckString = stringsPick(seed, from.pluckCount, from.pluckString, bold);
     next.pluckCount = from.pluckCount + 1;
     next.pluckReach = reach;
     next.pluckOnsetAtMs = pluckOnset;
@@ -224,12 +242,15 @@ export function stringsAmplitude(
   pluckAtMs: number,
   pluckString: number,
   pluckReach: number,
+  bold?: boolean,
 ): number {
   'worklet';
-  const tremble = beatAtMs < 0 ? 0 : STRINGS_BEAT_AMP * strength * stringsSwing(clock - beatAtMs, STRINGS_BEAT_LIFE_MS);
+  const beatAmp = bold === true ? STRINGS_BOLD_BEAT_AMP : STRINGS_BEAT_AMP;
+  const pluckAmp = bold === true ? STRINGS_BOLD_PLUCK_AMP : STRINGS_PLUCK_AMP;
+  const tremble = beatAtMs < 0 ? 0 : beatAmp * strength * stringsSwing(clock - beatAtMs, STRINGS_BEAT_LIFE_MS);
   const pluck = index !== pluckString || pluckAtMs < 0
     ? 0
-    : STRINGS_PLUCK_AMP * pluckReach * stringsSwing(clock - pluckAtMs, STRINGS_PLUCK_LIFE_MS);
+    : pluckAmp * pluckReach * stringsSwing(clock - pluckAtMs, STRINGS_PLUCK_LIFE_MS);
   return (index % 2 === 0 ? tremble : -tremble) + pluck;
 }
 
@@ -265,7 +286,11 @@ export function stringsNodeAt(ageMs: number, pluckCount: number): number {
   return pluckCount % 2 === 1 ? run : 1 - run;
 }
 
-export function stringsLook(presence?: VisualizerPresence) {
+export function stringsLook(presence?: VisualizerPresence, bold?: boolean) {
+  // Nineteen strings at the nameplate's own stroke would pass +2/255: finer and fainter there.
+  if (bold === true && presence === 'plate') {
+    return { stroke: 1.25, opacity: 0.185, peak: 0.55, node: 3, nodeOpacity: 0.6 };
+  }
   return presence === 'plate'
     ? { stroke: 1.5, opacity: 0.225, peak: 0.55, node: 3, nodeOpacity: 0.6 }
     : { stroke: 1, opacity: 0.22, peak: BACK_OPACITY_MAX, node: 2.5, nodeOpacity: BACK_OPACITY_MAX };
@@ -277,12 +302,13 @@ export function stringsLook(presence?: VisualizerPresence) {
  * into a half sine of height a over a width w is longer by at most
  * (πa)² / 4w.
  */
-export function stringsBudget(presence?: VisualizerPresence): VisualizerBudget {
-  const { stroke, opacity, peak, node, nodeOpacity } = stringsLook(presence);
-  const swing = Math.PI * (STRINGS_PLUCK_AMP + STRINGS_BEAT_AMP) * REACH_MAX;
+export function stringsBudget(presence?: VisualizerPresence, bold?: boolean): VisualizerBudget {
+  const { stroke, opacity, peak, node, nodeOpacity } = stringsLook(presence, bold);
+  const amp = bold === true ? STRINGS_BOLD_PLUCK_AMP + STRINGS_BOLD_BEAT_AMP : STRINGS_PLUCK_AMP + STRINGS_BEAT_AMP;
+  const swing = Math.PI * amp * REACH_MAX;
   const area = (STRINGS_MAX_WIDTH + swing ** 2 / (4 * STRINGS_MAX_WIDTH)) * stroke;
   return {
-    steadyInk: STRINGS_COUNT * area * opacity + Math.PI * node ** 2 * nodeOpacity,
+    steadyInk: stringsCount(bold) * area * opacity + Math.PI * node ** 2 * nodeOpacity,
     flashArea: area,
     flashInk: area * (peak - opacity),
   };

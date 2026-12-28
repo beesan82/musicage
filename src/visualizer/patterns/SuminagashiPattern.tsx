@@ -9,8 +9,9 @@ import { suminagashiDrift, suminagashiGeometry, suminagashiLook } from './sumina
 
 type Field = ReturnType<typeof suminagashiGeometry>[number];
 
-function InkField({ field, clock, ink, look, id }: {
+function InkField({ field, clock, ink, look, bold, id }: {
   field: Field;
+  bold: boolean;
   clock: SharedValue<number> | undefined;
   ink: SharedValue<string>;
   look: ReturnType<typeof suminagashiLook>;
@@ -18,7 +19,7 @@ function InkField({ field, clock, ink, look, id }: {
 }) {
   const { x, y, phase, strands } = field;
   const transform = useDerivedValue(() => {
-    const [translateX, translateY, rotate] = suminagashiDrift(phase, clock?.value);
+    const [translateX, translateY, rotate] = suminagashiDrift(phase, clock?.value, bold);
     return [{ translateX }, { translateY }, { rotate }];
   });
   return (
@@ -40,7 +41,7 @@ function InkField({ field, clock, ink, look, id }: {
 }
 
 export function SuminagashiPattern({
-  area, songSeed, state, beat, ink, presence, reducedMotion, testIDPrefix,
+  area, songSeed, state, beat, ink, presence, bold = false, reducedMotion, testIDPrefix,
 }: PatternRendererProps) {
   const clock = state.suminagashiClock;
   const { silence } = beat;
@@ -60,11 +61,14 @@ export function SuminagashiPattern({
   if (!hasArea) return null;
   const { left, right, top, bottom } = area;
   const id = `viz-${testIDPrefix}-suminagashi`;
-  const look = suminagashiLook(presence);
+  const look = suminagashiLook(presence, bold);
   return (
     <Group clip={{ x: left, y: top, width: right - left, height: bottom - top }} {...({ testID: id } as object)}>
-      {suminagashiGeometry(songSeed, area).map((field, index) => (
-        <InkField key={index} field={field} clock={active ? clock : undefined} ink={ink} look={look} id={`${id}-field-${index}`} />
+      {suminagashiGeometry(songSeed, area, bold).map((field, index) => (
+        <InkField
+          key={index} field={field} bold={bold} clock={active ? clock : undefined} ink={ink} look={look}
+          id={`${id}-field-${index}`}
+        />
       ))}
     </Group>
   );

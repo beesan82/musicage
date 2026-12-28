@@ -142,10 +142,12 @@ const RARE_TRADES_MAX = 3;
 const CONDENSE_LINES = 8;
 /** `subtle` keeps at most this share of the lines `normal` moves strongly. */
 const SUBTLE_STRONG_SHARE = 0.5;
-/** `bold` adds this share of them... */
-const BOLD_ADDED_SHARE = 0.5;
+/** `bold` adds this share of them: as many again (owner, 2026-12-28; half of them before)... */
+const BOLD_ADDED_SHARE = 1;
 /** ...and at least this many, so that a song without a kime line shows it too. */
-const BOLD_ADDED_MIN = 2;
+const BOLD_ADDED_MIN = 4;
+/** `bold`'s xl budget for a song (owner, 2026-12-28), in place of MAX_XL_LINES. */
+export const BOLD_XL_LINES_MAX = 6;
 /** The entrances a whole song may use under `bold`: room for two strong ones more. */
 export const BOLD_SONG_ENTRANCES_MAX = SONG_ENTRANCES_MAX + 2;
 
@@ -861,10 +863,62 @@ function addStrongLines(all: readonly (Line | null)[], result: readonly LineDire
 }
 
 /**
+ * `bold` (owner, 2026-12-28): sets more of the lines that move strongly in xl,
+ * up to BOLD_XL_LINES_MAX in the song, kime lines before the rest. Only a line
+ * short enough for xl, in a plain layout, and never beside another xl line.
+ * Under `replay` a repeated line takes it with every line that copies it, or
+ * not at all.
+ */
+function addXlLines(
+  all: readonly (Line | null)[],
+  result: readonly LineDirection[],
+  seed: string,
+  mode: RepeatMode,
+): void {
+  const shown = all.flatMap((line) => (line === null ? [] : [line]));
+  const directionOf = (line: Line) => result[line.t.index]!;
+  const xlAt = (at: number) => {
+    const line = shown[at];
+    return line !== undefined && directionOf(line).size === 'xl';
+  };
+  const fits = (line: Line) => {
+    const { entrance, hold, layout } = directionOf(line);
+    // `unroll` needs the line in one row, and an xl row holds about five
+    // glyphs; `furin` and `under-grow` are laid out for the size they have.
+    const limit = entrance === 'unroll' ? XL_SHORT_LENGTH : XL_PEAK_LENGTH;
+    return (
+      isStrongLine(directionOf(line)) &&
+      line.t.length <= limit &&
+      (layout === undefined || layout === 'plain') &&
+      hold !== 'furin' &&
+      hold !== 'under-grow'
+    );
+  };
+  const groups = new Map<string, number[]>();
+  shown.forEach((line, at) => {
+    const key = mode === 'replay' && line.t.repeated ? `text:${line.t.text}` : `line:${line.t.index}`;
+    groups.set(key, [...(groups.get(key) ?? []), at]);
+  });
+  const candidates = [...groups.values()].flatMap((group) => {
+    if (group.some((at) => xlAt(at) || !fits(shown[at]!))) return [];
+    const { kime, index } = shown[group[0]!]!.t;
+    return [[group, (kime ? 2 : 1) * jitter(`${seed}:${index}:bold:xl`)] as const];
+  });
+  let left = BOLD_XL_LINES_MAX - shown.filter((_, at) => xlAt(at)).length;
+  for (const group of heaviestN(candidates, candidates.length)) {
+    if (group.length > left) continue;
+    if (group.some((at) => xlAt(at - 1) || xlAt(at + 1) || group.includes(at + 1))) continue;
+    for (const at of group) directionOf(shown[at]!).size = 'xl';
+    left -= group.length;
+  }
+}
+
+/**
  * Deterministic fallback direction used when no authored/AI direction exists.
  * The intensity (the setting "演出の強さ") works on the finished `normal`
- * direction and changes entrances and `shake` only: type, placement, colour
- * and everything else are the same at every intensity.
+ * direction: `subtle` changes entrances and `shake` only, `bold` entrances and
+ * the size of the lines it sets in xl. Everything else is the same at every
+ * intensity.
  */
 export function directSongByRules(
   lines: readonly string[],
@@ -1158,7 +1212,10 @@ export function directSongByRules(
   widenRareParts(all, result, seed, mode);
 
   if (intensity === 'subtle') thinStrongLines(all, result, sectionHolds, seed, mode);
-  if (intensity === 'bold') addStrongLines(all, result, song);
+  if (intensity === 'bold') {
+    addStrongLines(all, result, song);
+    addXlLines(all, result, seed, mode);
+  }
 
   // Colour and material come from the family the lyrics point to (visual overhaul spec §3a.3).
   const family = paletteFamilyFor(lines, seed);

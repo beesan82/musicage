@@ -11,8 +11,9 @@ import { parseLrc } from '../../recognition/lrc';
 import type { LyricResult, TimestampedLyricResult, Track } from '../../recognition/types';
 import type { Intensity } from '../../settings/intensity';
 import type { StageSource } from '../../typesetting/LyricStage';
+import { createPatternDeck } from '../../visualizer/patternDeck';
+import type { DeckState, RandomSource } from '../../visualizer/patternDeck';
 import { patternCandidates, PATTERN_TABLE, quantize, WILDCARD_CANDIDATES } from '../../visualizer/selectPattern';
-import type { RandomSource } from '../../visualizer/selectPattern';
 import type { VisualizerKey } from '../../visualizer/patterns';
 import { QUIET_BEAT, useStageSource } from '../useStageSource';
 import type { StageInputs } from '../useStageSource';
@@ -938,12 +939,17 @@ describe('useStageSource', () => {
     // A song without synced lyrics: its nameplate stays on while time passes.
     const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
     const other: LyricResult = { kind: 'lyrics_unavailable', track: { ...track, trackId: 'shazam-2', title: '別の歌' } };
-    const setupWith = (patternRandom: RandomSource) =>
-      renderHook(
-        (props: Props): StageInputs => useStageSource({ earStream: emitter, ...props, patternRandom }),
+    const setupWith = (random: RandomSource) => {
+      const patternDeck = createPatternDeck({ random });
+      return renderHook(
+        (props: Props): StageInputs => useStageSource({ earStream: emitter, ...props, patternDeck }),
         { initialProps: { status: 'listening', playback: playbackOff, result: unavailable } as Props },
       );
-    /** Gives the numbers in turn, over and over: a wildcard below 0.2, then the candidate. */
+    };
+    /**
+     * Gives the numbers in turn, over and over: from a fresh deck one of the
+     * newest patterns below 0.5, else the row, then the card.
+     */
     const numbers = (...values: number[]): RandomSource => {
       let i = 0;
       return () => values[i++ % values.length]!;
@@ -1030,9 +1036,9 @@ describe('useStageSource', () => {
       await emitSound(0, 12_000);
       const reading = hook.result.current.patternReading!;
       expect(reading.key).toBe(patternOf(hook.result.current));
-      // A wildcard: the last of every pattern.
-      expect(reading.key).toBe(WILDCARD_CANDIDATES[WILDCARD_CANDIDATES.length - 1]);
-      expect(reading.wildcard).toBe(true);
+      // The opening deck's newest patterns: the last of them.
+      expect(reading.key).toBe('moonpath');
+      expect(reading.from).toBe('newest');
       expect(reading.fallback).toBe(false);
       // What the frames carried (every level 0.3), as the rules saw it.
       expect(reading.summary.energy).toBeGreaterThan(0);
@@ -1047,14 +1053,52 @@ describe('useStageSource', () => {
         result: song,
         fixedPattern,
       });
-      const setupFixed = (patternRandom: RandomSource, fixedPattern: VisualizerKey) =>
-        renderHook(
-          (props: FixedProps): StageInputs => useStageSource({ earStream: emitter, ...props, patternRandom }),
+      const setupFixed = (
+        random: RandomSource,
+        fixedPattern: VisualizerKey | null,
+        onTake?: (state: DeckState) => void,
+      ) => {
+        const patternDeck = createPatternDeck({ random, onTake });
+        return renderHook(
+          (props: FixedProps): StageInputs => useStageSource({ earStream: emitter, ...props, patternDeck }),
           { initialProps: propsOf(unavailable, fixedPattern) },
         );
+      };
+
+      test('takes no card from the deck; back to auto, the deck goes on where it was', async () => {
+        const onTake = jest.fn();
+        // Always the first card the row has left.
+        const hook = await setupFixed(numbers(0.9, 0), null, onTake);
+        await emitSound(0, 12_000);
+        const first = hook.result.current.patternReading!.key;
+        expect(onTake.mock.calls).toEqual([[{ opening: true, drawn: [first] }]]);
+
+        // Two songs heard to their draw under a fixed pattern: the deck stays.
+        await hook.rerender(propsOf(other, 'snow'));
+        await emitSound(12_000, 12_000);
+        const second = hook.result.current.patternReading!.key;
+        expect(second).not.toBe(first);
+        await hook.rerender(propsOf(unavailable, 'snow'));
+        await emitSound(24_000, 12_000);
+        expect(hook.result.current.patternReading).not.toBeNull();
+        expect(onTake).toHaveBeenCalledTimes(1);
+
+        // Back to auto mid-song: this song's draw is shown at once and takes its card.
+        await hook.rerender(propsOf(unavailable, null));
+        const shown = patternOf(hook.result.current);
+        expect(shown).toBe(hook.result.current.patternReading!.key);
+        expect(onTake).toHaveBeenCalledTimes(2);
+        expect(onTake).toHaveBeenLastCalledWith({ opening: true, drawn: [first, shown] });
+
+        // Fixing and freeing the same song again takes nothing more.
+        await hook.rerender(propsOf(unavailable, 'rain'));
+        await hook.rerender(propsOf(unavailable, null));
+        expect(patternOf(hook.result.current)).toBe(shown);
+        expect(onTake).toHaveBeenCalledTimes(2);
+      });
 
       test('is on stage from the confirmation, before and after the draw, for every song', async () => {
-        // The draw itself is a wildcard for the last pattern, never `snow`.
+        // The draw itself is the last of the newest patterns, never `snow`.
         const hook = await setupFixed(numbers(0, 0.999), 'snow');
         expect(patternOf(hook.result.current)).toBe('snow');
         await emitSound(0, 12_000);
@@ -1075,7 +1119,7 @@ describe('useStageSource', () => {
         expect(patternOf(hook.result.current)).toBe('rain');
         await emitSound(0, 12_000);
         await hook.rerender(propsOf(unavailable, null));
-        expect(patternOf(hook.result.current)).toBe(WILDCARD_CANDIDATES[WILDCARD_CANDIDATES.length - 1]);
+        expect(patternOf(hook.result.current)).toBe('moonpath');
         expect(random).toHaveBeenCalledTimes(2);
       });
     });
@@ -1110,7 +1154,7 @@ describe('useStageSource', () => {
       const last = PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates;
       expect(hook.result.current.patternReading).toMatchObject({
         key: last[last.length - 1],
-        wildcard: false,
+        from: 'row',
         fallback: true,
       });
     });

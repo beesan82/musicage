@@ -339,8 +339,17 @@ export function meterKickFlash(pulse: number, low: number, silence: number): num
 
 export type MeterVariant = 'bars' | 'bars-bold';
 
-/** Rules in a row of `variant`. */
-export function meterRuleCount(variant: MeterVariant): number {
+/**
+ * Rules in the rows under the setting "演出の強さ" at its strongest: half as
+ * many again in `bars`, a third more in `bars-bold`. The band keeps its height,
+ * which the stages' layouts count on.
+ */
+export const METER_LARGE_RULE_COUNT = 36;
+export const METER_BOLD_LARGE_RULE_COUNT = 64;
+
+/** Rules in a row of `variant` (`large`: the setting's strongest picture). */
+export function meterRuleCount(variant: MeterVariant, large: boolean = false): number {
+  if (large) return variant === 'bars-bold' ? METER_BOLD_LARGE_RULE_COUNT : METER_LARGE_RULE_COUNT;
   return variant === 'bars-bold' ? METER_BOLD_RULE_COUNT : METER_RULE_COUNT;
 }
 
@@ -368,20 +377,28 @@ export interface MeterLook {
  * the nameplate (`plate`, design spec §9.6) the band is PLATE_METER_MAX_HEIGHT
  * tall and the ink PLATE_FOOT_OPACITY_MAX; `bars` has rules twice as wide,
  * `bars-bold` keeps its 48 rules at 2 px (48 wider ones would pass the
- * nameplate's light cap on the smallest screen) and gets a taller tick.
+ * nameplate's light cap on the smallest screen) and gets a taller tick. The
+ * `large` rows have more rules under the same cap, so some are thinner: 1.5 px
+ * in `bars-bold`, 3 px in the nameplate's `bars`.
  */
-export function meterLook(variant: MeterVariant, presence: VisualizerPresence = 'standard'): MeterLook {
+export function meterLook(
+  variant: MeterVariant,
+  presence: VisualizerPresence = 'standard',
+  large: boolean = false,
+): MeterLook {
   if (presence !== 'plate') {
     return {
       maxHeight: METER_MAX_HEIGHT,
-      ruleWidth: METER_RULE_WIDTH,
+      ruleWidth: large && variant === 'bars-bold' ? 1.5 : METER_RULE_WIDTH,
       peakHeight: METER_PEAK_HEIGHT,
       opacity: METER_OPACITY,
     };
   }
+  const barsWidth = large ? 3 : PLATE_METER_RULE_WIDTH;
+  const boldWidth = large ? 1.5 : METER_RULE_WIDTH;
   return {
     maxHeight: PLATE_METER_MAX_HEIGHT,
-    ruleWidth: variant === 'bars-bold' ? METER_RULE_WIDTH : PLATE_METER_RULE_WIDTH,
+    ruleWidth: variant === 'bars-bold' ? boldWidth : barsWidth,
     peakHeight: PLATE_METER_PEAK_HEIGHT,
     opacity: PLATE_FOOT_OPACITY_MAX,
   };
@@ -397,9 +414,13 @@ export function footBandHeight(presence: VisualizerPresence = 'standard'): numbe
  * drawn; a kick lights the low side's ticks, accent at the rules' opacity.
  * `bars` never flashes.
  */
-export function meterBudget(variant: MeterVariant, presence: VisualizerPresence = 'standard'): VisualizerBudget {
-  const look = meterLook(variant, presence);
-  const count = meterRuleCount(variant);
+export function meterBudget(
+  variant: MeterVariant,
+  presence: VisualizerPresence = 'standard',
+  large: boolean = false,
+): VisualizerBudget {
+  const look = meterLook(variant, presence, large);
+  const count = meterRuleCount(variant, large);
   const rules = count * look.ruleWidth * look.maxHeight * look.opacity;
   if (variant === 'bars') return { steadyInk: rules, flashArea: 0, flashInk: 0 };
   const tick = meterPeakWidth(look.ruleWidth) * look.peakHeight;

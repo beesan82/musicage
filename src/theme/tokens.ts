@@ -7,11 +7,11 @@
 export const SPACE = {
   /** Inside one item: a name and its mark, lines of a readout. */
   xxs: 4,
-  /** Between things of one group: a title and its body, neighbouring buttons. Above the wordmark. */
+  /** Between things of one group: a title and its body, neighbouring buttons. Above the wordmark; between and below the stage's controls. */
   xs: 8,
   /** Inside a button's sides. */
   sm: 12,
-  /** The sheet's side margins; its heading, body and close button. Between and below the stage's controls. */
+  /** The sheet's side margins; its heading, body and close button. */
   md: 16,
   /** Between sections; the sheet's head; the sides of the wordmark row and the controls. */
   lg: 24,

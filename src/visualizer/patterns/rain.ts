@@ -9,6 +9,18 @@ type Area = { left: number; top: number; right: number; bottom: number };
 const FALL_MS = 120;
 const FALL_HEIGHT = 18;
 const DROP_RADIUS = 2;
+// The setting's `bold`: a harder rain. More drops at once and on every beat,
+// larger, falling from higher, with wider and thicker rings.
+export const RAIN_BOLD_SLOTS = 6;
+export const RAIN_BOLD_SPEED = 95;
+const BOLD_FALL_HEIGHT = 36;
+const BOLD_DROP_RADIUS = 3.2;
+
+/** The most drops out at once. */
+export function rainSlots(bold?: boolean): number {
+  'worklet';
+  return bold === true ? RAIN_BOLD_SLOTS : RIPPLE_MAX_RINGS;
+}
 
 // Avalanche adjacent drop indices before mapping them to independent coordinates.
 export function scatter(seed: number, index: number): number {
@@ -27,40 +39,50 @@ export function rainPoint(seed: number, index: number, area: Area) {
   };
 }
 
-export function rainBirth(rings: number[], now: number, seed: number, index: number, reading: number, area: Area) {
+export function rainBirth(
+  rings: number[], now: number, seed: number, index: number, reading: number, area: Area, bold?: boolean,
+) {
   'worklet';
-  const count = 1 + Math.min(2, Math.floor(3 * clamp01(reading)));
+  const least = bold === true ? 2 : 1;
+  const speed = bold === true ? RAIN_BOLD_SPEED : RIPPLE_SPEED_MIN;
+  const count = least + Math.min(2, Math.floor(3 * clamp01(reading)));
   for (let i = 0; i < count; i++) {
     const point = rainPoint(seed, index + i, area);
-    rings = rippleBirth(rings, now, point.x, point.y, RIPPLE_SPEED_MIN);
+    rings = rippleBirth(rings, now, point.x, point.y, speed, rainSlots(bold));
   }
   return { rings, nextIndex: index + count };
 }
 
-export function rainShape(age: number) {
+export function rainShape(age: number, bold?: boolean) {
   'worklet';
+  const height = bold === true ? BOLD_FALL_HEIGHT : FALL_HEIGHT;
+  const speed = bold === true ? RAIN_BOLD_SPEED : RIPPLE_SPEED_MIN;
   const falling = age >= 0 && age < FALL_MS;
   const landed = age >= FALL_MS && age < RIPPLE_LIFE_MS;
   return {
-    lift: falling ? FALL_HEIGHT * (1 - age / FALL_MS) : 0,
+    lift: falling ? height * (1 - age / FALL_MS) : 0,
     drop: falling ? flashAt(age) : 0,
-    radius: rippleRadius(age - FALL_MS, RIPPLE_SPEED_MIN),
+    radius: rippleRadius(age - FALL_MS, speed),
     ring: landed ? rippleOpacity(age, 1) : 0,
   };
 }
 
-export function rainLook(presence?: VisualizerPresence) {
+export function rainLook(presence?: VisualizerPresence, bold?: boolean) {
   const look = rippleLook(presence);
+  if (bold === true) {
+    return { stroke: look.stroke * 1.5, opacity: look.opacity / RAIN_BOLD_SLOTS, dropRadius: BOLD_DROP_RADIUS };
+  }
   return { stroke: look.stroke, opacity: look.opacity / RIPPLE_MAX_RINGS, dropRadius: DROP_RADIUS };
 }
 
-export function rainBudget(presence?: VisualizerPresence) {
-  const look = rainLook(presence);
+export function rainBudget(presence?: VisualizerPresence, bold?: boolean) {
+  const look = rainLook(presence, bold);
+  const slots = rainSlots(bold);
   // Bound every slot at the largest radius and full opacity simultaneously.
-  const circumference = 2 * Math.PI * rainShape(RIPPLE_LIFE_MS).radius;
-  const flashArea = RIPPLE_MAX_RINGS * Math.PI * DROP_RADIUS ** 2;
+  const circumference = 2 * Math.PI * rainShape(RIPPLE_LIFE_MS, bold).radius;
+  const flashArea = slots * Math.PI * look.dropRadius ** 2;
   return {
-    steadyInk: RIPPLE_MAX_RINGS * circumference * look.stroke * look.opacity,
+    steadyInk: slots * circumference * look.stroke * look.opacity,
     flashArea,
     flashInk: flashArea * look.opacity,
   };

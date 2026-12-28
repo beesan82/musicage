@@ -15,7 +15,7 @@ import {
 } from './lantern';
 
 export function LanternPattern({
-  area, songSeed, state, beat, reducedMotion, gain, presence, testIDPrefix,
+  area, songSeed, state, beat, reducedMotion, gain, presence, bold, testIDPrefix,
 }: PatternRendererProps) {
   const { clock, envelope } = state.lantern;
   const { energy, pulse, confidence, silence } = beat;
@@ -38,7 +38,7 @@ export function LanternPattern({
   const frame = useFrameCallback(onFrame, active);
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
-  const { minRadius, maxRadius, maxOpacity } = lanternLook(presence);
+  const { minRadius, maxRadius, maxOpacity } = lanternLook(presence, bold);
   const light = useDerivedValue(() =>
     reducedMotion ? LANTERN_REST_LIGHT : lanternLight(songSeed, clock.value, envelope.value),
   );

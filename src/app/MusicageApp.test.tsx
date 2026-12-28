@@ -34,6 +34,8 @@ import { MusicageApp } from './MusicageApp';
 jest.mock('../audio/useEar', () => ({ useEar: jest.fn() }));
 jest.mock('../recognition/useEarRecognition', () => ({ useEarRecognition: jest.fn() }));
 jest.mock('../settings/useSettings', () => ({ useSettings: jest.fn() }));
+// No stored deck: the stage source keeps one of its own.
+jest.mock('../settings/usePatternDeck', () => ({ usePatternDeck: () => undefined }));
 
 // The dev frame-rate probe really runs under jest (requestAnimationFrame
 // fires every ~10 ms) and after one second it appends " · <fps>" to the
@@ -405,9 +407,112 @@ describe('MusicageApp', () => {
     expect(lastStageProps().source).toMatchObject({ kind: 'unsynced', pattern: 'snow' });
 
     await showControls(screen);
-    await fireEvent.press(screen.getByRole('button', { name: '設定' }));
-    await fireEvent.press(screen.getByTestId('pattern-option-auto'));
+    await fireEvent.press(screen.getByTestId('background-option-auto'));
     expect(settings.update).toHaveBeenCalledWith({ pattern: 'auto' });
+  });
+
+  it('a background picked in the strip is on stage at once, in the middle of a line, and marked there', async () => {
+    const synced: TimestampedLyricResult = {
+      kind: 'timestamped',
+      track,
+      lines: [
+        { startMs: 0, text: '夜の底で' },
+        { startMs: 600_000, text: '朝の端まで' },
+      ],
+      anchor: { offsetMs: 0, anchoredAtMonotonicMs: performance.now() },
+    };
+    const recognition = createRecognition({ ...IDLE_STATE, result: synced });
+    const { settings } = mockApp({ recognition });
+    const screen = await renderApp();
+    await showControls(screen);
+    await screen.findByTestId('pattern-line-band-rule-bars');
+    // `bars` is on until the song's draw: no item is on stage, 自動 is the choice.
+    expect(screen.getByTestId('background-check-auto')).toBeTruthy();
+    expect(screen.queryAllByTestId(/^background-shown-/)).toHaveLength(0);
+
+    await fireEvent.press(screen.getByTestId('background-option-snow'));
+    expect(settings.update).toHaveBeenCalledWith({ pattern: 'snow' });
+    mockApp({ recognition, settings: createSettings(true, true, 'snow') });
+    await screen.rerender(app());
+
+    const { source } = lastStageProps();
+    if (source.kind !== 'synced') throw new Error(`expected a synced source, got ${source.kind}`);
+    expect(source.scheduled.index).toBe(0);
+    expect(screen.getByTestId('pattern-line-band-rule-snow')).toBeTruthy();
+    expect(screen.getByTestId('background-check-snow')).toBeTruthy();
+    expect(screen.getByTestId('background-shown-snow')).toBeTruthy();
+    expect(screen.queryByTestId('background-note')).toBeNull();
+  });
+
+  it('marks the background on stage under 自動 as well', async () => {
+    // The lyric sheet always stands on `bars-bold` (design spec §9.1).
+    const plain: LyricResult = { kind: 'plain', track, text: '夜の底で' };
+    mockApp({ recognition: createRecognition({ ...IDLE_STATE, result: plain }) });
+    const screen = await renderApp();
+    await showControls(screen);
+
+    expect(screen.getByTestId('background-check-auto')).toBeTruthy();
+    expect(screen.getByTestId('background-shown-bars-bold')).toBeTruthy();
+  });
+
+  it('says that the clock keeps its own background while one is fixed', async () => {
+    mockApp({ settings: createSettings(true, true, 'snow') });
+    const screen = await renderApp();
+    await showControls(screen);
+    expect(screen.getByText('時計と歌詞カードの画面では、背景は変わりません。')).toBeTruthy();
+
+    mockApp();
+    await screen.rerender(app());
+    expect(screen.queryByTestId('background-note')).toBeNull();
+  });
+
+  it('says that a fixed back pattern does not show under 控えめ, and nothing of one at the foot', async () => {
+    const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
+    const recognition = createRecognition({ ...IDLE_STATE, result: unavailable });
+    const subtle = (pattern: PatternChoice) => {
+      const settings = createSettings(true, true, pattern);
+      settings.settings.intensity = 'subtle';
+      return settings;
+    };
+    mockApp({ recognition, settings: subtle('snow') });
+    const screen = await renderApp();
+    await showControls(screen);
+    expect(screen.getByText('演出の強さが「控えめ」の間、この背景は出ません。')).toBeTruthy();
+
+    mockApp({ recognition, settings: subtle('wave') });
+    await screen.rerender(app());
+    expect(screen.queryByTestId('background-note')).toBeNull();
+  });
+
+  it('the settings sheet holds only the two settings, and no background choice', async () => {
+    mockApp();
+    const screen = await renderApp();
+    await showControls(screen);
+    await fireEvent.press(screen.getByRole('button', { name: '設定' }));
+
+    const sheet = within(screen.getByTestId('settings-sheet'));
+    expect(sheet.getByText('曲の自動読み取り')).toBeTruthy();
+    expect(sheet.getByText('演出の強さ')).toBeTruthy();
+    expect(sheet.queryAllByTestId(/^(pattern|background)-option-/)).toHaveLength(0);
+  });
+
+  it('shows the pattern readout in development builds only', async () => {
+    const flags = globalThis as unknown as { __DEV__: boolean };
+    const before = flags.__DEV__;
+    try {
+      for (const dev of [true, false]) {
+        flags.__DEV__ = dev;
+        mockApp();
+        const screen = await renderApp();
+        await showControls(screen);
+        await fireEvent.press(screen.getByRole('button', { name: '設定' }));
+        expect(screen.getByTestId('settings-sheet')).toBeTruthy();
+        expect(screen.queryByTestId('pattern-reading') !== null).toBe(dev);
+        await screen.unmount();
+      }
+    } finally {
+      flags.__DEV__ = before;
+    }
   });
 
   it('hands the stage the intensity, and saves another choice', async () => {
@@ -428,8 +533,8 @@ describe('MusicageApp', () => {
     const screen = await renderApp();
 
     await showControls(screen);
+    await fireEvent.press(screen.getByTestId('background-option-rain'));
     await fireEvent.press(screen.getByRole('button', { name: '設定' }));
-    await fireEvent.press(screen.getByTestId('pattern-option-rain'));
     await fireEvent.press(screen.getByTestId('intensity-option-bold'));
     expect(settings.update).not.toHaveBeenCalled();
   });
@@ -452,6 +557,7 @@ describe('MusicageApp', () => {
       expect(screen.queryByTestId('controls-stack')).toBeNull();
       expect(screen.queryByTestId('recognize-button')).toBeNull();
       expect(screen.queryByTestId('settings-button')).toBeNull();
+      expect(screen.queryByTestId('background-strip')).toBeNull();
       expect(screen.getByRole('button', { name: '操作を表示' })).toBeTruthy();
       // The wordmark and the status are part of the object's face, not controls.
       expect(screen.getByText('MUSICAGE')).toBeTruthy();
@@ -480,9 +586,10 @@ describe('MusicageApp', () => {
       const screen = await renderApp({ controlsHoldMs: 150 });
 
       await showControls(screen);
-      expect(screen.getByTestId('controls-stack')).toBeTruthy();
+      expect(within(screen.getByTestId('controls-stack')).getByTestId('background-strip')).toBeTruthy();
 
       await waitFor(() => expect(screen.queryByTestId('controls-stack')).toBeNull());
+      expect(screen.queryByTestId('background-strip')).toBeNull();
       expect(screen.getByRole('button', { name: '操作を表示' })).toBeTruthy();
     });
 

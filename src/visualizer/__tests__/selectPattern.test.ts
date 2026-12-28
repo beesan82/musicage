@@ -1,11 +1,10 @@
 import { earLevelFromDb } from '../../audio/earLevel';
 import { VISUALIZER_KEYS } from '../patterns';
 import {
-  choosePattern,
   createPatternObserver,
   ENERGY_HIGH_DB,
   ENERGY_LOW_DB,
-  fallbackPattern,
+  FALLBACK_CANDIDATES,
   HIGH_LEADS_DB,
   LOW_LEADS_DB,
   OBSERVE_AUDIBLE_MS,
@@ -13,10 +12,8 @@ import {
   PATTERN_TABLE,
   patternCandidates,
   quantize,
-  WILDCARD_CANDIDATES,
-  WILDCARD_RATE,
 } from '../selectPattern';
-import type { AcousticClass, AcousticSummary, PatternSample, RandomSource } from '../selectPattern';
+import type { AcousticClass, AcousticSummary, PatternSample } from '../selectPattern';
 
 // Synthetic feature streams only: no audio, no song. Levels are written in
 // dBFS and turned into the ear's 0..1 (earLevel.ts), as the device sends them.
@@ -44,22 +41,6 @@ const BRIGHT = summary({ mid: ear(-55), high: ear(-60) });
 const LOOSE = summary({ confidence: 0.2, bpmSpread: 0.2 });
 const SLOW_QUIET = summary({ bpm: 80, energy: ear(-62) });
 const PLAIN = summary();
-
-/** Gives the numbers in turn, over and over. */
-const numbers = (...values: number[]): RandomSource => {
-  let i = 0;
-  return () => values[i++ % values.length]!;
-};
-/** The lowest first number that is no wildcard, and the highest Math.random can come near. */
-const FROM_ROW = WILDCARD_RATE;
-const NEARLY_ONE = 1 - Number.EPSILON;
-/** A number that picks candidate `i` of `n`. */
-const at = (i: number, n: number) => (i + 0.5) / n;
-/** What each candidate's even share of the numbers draws when there is no wildcard. */
-const rowDraws = (s: AcousticSummary) => {
-  const n = patternCandidates(quantize(s)).length;
-  return Array.from({ length: n }, (_, i) => choosePattern(s, numbers(FROM_ROW, at(i, n))).key);
-};
 
 const sample = (timestampMs: number, over: Partial<PatternSample> = {}): PatternSample => ({
   timestampMs,
@@ -167,9 +148,9 @@ describe('every row and every pattern is reachable from realistic summaries (des
     expect([...rows].sort((a, b) => a - b)).toEqual(PATTERN_TABLE.map((_, i) => i));
   });
 
-  test('each pattern but `bars` is drawn from the row of some realistic summary; `bars` from none (rules v8)', () => {
+  test('each pattern but `bars` is in the row of some realistic summary; `bars` in none (rules v8)', () => {
     const chosen = new Set<string>();
-    for (const s of grid) for (const key of rowDraws(s)) chosen.add(key);
+    for (const s of grid) for (const key of patternCandidates(quantize(s))) chosen.add(key);
     expect(chosen.has('rain')).toBe(true);
     expect(chosen.has('lantern')).toBe(true);
     expect(chosen.has('squeeze')).toBe(true);
@@ -249,24 +230,12 @@ describe('every possible combination of classes (rules v4, the bias fix of 2026-
     const rows = new Set(POSSIBLE.map((c) => PATTERN_TABLE.findIndex((row) => row.when(c))));
     expect([...rows].sort((a, b) => a - b)).toEqual(PATTERN_TABLE.map((_, i) => i));
   });
-
-  test('`bars` is never drawn: from a row, by a wildcard, or given up', () => {
-    const steps = [0, 0.1, FROM_ROW - 0.001, FROM_ROW, 0.5, 0.9, NEARLY_ONE];
-    for (const first of steps) {
-      // 1 and NaN are outside Math.random's range: even a broken source gives no `bars`.
-      for (const second of [...steps, 1, Number.NaN]) {
-        for (const c of POSSIBLE) expect(choosePattern(summaryFor(c), numbers(first, second)).key).not.toBe('bars');
-        expect(fallbackPattern(numbers(first, second)).key).not.toBe('bars');
-      }
-    }
-  });
-
-  test('without a wildcard the draw is one of the row’s candidates, each with an even share', () => {
-    for (const c of POSSIBLE) expect(rowDraws(summaryFor(c))).toEqual([...patternCandidates(c)]);
-  });
 });
 
-describe('how often each pattern comes up (rules v8: the owner saw none of the four new ones on build 26)', () => {
+// Over a whole round of the deck every pattern comes up once (patternDeck.test.ts).
+// These shares say which of them the songs' rows ask for first, so that no
+// pattern is only ever a leftover at the end of a round.
+describe('what the rows ask for (rules v8: the owner saw none of the four new ones on build 26)', () => {
   const NEW_KEYS = ['squeeze', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath'] as const;
   const ALL: AcousticClass[] = [];
   for (const tempo of ['slow', 'mid', 'fast', 'unknown'] as const)
@@ -414,7 +383,6 @@ describe('the table (design spec §9.1), first matching row', () => {
     // A bright song is looked at first, a fair beat is not loose.
     expect(patternCandidates(quantize({ ...heavy, low: ear(-57), high: ear(-59) }))).not.toContain('suminagashi');
     expect(patternCandidates(quantize({ ...heavy, confidence: 0.45 }))).not.toContain('suminagashi');
-    expect(rowDraws(heavy)).toEqual(['tatewaku', 'suminagashi', 'shadow', 'lantern']);
   });
 
   test('a slow, quiet and bass-led song with a fair beat shares the quiet row with lantern', () => {
@@ -461,53 +429,14 @@ describe('the table (design spec §9.1), first matching row', () => {
       for (const key of patternCandidates(quantize(s))) expect(VISUALIZER_KEYS).toContain(key);
     }
   });
-});
-
-describe('the draw (owner’s instruction of 2026-12-23: more randomness)', () => {
-  const LAST = PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates;
-
-  test('two draws in ten are wildcards: below WILDCARD_RATE, not at it', () => {
-    expect(WILDCARD_RATE).toBe(0.2);
-    for (const drawWith of [(r: RandomSource) => choosePattern(FAST_LOUD_STEADY, r), fallbackPattern]) {
-      expect(drawWith(numbers(0, 0)).wildcard).toBe(true);
-      expect(drawWith(numbers(0.1999, 0)).wildcard).toBe(true);
-      expect(drawWith(numbers(0.2, 0)).wildcard).toBe(false);
-      expect(drawWith(numbers(NEARLY_ONE, 0)).wildcard).toBe(false);
-    }
-  });
-
-  test('a wildcard ignores the row and draws evenly from every pattern but `bars`', () => {
-    const everything = VISUALIZER_KEYS.filter((k) => k !== 'bars');
-    expect(WILDCARD_CANDIDATES).toEqual(everything);
-    const n = everything.length;
-    // The row of this summary is `landscape` alone.
-    expect(patternCandidates(quantize(FAST_LOUD_STEADY))).toEqual(['landscape']);
-    expect(everything.map((_, i) => choosePattern(FAST_LOUD_STEADY, numbers(0, at(i, n))).key)).toEqual(everything);
-    expect(everything.map((_, i) => fallbackPattern(numbers(0, at(i, n))).key)).toEqual(everything);
-  });
-
-  test('without a wildcard the fallback draws from the last row', () => {
-    const n = LAST.length;
-    expect(LAST.map((_, i) => fallbackPattern(numbers(FROM_ROW, at(i, n))))).toEqual(
-      LAST.map((key) => ({ key, wildcard: false })),
-    );
-  });
 
   test('summaries in the same classes have the same candidates (quantized, not raw values)', () => {
     const near = { ...BRIGHT, high: ear(-59.5), mid: ear(-55.5), energy: ear(-51) };
-    expect(rowDraws(near)).toEqual(rowDraws(BRIGHT));
+    expect(patternCandidates(quantize(near))).toEqual(patternCandidates(quantize(BRIGHT)));
   });
 
-  test('Math.random is the default source', () => {
-    const spy = jest.spyOn(Math, 'random').mockImplementation(numbers(0.5, NEARLY_ONE));
-    try {
-      const expected = { key: LAST[LAST.length - 1], wildcard: false };
-      expect(choosePattern(PLAIN)).toEqual(expected);
-      expect(fallbackPattern()).toEqual(expected);
-      expect(spy).toHaveBeenCalledTimes(4);
-    } finally {
-      spy.mockRestore();
-    }
+  test('a song not heard enough has the last row', () => {
+    expect(FALLBACK_CANDIDATES).toEqual(PATTERN_TABLE[PATTERN_TABLE.length - 1]!.candidates);
   });
 });
 
@@ -515,36 +444,32 @@ describe('createPatternObserver: the observation window', () => {
   const frames = (ms: number) => Math.round(ms / FRAME_MS);
 
   test('decides once OBSERVE_AUDIBLE_MS of sound is heard, then keeps that verdict', () => {
-    const random = jest.fn(numbers(FROM_ROW, 0));
-    const observer = createPatternObserver(random);
+    const observer = createPatternObserver();
     expect(feed(observer, 0, frames(OBSERVE_AUDIBLE_MS - 200)).status).toBe('observing');
     const verdict = feed(observer, OBSERVE_AUDIBLE_MS - 200, frames(400));
-    expect(verdict).toEqual({ status: 'chosen', key: 'landscape', wildcard: false });
-    // Later frames of another character do not change it, nor draw again.
+    expect(verdict).toEqual({ status: 'heard', row: ['landscape'] });
+    // Later frames of another character do not change it.
     expect(feed(observer, OBSERVE_AUDIBLE_MS + 400, frames(9000), { bpm: 80, energy: 0.01, confidence: 0.1 })).toEqual(verdict);
-    expect(random).toHaveBeenCalledTimes(2);
   });
 
   test('silent frames do not count toward the window, nor into the summary', () => {
-    const observer = createPatternObserver(numbers(FROM_ROW, 0));
+    const observer = createPatternObserver();
     // 5 s of silence (with values that would read as another class), then sound.
     expect(feed(observer, 0, frames(5000), { silence: true, bpm: 80, energy: 0.01 }).status).toBe('observing');
     expect(feed(observer, 5000, frames(OBSERVE_AUDIBLE_MS - 100)).status).toBe('observing');
     expect(feed(observer, 5000 + OBSERVE_AUDIBLE_MS - 100, frames(200))).toEqual({
-      status: 'chosen', key: 'landscape', wildcard: false,
+      status: 'heard', row: ['landscape'],
     });
   });
 
-  test('gives up when OBSERVE_LIMIT_MS passes without enough sound, with the fallback’s draw, wildcards included', () => {
-    for (const [first, second] of [[FROM_ROW, 0], [0.9, NEARLY_ONE], [0, NEARLY_ONE]] as const) {
-      const observer = createPatternObserver(numbers(first, second));
-      // Sound one frame in three: about a third of the time is heard.
-      let verdict = observer.push(sample(0));
-      for (let i = 1; i <= frames(OBSERVE_LIMIT_MS) + 5; i += 1) {
-        verdict = observer.push(sample(i * FRAME_MS, { silence: i % 3 !== 0 }));
-      }
-      expect(verdict).toEqual({ status: 'gave-up', ...fallbackPattern(numbers(first, second)) });
+  test('gives up when OBSERVE_LIMIT_MS passes without enough sound, with the last row', () => {
+    const observer = createPatternObserver();
+    // Sound one frame in three: about a third of the time is heard.
+    let verdict = observer.push(sample(0));
+    for (let i = 1; i <= frames(OBSERVE_LIMIT_MS) + 5; i += 1) {
+      verdict = observer.push(sample(i * FRAME_MS, { silence: i % 3 !== 0 }));
     }
+    expect(verdict).toEqual({ status: 'gave-up', row: FALLBACK_CANDIDATES });
   });
 
   test('a hitch between frames counts at most 100 ms (a stall is not sound heard)', () => {
@@ -554,10 +479,9 @@ describe('createPatternObserver: the observation window', () => {
     expect(observer.push(sample(9000)).status).toBe('observing');
   });
 
-  test('the same feature stream observed again is drawn again: other numbers, another pattern', () => {
-    const random = numbers(0.5, 0, 0.5, NEARLY_ONE);
+  test('the same feature stream observed again has the same row', () => {
     const run = () => {
-      const observer = createPatternObserver(random);
+      const observer = createPatternObserver();
       let verdict = observer.push(sample(0, { low: 0.15, high: 0.45, bpm: 110, confidence: 0.4 }));
       for (let i = 1; i < frames(OBSERVE_AUDIBLE_MS) + 10; i += 1) {
         verdict = observer.push(
@@ -566,8 +490,8 @@ describe('createPatternObserver: the observation window', () => {
       }
       return verdict;
     };
-    // Quiet, an even balance, a fair beat: the row's first candidate, then its last.
-    expect(run()).toEqual({ status: 'chosen', key: 'wave', wildcard: false });
-    expect(run()).toEqual({ status: 'chosen', key: 'rain', wildcard: false });
+    // Quiet, an even balance, a fair beat.
+    expect(run()).toEqual({ status: 'heard', row: ['wave', 'bars-bold', 'rain'] });
+    expect(run()).toEqual({ status: 'heard', row: ['wave', 'bars-bold', 'rain'] });
   });
 });

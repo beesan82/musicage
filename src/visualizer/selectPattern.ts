@@ -5,14 +5,15 @@ import type { VisualizerKey } from './patterns';
 // Choosing a song's pattern (design spec §9.1 "選択規則"). Once a song is
 // confirmed, the stage watches it until it has heard OBSERVE_AUDIBLE_MS of
 // sound (at most OBSERVE_LIMIT_MS from the confirmation; failing that the
-// draw is made from the last row, see fallbackPattern). What it heard is
-// reduced to four coarse classes (tempo, energy, low / mid / high balance,
-// how steady the beat is) and the classes are looked up in PATTERN_TABLE
-// (first matching row). The pattern is then drawn at random: from the row's
-// candidates, or, WILDCARD_RATE of the time, from every pattern but `bars`.
-// Nothing is remembered, so the same song may get another pattern the next
-// time it is confirmed (owner's instruction of 2026-12-23). "Rules version N"
-// in the comments below refers to the table's history in the design spec.
+// song has the last row, FALLBACK_CANDIDATES). What it heard is reduced to
+// four coarse classes (tempo, energy, low / mid / high balance, how steady the
+// beat is) and the classes are looked up in PATTERN_TABLE (first matching
+// row). The row's candidates are what the song would rather have; the pattern
+// itself is drawn from the deck (patternDeck.ts). The deck remembers the
+// patterns already drawn but no song, so the same song may get another pattern
+// the next time it is confirmed (owner's instruction of 2026-12-23). "Rules
+// version N" in the comments below refers to the table's history in the design
+// spec.
 //
 // Levels are compared in dBFS (earLevel.ts), not on the ear's square-root
 // scale: on that scale every audible song sits around 0.45–0.8 and the bands'
@@ -26,18 +27,11 @@ import type { VisualizerKey } from './patterns';
 // key but `bars` is a candidate of a row that some possible combination of
 // classes reaches first (the tests walk every combination).
 
-/**
- * The share of draws that ignore the song's row and take any pattern but
- * `bars`, evenly, so a song can meet a pattern unlike its character. Owner's
- * instruction of 2026-12-23: more randomness, two draws in ten a wildcard.
- */
-export const WILDCARD_RATE = 0.2;
-
 /** Sound the stage hears before it chooses, ms. */
 export const OBSERVE_AUDIBLE_MS = 8000;
 /**
- * The longest it waits from the confirmation, ms; after that the song gets
- * fallbackPattern (a draw from the last row).
+ * The longest it waits from the confirmation, ms; after that the song has
+ * the last row (FALLBACK_CANDIDATES).
  */
 export const OBSERVE_LIMIT_MS = 20_000;
 /** A gap between ear frames counts at most this long (a hitch is not sound heard). */
@@ -168,7 +162,8 @@ export function quantize(summary: AcousticSummary): AcousticClass {
   return { tempo, energy, balance, stability };
 }
 
-const FALLBACK_CANDIDATES = ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze'] as const;
+/** The last row, also the row of a song not heard enough within OBSERVE_LIMIT_MS. */
+export const FALLBACK_CANDIDATES: readonly VisualizerKey[] = ['ring', 'ripple', 'wave', 'bars-bold', 'squeeze'];
 
 /** Not quiet, at a mid or fast tempo: the side `squeeze` goes with (rules version 8). */
 const lively = (c: AcousticClass) => c.energy !== 'low' && (c.tempo === 'mid' || c.tempo === 'fast');
@@ -251,53 +246,28 @@ export const PATTERN_TABLE: readonly {
   { when: () => true, candidates: FALLBACK_CANDIDATES },
 ];
 
-/** Numbers in [0, 1), as Math.random gives them; the tests pass their own. */
-export type RandomSource = () => number;
-
-export interface PatternDraw {
-  key: VisualizerKey;
-  /** Drawn from every pattern, not from the song's row (WILDCARD_RATE). */
-  wildcard: boolean;
-}
-
-/** What a wildcard draws from: every pattern but the stand-in `bars`. */
+/** The deck's cards, and what a wildcard draws from: every pattern but the stand-in `bars`. */
 export const WILDCARD_CANDIDATES: readonly VisualizerKey[] = VISUALIZER_KEYS.filter((key) => key !== 'bars');
 
-/** One draw: the first number decides the wildcard, the second the candidate. */
-function draw(row: readonly VisualizerKey[], random: RandomSource): PatternDraw {
-  const wildcard = random() < WILDCARD_RATE;
-  const candidates = wildcard ? WILDCARD_CANDIDATES : row;
-  return { key: candidates[Math.floor(random() * candidates.length)] ?? candidates[0]!, wildcard };
-}
+/** The newest patterns: first in the background strip, and early in the opening deck (patternDeck.ts). */
+export const NEWEST_PATTERNS: readonly VisualizerKey[] = ['strings', 'snow', 'fog', 'moonpath'];
 
 export function patternCandidates(c: AcousticClass): readonly VisualizerKey[] {
   return PATTERN_TABLE.find((row) => row.when(c))!.candidates;
 }
 
-/** The song's pattern: a draw from its row's candidates, or a wildcard. */
-export function choosePattern(summary: AcousticSummary, random: RandomSource = Math.random): PatternDraw {
-  return draw(patternCandidates(quantize(summary)), random);
-}
-
-/**
- * The pattern of a song the observer could not hear enough of within
- * OBSERVE_LIMIT_MS: the same draw, with the last row as the song's row.
- */
-export function fallbackPattern(random: RandomSource = Math.random): PatternDraw {
-  return draw(FALLBACK_CANDIDATES, random);
-}
-
 export type PatternVerdict =
   | { status: 'observing' }
-  | ({ status: 'chosen' } & PatternDraw)
-  /** OBSERVE_LIMIT_MS passed without enough sound: the draw is fallbackPattern's. */
-  | ({ status: 'gave-up' } & PatternDraw);
+  /** Heard enough: the song's row. */
+  | { status: 'heard'; row: readonly VisualizerKey[] }
+  /** OBSERVE_LIMIT_MS passed without enough sound: the last row. */
+  | { status: 'gave-up'; row: readonly VisualizerKey[] };
 
 export interface PatternObserver {
   /** One ear frame; the verdict once the window is full (or given up), and the same verdict after. */
   push(sample: PatternSample): PatternVerdict;
   /**
-   * What has been heard so far (at a verdict: what it was chosen from). For
+   * What has been heard so far (at a verdict: what the row was chosen from). For
    * the settings sheet's development readout only; never stored.
    */
   summary(): AcousticSummary;
@@ -307,9 +277,9 @@ export interface PatternObserver {
  * The observation window of one confirmed song. Frame time is measured from
  * the timestamps (each step capped at OBSERVE_FRAME_MAX_MS); only frames the
  * beat does not call silent count as heard, and only they feed the summary.
- * The draw is made once, at the verdict.
+ * The row is settled once, at the verdict; the draw from it is the deck's.
  */
-export function createPatternObserver(random: RandomSource = Math.random): PatternObserver {
+export function createPatternObserver(): PatternObserver {
   let previousMs: number | null = null;
   let elapsedMs = 0;
   let heardMs = 0;
@@ -357,9 +327,9 @@ export function createPatternObserver(random: RandomSource = Math.random): Patte
         }
       }
       if (heardMs >= OBSERVE_AUDIBLE_MS) {
-        verdict = { status: 'chosen', ...choosePattern(summary(), random) };
+        verdict = { status: 'heard', row: patternCandidates(quantize(summary())) };
       } else if (elapsedMs >= OBSERVE_LIMIT_MS) {
-        verdict = { status: 'gave-up', ...fallbackPattern(random) };
+        verdict = { status: 'gave-up', row: FALLBACK_CANDIDATES };
       }
       return verdict;
     },

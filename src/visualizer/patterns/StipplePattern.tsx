@@ -38,8 +38,9 @@ export function StipplePattern({
   state,
   link,
   presence = 'standard',
+  bold = false,
 }: PatternRendererProps) {
-  const look = useMemo(() => stippleLook(presence), [presence]);
+  const look = useMemo(() => stippleLook(presence, bold), [bold, presence]);
   const { low, mid, high, progress, waveMs, strength, flash, onsetSeenAtMs, kimeSeenAtMs } = state.stipple;
   const {
     low: lowBand,
