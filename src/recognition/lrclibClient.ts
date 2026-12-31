@@ -2,7 +2,7 @@ import type { Track } from './types';
 
 const LRCLIB_GET_ENDPOINT = 'https://lrclib.net/api/get';
 const LRCLIB_SEARCH_ENDPOINT = 'https://lrclib.net/api/search';
-const LRCLIB_CLIENT = 'MUSICAGE/0.1 (personal-use Expo client)';
+const LRCLIB_CLIENT = 'MUSICAGE/1.0';
 
 /**
  * When the recognizer knows the track's length, a search candidate counts as
@@ -11,6 +11,13 @@ const LRCLIB_CLIENT = 'MUSICAGE/0.1 (personal-use Expo client)';
  */
 export const SEARCH_DURATION_TOLERANCE_MS = 3_000;
 
+/**
+ * Lyrics count as Japanese from this share of kana and kanji among their
+ * letters (see japaneseRatio). Low on purpose: a Japanese song may be mostly
+ * English, while a romaji transcription has next to none.
+ */
+export const JAPANESE_RATIO_MIN = 0.1;
+
 export interface LrclibLyricsRecord {
   recordId: number | null;
   instrumental: boolean;
@@ -18,7 +25,7 @@ export interface LrclibLyricsRecord {
   plainLyrics: string | null;
 }
 
-/** One hit of /api/search: the record plus what it was filed under. */
+/** One hit of /api/search (or the /api/get match): the record plus what it was filed under. */
 export interface LrclibSearchCandidate {
   record: LrclibLyricsRecord;
   trackName: string;
@@ -93,6 +100,12 @@ function buildSearchUrl(track: Track): string {
   return `${LRCLIB_SEARCH_ENDPOINT}?${params.toString()}`;
 }
 
+/** The free-text search: the same two names in one query, which also reaches misfiled records. */
+function buildFreeTextSearchUrl(track: Track): string {
+  const params = new URLSearchParams({ q: `${track.title.trim()} ${track.artist.trim()}` });
+  return `${LRCLIB_SEARCH_ENDPOINT}?${params.toString()}`;
+}
+
 function toLyricsRecord(payload: unknown): LrclibLyricsRecord | null {
   if (!isRecord(payload) || typeof payload.instrumental !== 'boolean') {
     return null;
@@ -113,7 +126,7 @@ function toLyricsRecord(payload: unknown): LrclibLyricsRecord | null {
   };
 }
 
-/** A search hit; null for an entry that is not a lyrics record (it is skipped, not fatal). */
+/** A payload entry as a candidate; null when it is not a lyrics record (a search skips it). */
 function toSearchCandidate(payload: unknown): LrclibSearchCandidate | null {
   const record = toLyricsRecord(payload);
   if (record === null || !isRecord(payload)) return null;
@@ -140,12 +153,49 @@ export function normalizeName(name: string): string {
   return (unbracketed.trim() === '' ? folded : unbracketed).replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
+/** Whether the hit's normalised title and artist both equal the track's; a blank title equals nothing. */
+function hasSameNames(track: Track, candidate: LrclibSearchCandidate): boolean {
+  const title = normalizeName(track.title);
+  return (
+    title !== '' &&
+    normalizeName(candidate.trackName) === title &&
+    normalizeName(candidate.artistName) === normalizeName(track.artist)
+  );
+}
+
+const PLAIN_RANK = 2;
+
 /** What a record is worth to the stage: synced lines first, then text, then an instrumental mark. */
 function lyricsRank(record: LrclibLyricsRecord): number {
   if (!record.instrumental && (record.syncedLyrics ?? '').trim() !== '') return 3;
-  if (!record.instrumental && (record.plainLyrics ?? '').trim() !== '') return 2;
+  if (!record.instrumental && (record.plainLyrics ?? '').trim() !== '') return PLAIN_RANK;
   if (record.instrumental) return 1;
   return 0;
+}
+
+// Explicit ranges rather than \p{Script=…}, which Hermes is not known to support.
+const KANA = /[\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff\uff66-\uff9f]/gu;
+const KANJI = /[\u3005\u3006\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/gu;
+const LETTER = /\p{L}/gu;
+/** Time tags and metadata tags ("[00:01.00]", "[ar:…]"), and section marks such as "[Chorus]". */
+const BRACKET_TAG = /\[[^\]\n]*\]/gu;
+
+function countMatches(text: string, pattern: RegExp): number {
+  return text.match(pattern)?.length ?? 0;
+}
+
+/**
+ * The share (0 to 1) of kana and kanji among the letters of the lyrics the
+ * stage would show: the synced lines, else the plain text. Bracketed tags,
+ * digits, punctuation and spaces are left out. Text without a single kana is 0,
+ * so a Chinese translation does not pass for the Japanese original.
+ */
+export function japaneseRatio(record: LrclibLyricsRecord): number {
+  const synced = record.syncedLyrics ?? '';
+  const text = (synced.trim() !== '' ? synced : (record.plainLyrics ?? '')).replace(BRACKET_TAG, '');
+  const kana = countMatches(text, KANA);
+  if (kana === 0) return 0;
+  return (kana + countMatches(text, KANJI)) / countMatches(text, LETTER);
 }
 
 /**
@@ -156,14 +206,21 @@ function lyricsRank(record: LrclibLyricsRecord): number {
  * - Without a length: the hits whose normalised title and artist both equal
  *   the track's.
  * Ties go to the hit with synced lyrics, then plain text, then an
- * instrumental mark, then search order. Hits with none of those never count.
+ * instrumental mark; then to the one with the higher japaneseRatio (LRCLIB
+ * often holds a romaji transcription next to the original); then search order.
+ * Hits with no lyrics and no instrumental mark never count.
  */
 export function pickSearchCandidate(
   track: Track,
   candidates: readonly LrclibSearchCandidate[],
 ): LrclibLyricsRecord | null {
   const usable = candidates
-    .map((candidate, order) => ({ candidate, order, rank: lyricsRank(candidate.record) }))
+    .map((candidate, order) => ({
+      candidate,
+      order,
+      rank: lyricsRank(candidate.record),
+      japanese: japaneseRatio(candidate.record),
+    }))
     .filter((c) => c.rank > 0);
   if (usable.length === 0) return null;
 
@@ -173,18 +230,15 @@ export function pickSearchCandidate(
       .filter((c) => c.candidate.durationMs !== null)
       .map((c) => ({ ...c, distance: Math.abs((c.candidate.durationMs as number) - duration) }))
       .filter((c) => c.distance <= SEARCH_DURATION_TOLERANCE_MS)
-      .sort((a, b) => a.distance - b.distance || b.rank - a.rank || a.order - b.order);
+      .sort(
+        (a, b) => a.distance - b.distance || b.rank - a.rank || b.japanese - a.japanese || a.order - b.order,
+      );
     return inRange[0]?.candidate.record ?? null;
   }
 
-  const title = normalizeName(track.title);
-  const artist = normalizeName(track.artist);
-  if (title === '') return null;
   const named = usable
-    .filter(
-      (c) => normalizeName(c.candidate.trackName) === title && normalizeName(c.candidate.artistName) === artist,
-    )
-    .sort((a, b) => b.rank - a.rank || a.order - b.order);
+    .filter((c) => hasSameNames(track, c.candidate))
+    .sort((a, b) => b.rank - a.rank || b.japanese - a.japanese || a.order - b.order);
   return named[0]?.candidate.record ?? null;
 }
 
@@ -226,9 +280,25 @@ async function requestJson(
   }
 }
 
+/** The lyrics records one /api/search request returns. */
+async function fetchSearchCandidates(
+  url: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<LrclibSearchCandidate[]> {
+  const payload = await requestJson(url, fetchImpl, signal);
+  if (payload === NOT_FOUND) return [];
+  if (!Array.isArray(payload)) {
+    throw new LrclibRequestError('malformed');
+  }
+
+  return payload.map(toSearchCandidate).filter((c): c is LrclibSearchCandidate => c !== null);
+}
+
 /**
  * /api/search for the track, resolved to one record by pickSearchCandidate,
- * or null when nothing fits. Errors mean the same as for the exact lookup.
+ * or null when nothing fits. A blank title is never sent. Errors mean the same
+ * as for the exact lookup.
  */
 export async function searchLrclib(
   track: Track,
@@ -236,17 +306,107 @@ export async function searchLrclib(
   signal?: AbortSignal,
 ): Promise<LrclibLyricsRecord | null> {
   if (track.title.trim() === '') return null;
+  return pickSearchCandidate(track, await fetchSearchCandidates(buildSearchUrl(track), fetchImpl, signal));
+}
 
-  const payload = await requestJson(buildSearchUrl(track), fetchImpl, signal);
-  if (payload === NOT_FOUND) return null;
-  if (!Array.isArray(payload)) {
-    throw new LrclibRequestError('malformed');
+/**
+ * Whether a hit of the free-text search is filed under the track's names,
+ * compared as normalizeName spells them. Its title must be the track's, or hold
+ * the title and the artist both ("Title - Artist"); its artist must contain the
+ * track's or be contained in it ("Title-Artist", "Artist feat. Guest"). A title
+ * that merely contains the track's is another song ("Title II"). A blank name
+ * on either side matches nothing.
+ */
+function isFiledUnder(track: Track, candidate: LrclibSearchCandidate): boolean {
+  const title = normalizeName(track.title);
+  const artist = normalizeName(track.artist);
+  const filedTitle = normalizeName(candidate.trackName);
+  const filedArtist = normalizeName(candidate.artistName);
+  if (title === '' || artist === '' || filedArtist === '') return false;
+
+  // The title is taken out first, so that one name cannot stand for both.
+  const titleFits =
+    filedTitle === title || (filedTitle.includes(title) && filedTitle.replace(title, '').includes(artist));
+  return titleFits && (filedArtist.includes(artist) || artist.includes(filedArtist));
+}
+
+/** A rescue search's hits; a failed one has none, and only a cancelled one is passed on. */
+async function fetchRescueCandidates(
+  url: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<LrclibSearchCandidate[]> {
+  try {
+    return await fetchSearchCandidates(url, fetchImpl, signal);
+  } catch (error) {
+    if (error instanceof LrclibRequestError && error.kind !== 'aborted') return [];
+    throw error;
   }
+}
 
-  const candidates = payload
-    .map(toSearchCandidate)
-    .filter((c): c is LrclibSearchCandidate => c !== null);
-  return pickSearchCandidate(track, candidates);
+/**
+ * The exact match, or the Japanese version of it when the match has lyrics that
+ * are not Japanese and a search holds one worth at least as much to the stage
+ * (synced lines are never traded for plain text). A match already in Japanese,
+ * or without lyrics, costs no request.
+ *
+ * Two searches run side by side: by title and artist, and by free text, which
+ * finds records whose names are filed in the wrong fields. Without an artist
+ * the free text would be the title alone, with nothing to tell another
+ * artist's song by, so it is not sent.
+ *
+ * Every hit within SEARCH_DURATION_TOLERANCE_MS of the track's length (the exact
+ * match's when the recognizer reported none) counts as the same recording, so
+ * nearness never decides against a Japanese version: among them synced lines
+ * come first, then the nearest length, then the higher japaneseRatio, then
+ * search order. Names must fit; only a hit of the title and artist search may
+ * go by the track's own length alone, as in pickSearchCandidate.
+ */
+async function preferJapaneseVersion(
+  track: Track,
+  exact: LrclibSearchCandidate,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<LrclibLyricsRecord> {
+  const exactRank = lyricsRank(exact.record);
+  if (exactRank < PLAIN_RANK || japaneseRatio(exact.record) >= JAPANESE_RATIO_MIN) return exact.record;
+  if (track.title.trim() === '') return exact.record;
+
+  const [byField, byText] = await Promise.all([
+    fetchRescueCandidates(buildSearchUrl(track), fetchImpl, signal),
+    normalizeName(track.artist) === ''
+      ? Promise.resolve<LrclibSearchCandidate[]>([])
+      : fetchRescueCandidates(buildFreeTextSearchUrl(track), fetchImpl, signal),
+  ]);
+
+  const trackDuration = knownDurationMs(track);
+  const duration = trackDuration ?? exact.durationMs;
+  const seen = new Set<number>();
+  const japanese = [
+    ...byField.filter((c) => trackDuration !== null || hasSameNames(track, c) || isFiledUnder(track, c)),
+    ...byText.filter((c) => isFiledUnder(track, c)),
+  ]
+    .filter(({ record: { recordId } }) => {
+      if (recordId === null) return true;
+      if (seen.has(recordId)) return false;
+      seen.add(recordId);
+      return true;
+    })
+    .map(({ record, durationMs }, order) => ({
+      record,
+      order,
+      rank: lyricsRank(record),
+      japanese: japaneseRatio(record),
+      distance: duration === null ? 0 : durationMs === null ? Infinity : Math.abs(durationMs - duration),
+    }))
+    .filter(
+      (c) =>
+        c.rank >= exactRank &&
+        c.japanese >= JAPANESE_RATIO_MIN &&
+        c.distance <= SEARCH_DURATION_TOLERANCE_MS,
+    )
+    .sort((a, b) => b.rank - a.rank || a.distance - b.distance || b.japanese - a.japanese || a.order - b.order);
+  return japanese[0]?.record ?? exact.record;
 }
 
 /** The track's known length in ms, or null when the recognizer reported none. */
@@ -274,7 +434,8 @@ function lengthDisagrees(track: Track, payload: unknown): boolean {
  * SEARCH_DURATION_TOLERANCE_MS away is another recording filed under the same
  * names: it is passed over for the search, which applies the same rule. (An
  * exact match that reports no length is taken: nothing contradicts it.) The
- * length is only compared here; it is never sent.
+ * length is only compared here; it is never sent. An exact match in romaji
+ * gives way to a Japanese version (see preferJapaneseVersion).
  */
 export async function lookupLrclib(
   track: Track,
@@ -287,9 +448,9 @@ export async function lookupLrclib(
     return searchLrclib(track, fetchImpl, signal);
   }
 
-  const record = toLyricsRecord(payload);
+  const exact = toSearchCandidate(payload);
 
-  if (!record) {
+  if (!exact) {
     throw new LrclibRequestError('malformed');
   }
 
@@ -297,5 +458,5 @@ export async function lookupLrclib(
     return searchLrclib(track, fetchImpl, signal);
   }
 
-  return record;
+  return preferJapaneseVersion(track, exact, fetchImpl, signal);
 }
