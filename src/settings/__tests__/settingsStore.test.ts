@@ -12,7 +12,7 @@ import { INTENSITY_OPTIONS } from '../intensity';
 import { DEFAULT_SETTINGS,loadSettings, saveSettings } from '../settingsStore';
 
 const FileMock = File as unknown as jest.Mock;
-const PREVIEW_OFF = { previewMode: false, bridgeToken: '' };
+const PREVIEW_OFF = { previewMode: false, bridgeToken: '', museMode: false };
 
 beforeEach(() => {
   mockFile.exists = true;
@@ -106,6 +106,15 @@ describe('settingsStore', () => {
     expect(await loadSettings()).toEqual({ ...DEFAULT_SETTINGS, pattern: 'snow' });
     mockFile.text.mockResolvedValue('{"previewMode":true,"bridgeToken":" fake-token\\n"}');
     expect(await loadSettings()).toEqual({ ...DEFAULT_SETTINGS, previewMode: true, bridgeToken: 'fake-token' });
+  });
+
+  test('the Muse staging is off by default, round-trips, and falls back on its own', async () => {
+    const stored = { ...DEFAULT_SETTINGS, museMode: true };
+    await saveSettings(stored);
+    mockFile.text.mockResolvedValue(mockFile.write.mock.calls[0]?.[0]);
+    expect(await loadSettings()).toEqual(stored);
+    mockFile.text.mockResolvedValue('{"pattern":"snow","museMode":1}');
+    expect(await loadSettings()).toEqual({ ...DEFAULT_SETTINGS, pattern: 'snow' });
   });
 
   test('saveSettings creates a missing file and returns true', async () => {

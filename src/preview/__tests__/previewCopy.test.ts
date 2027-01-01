@@ -23,6 +23,10 @@ describe('who chose the background', () => {
     expect(previewLines({ kind: 'no_token' }, null, null)).toEqual(['端末内: 選択前（トークン未入力のため）']);
   });
 
+  test('stopped under a Muse staging', () => {
+    expect(previewLines({ kind: 'paused' }, 'fog', 'fog')).toEqual(['Decisions: 停止中（AI案が背景を決めています）']);
+  });
+
   test('nothing while the mode is off', () => {
     expect(previewLines({ kind: 'off' }, 'fog', 'fog')).toEqual([]);
   });

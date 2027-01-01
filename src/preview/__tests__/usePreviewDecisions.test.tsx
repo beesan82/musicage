@@ -202,6 +202,27 @@ describe('usePreviewDecisions', () => {
     expect(result.current).toEqual({ pattern: null, status: { kind: 'fixed', key: 'snow' } });
   });
 
+  test('paused under a Muse staging: nothing is asked, and the last choice comes back after it', async () => {
+    answerFirst();
+    const { result, rerender } = await setup({ paused: true });
+    await pass(ASK_MAX_GAP_MS * 2);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.current).toEqual({ pattern: null, status: { kind: 'paused' } });
+
+    await rerender({ ...base, paused: false });
+    await pass(1_000);
+    const chosen = result.current.pattern;
+    expect(chosen).toBe(optionsOf(0)[0]);
+    await rerender({ ...base, paused: true });
+    expect(result.current.pattern).toBeNull();
+    await rerender({ ...base, paused: false });
+    expect(result.current.pattern).toBe(chosen);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await rerender({ ...base, paused: true, fixedPattern: 'snow' });
+    expect(result.current.status).toEqual({ kind: 'fixed', key: 'snow' });
+  });
+
   test('the mode off and on again shows the song’s choice without another question', async () => {
     answerFirst();
     const { result, rerender } = await setup();

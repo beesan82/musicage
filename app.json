@@ -10,6 +10,7 @@
       "bundleIdentifier": "com.musicage.app",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "周囲で流れている音楽を聴き取り、曲を認識して歌詞を表示するためにマイクを使用します。音声は端末の外に送らず、保存もしません（曲の照合には ShazamKit のフィンガープリントだけを使います）。",
+        "NSBluetoothAlwaysUsageDescription": "演出案を作るMuseとの初回のペアリングで、もう1台のiPhoneのMuseアプリとつなぐためにBluetoothを使用します。",
         "ITSAppUsesNonExemptEncryption": false
       }
     },

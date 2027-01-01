@@ -35,6 +35,8 @@ export interface PreviewDecisionsInput {
   onSongStage: boolean;
   /** The device's own draw for the song: the fallback, and what Decisions is compared with. */
   reading: PatternReading | null;
+  /** The Muse staging has the background: nothing is asked, and the last answer waits. */
+  paused?: boolean;
 }
 
 export interface PreviewDecisions {
@@ -57,7 +59,8 @@ type Answer = { songKey: string } & (
  * it on again shows it without another question.
  */
 export function usePreviewDecisions(input: PreviewDecisionsInput): PreviewDecisions {
-  const { enabled, token, songKey, fixedPattern, intensity, earStream, source, onSongStage, reading } = input;
+  const { enabled, token, songKey, fixedPattern, intensity, earStream, source, onSongStage, reading, paused = false } =
+    input;
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [asking, setAsking] = useState(false);
   const logRef = useRef<AskLog>(NO_ASKS);
@@ -69,7 +72,7 @@ export function usePreviewDecisions(input: PreviewDecisionsInput): PreviewDecisi
   const heardRef = useRef<AcousticSummary | null>(null);
 
   const running =
-    enabled && token !== '' && songKey !== null && fixedPattern === null && intensity !== 'subtle';
+    enabled && !paused && token !== '' && songKey !== null && fixedPattern === null && intensity !== 'subtle';
 
   const lines = source.kind === 'synced' ? source.lines : null;
   // Only while it runs: the mode off costs nothing.
@@ -194,6 +197,7 @@ export function usePreviewDecisions(input: PreviewDecisionsInput): PreviewDecisi
   const status = ((): PreviewStatus => {
     if (!enabled) return { kind: 'off' };
     if (fixedPattern !== null) return { kind: 'fixed', key: fixedPattern };
+    if (paused) return { kind: 'paused' };
     if (token === '') return { kind: 'no_token' };
     if (intensity === 'subtle') return { kind: 'subtle' };
     if (songKey === null) return { kind: 'no_song' };

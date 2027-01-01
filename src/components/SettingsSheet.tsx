@@ -1,5 +1,6 @@
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
+import type { MuseLink } from '../preview/useMuseLink';
 import { INTENSITY_OPTIONS } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
 import type { Settings } from '../settings/settingsStore';
@@ -10,6 +11,7 @@ import { AUTO_PATTERN } from '../visualizer/patternChoice';
 import { patternReadingLines } from '../visualizer/patternReading';
 import type { PatternReading } from '../visualizer/patternReading';
 import { ChromeButton } from './ChromeButton';
+import { MuseSettings } from './MuseSettings';
 import { PreviewSettings } from './PreviewSettings';
 import { Tick } from './Tick';
 
@@ -21,6 +23,8 @@ export interface SettingsSheetProps {
   onTogglePreview(next: boolean): void;
   /** The bridge token to store; empty to erase the stored one. */
   onSaveToken(next: string): void;
+  onToggleMuse(next: boolean): void;
+  museLink: MuseLink;
   onClose(): void;
   theme?: ChromeTheme;
   /**
@@ -84,6 +88,8 @@ export function SettingsSheet({
   onSelectIntensity,
   onTogglePreview,
   onSaveToken,
+  onToggleMuse,
+  museLink,
   onClose,
   theme = DEFAULT_CHROME_THEME,
   patternReading,
@@ -165,6 +171,12 @@ export function SettingsSheet({
               onToggle={onTogglePreview}
               theme={theme}
             />
+            <MuseSettings
+              enabled={settings.museMode}
+              link={museLink}
+              onToggle={onToggleMuse}
+              theme={theme}
+            />
             {patternReading === undefined ? null : (
               <View style={[styles.devBlock, { borderTopColor: theme.border }]} testID="pattern-reading">
                 <Text style={[styles.devHeading, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
@@ -210,10 +222,10 @@ const styles = StyleSheet.create({
     ...TYPE.heading,
     letterSpacing: 2,
   },
-  // The settings are laid out to fit without scrolling (about 600pt with the
-  // token field). It scrolls when something makes them taller or the sheet
-  // shorter: a large system text size, a small screen, the keyboard, the
-  // development readout.
+  // The settings took about 600pt before the Muse section, which adds some 110
+  // while it is off and its token and pairing while it is on. It scrolls where
+  // that does not fit: a small screen, a large system text size, the keyboard,
+  // the development readout.
   scroll: {
     flexGrow: 0,
     flexShrink: 1,

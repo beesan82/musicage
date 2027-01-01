@@ -6,6 +6,7 @@ import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
 import type { ChromeTheme } from '../../theme/chrome';
 import { MIN_TOUCH, TYPE } from '../../theme/tokens';
 import { earLevelFromDb } from '../../audio/earLevel';
+import type { MuseLink } from '../../preview/useMuseLink';
 import { INTENSITY_OPTIONS } from '../../settings/intensity';
 import type { Intensity } from '../../settings/intensity';
 import type { PatternChoice } from '../../visualizer/patternChoice';
@@ -13,8 +14,18 @@ import { patternReadingLines } from '../../visualizer/patternReading';
 import type { PatternReading } from '../../visualizer/patternReading';
 import { SettingsSheet } from '../SettingsSheet';
 
-const PREVIEW_OFF = { previewMode: false, bridgeToken: '' };
-const previewHandlers = { onTogglePreview: () => undefined, onSaveToken: () => undefined };
+const PREVIEW_OFF = { previewMode: false, bridgeToken: '', museMode: false };
+const museLink: MuseLink = {
+  available: true,
+  status: null,
+  actionFailed: false,
+  send: null,
+  saveToken: () => undefined,
+  startPairing: () => undefined,
+  stopPairing: () => undefined,
+};
+const museHandlers = { museLink, onToggleMuse: () => undefined };
+const previewHandlers = { ...museHandlers, onTogglePreview: () => undefined, onSaveToken: () => undefined };
 
 test('shows the auto-recognize switch with its value and calls onToggleAutoRecognize', async () => {
   const onToggle = jest.fn();
@@ -226,12 +237,13 @@ describe('the preview mode (design spec §11)', () => {
     handlers: { onTogglePreview?: jest.Mock; onSaveToken?: jest.Mock } = {},
   ) => (
     <SettingsSheet
+      {...museHandlers}
       onClose={jest.fn()}
       onSaveToken={handlers.onSaveToken ?? jest.fn()}
       onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={jest.fn()}
       onTogglePreview={handlers.onTogglePreview ?? jest.fn()}
-      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...preview }}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', museMode: false, ...preview }}
       visible
     />
   );
@@ -278,6 +290,78 @@ describe('the preview mode (design spec §11)', () => {
   });
 });
 
+describe('the Muse connection (design spec §12)', () => {
+  const unpaired = { pairing: 'unpaired', advertisedName: null, nodeId: null, hasToken: false, error: null } as const;
+  const sheet = (museMode: boolean, link: Partial<MuseLink> = {}, onToggleMuse = jest.fn()) => (
+    <SettingsSheet
+      {...previewHandlers}
+      museLink={{ ...museLink, status: unpaired, ...link }}
+      onClose={jest.fn()}
+      onSelectIntensity={jest.fn()}
+      onToggleAutoRecognize={jest.fn()}
+      onToggleMuse={onToggleMuse}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF, museMode }}
+      visible
+    />
+  );
+  const textOf = (screen: Awaited<ReturnType<typeof render>>, id: string) => screen.getByTestId(id).props.children;
+
+  test('off: only the switch, apart from the Decisions one', async () => {
+    const onToggleMuse = jest.fn();
+    const screen = await render(sheet(false, {}, onToggleMuse));
+    expect(screen.queryByTestId('muse-token-input')).toBeNull();
+    expect(screen.queryByTestId('muse-pairing')).toBeNull();
+    await fireEvent(screen.getByLabelText('Muse接続（演出案）'), 'valueChange', true);
+    await fireEvent.press(screen.getByTestId('muse-row'));
+    expect(onToggleMuse.mock.calls).toEqual([[true], [true]]);
+  });
+
+  test('a build without the native side says so and offers nothing to press', async () => {
+    const screen = await render(sheet(true, { available: false, status: null }));
+    expect(textOf(screen, 'muse-unavailable')).toContain('接続できません');
+    expect(screen.queryByTestId('muse-token-input')).toBeNull();
+    expect(screen.queryByTestId('muse-pairing')).toBeNull();
+  });
+
+  test('the SDK token is masked, handed on without spaces and gone from the field; a stored one can be erased', async () => {
+    const saveToken = jest.fn();
+    const screen = await render(sheet(true, { saveToken }));
+    expect(screen.getByTestId('muse-token-input').props.secureTextEntry).toBe(true);
+    expect(textOf(screen, 'muse-token-status')).toBe('SDKトークンは未入力です。');
+    expect(screen.queryByTestId('muse-token-clear')).toBeNull();
+
+    await fireEvent.changeText(screen.getByTestId('muse-token-input'), ' fake-sdk-token\n');
+    await fireEvent.press(screen.getByTestId('muse-token-save'));
+    expect(saveToken).toHaveBeenLastCalledWith('fake-sdk-token');
+    expect(JSON.stringify(screen.toJSON())).not.toContain('fake-sdk-token');
+
+    await screen.rerender(sheet(true, { saveToken, status: { ...unpaired, hasToken: true } }));
+    expect(textOf(screen, 'muse-token-status')).toBe('SDKトークンは保存済みです。');
+    await fireEvent.press(screen.getByTestId('muse-token-clear'));
+    expect(saveToken).toHaveBeenLastCalledWith('');
+  });
+
+  test('pairing: start, the name to look for, done, and why it failed', async () => {
+    const startPairing = jest.fn();
+    const stopPairing = jest.fn();
+    const at = (status: MuseLink['status']) => sheet(true, { startPairing, stopPairing, status });
+    const screen = await render(at(unpaired));
+    await fireEvent.press(screen.getByTestId('muse-pairing'));
+    expect(startPairing).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(at({ ...unpaired, pairing: 'waiting', advertisedName: 'FAKE-01' }));
+    expect(textOf(screen, 'muse-pairing-status')).toContain('「FAKE-01」');
+    await fireEvent.press(screen.getByTestId('muse-pairing'));
+    expect(stopPairing).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(at({ ...unpaired, pairing: 'paired', nodeId: 'fake-node' }));
+    expect(textOf(screen, 'muse-pairing-status')).toBe('ペアリング済みです（fake-node）。');
+
+    await screen.rerender(at({ ...unpaired, error: 'bluetooth_denied' }));
+    expect(textOf(screen, 'muse-pairing-status')).toBe('未ペアリングです（Bluetoothが許可されていません）。');
+  });
+});
+
 describe('the operating layer rules (docs/design-tokens.md)', () => {
   const theme = chromeTheme(PALETTE_FAMILIES.find((f) => f.key === 'ai')!.palette, {
     regular: 'Gothic-R',
@@ -297,7 +381,7 @@ describe('the operating layer rules (docs/design-tokens.md)', () => {
 
   test('everything that takes a tap is at least 44pt high', async () => {
     const screen = await render(sheet(true));
-    for (const id of ['auto-recognize-row', 'preview-row', 'bridge-token-input', 'bridge-token-save', 'settings-close']) {
+    for (const id of ['auto-recognize-row', 'preview-row', 'bridge-token-input', 'bridge-token-save', 'muse-row', 'settings-close']) {
       expect(styleOf(screen.getByTestId(id)).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
     }
   });

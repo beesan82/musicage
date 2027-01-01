@@ -12,6 +12,8 @@ import { FIXTURE_LRC, FIXTURE_TRACK } from '../dev/fixture/fixtureSong';
 import { DEFAULT_PALETTE } from '../direction/types';
 import { chromeTheme, withAlpha } from '../theme/chrome';
 import { TYPE } from '../theme/tokens';
+import { LINES as MUSE_LINES, SCORE, SONG } from '../preview/__tests__/museFixture';
+import type { MuseLink } from '../preview/useMuseLink';
 import { parseLrc } from '../recognition/lrc';
 import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
 import { FOLLOW_PATROL_MS } from '../recognition/songFollow';
@@ -37,6 +39,18 @@ jest.mock('../recognition/useEarRecognition', () => ({ useEarRecognition: jest.f
 jest.mock('../settings/useSettings', () => ({ useSettings: jest.fn() }));
 // No stored deck: the stage source keeps one of its own.
 jest.mock('../settings/usePatternDeck', () => ({ usePatternDeck: () => undefined }));
+// The Muse connection as the test sets it; no score is kept on this device.
+let mockMuseLink: MuseLink;
+jest.mock('../preview/useMuseLink', () => ({ useMuseLink: () => mockMuseLink }));
+jest.mock('expo-file-system', () => ({
+  Paths: { document: 'doc' },
+  File: class {
+    exists = false;
+    create() {}
+    write() {}
+    delete() {}
+  },
+}));
 
 // The dev frame-rate probe really runs under jest (requestAnimationFrame
 // fires every ~10 ms) and after one second it appends " · <fps>" to the
@@ -144,6 +158,7 @@ const createSettings = (autoRecognize = true, ready = true, pattern: PatternChoi
     intensity: 'normal' as Intensity,
     previewMode: false,
     bridgeToken: '',
+    museMode: false,
   },
   ready,
   update: jest.fn().mockResolvedValue(undefined),
@@ -167,15 +182,29 @@ const silenceThenSound = async (emitter: EarEmitter) => {
   }
 };
 
+const createMuseLink = (over: Partial<MuseLink> = {}): MuseLink => ({
+  available: false,
+  status: null,
+  actionFailed: false,
+  send: null,
+  saveToken: () => undefined,
+  startPairing: () => undefined,
+  stopPairing: () => undefined,
+  ...over,
+});
+
 const mockApp = ({
   ear = createEar(),
   recognition = createRecognition(),
   settings = createSettings(),
+  museLink = createMuseLink(),
 }: {
   ear?: Ear;
   recognition?: EarRecognitionController;
   settings?: ReturnType<typeof createSettings>;
+  museLink?: MuseLink;
 } = {}) => {
+  mockMuseLink = museLink;
   (useEar as jest.Mock).mockReturnValue(ear);
   (useEarRecognition as jest.Mock).mockReturnValue(recognition);
   (useSettings as jest.Mock).mockReturnValue(settings);
@@ -636,6 +665,7 @@ describe('MusicageApp', () => {
     expect(sheet.getByText('曲の自動読み取り')).toBeTruthy();
     expect(sheet.getByText('演出の強さ')).toBeTruthy();
     expect(sheet.getByText('プレビューモード（Decisions）')).toBeTruthy();
+    expect(sheet.getByText('Muse接続（演出案）')).toBeTruthy();
     expect(sheet.queryAllByTestId(/^(pattern|background)-option-/)).toHaveLength(0);
   });
 
@@ -1053,6 +1083,115 @@ describe('MusicageApp', () => {
         expect(stagePattern()).toBe('snow');
         expect(screen.getByText('固定中: 雪（Decisionsは選びません）')).toBeTruthy();
         expect(fetchMock).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('the Muse staging (design spec §12)', () => {
+      const result: TimestampedLyricResult = {
+        kind: 'timestamped',
+        track: { ...track, ...SONG.track },
+        lines: MUSE_LINES,
+        anchor: { offsetMs: 1_000, anchoredAtMonotonicMs: 10_000 },
+      };
+      const paired = { pairing: 'paired', advertisedName: null, nodeId: 'fake-node', hasToken: true, error: null } as const;
+      const renderMuse = async (send: MuseLink['send'], stored: object = {}, over: Partial<MuseLink> = {}) => {
+        const settings = createSettings(false);
+        Object.assign(settings.settings, { museMode: true }, stored);
+        mockApp({
+          recognition: createRecognition({ ...IDLE_STATE, result }),
+          settings,
+          museLink: createMuseLink({ available: true, status: paired, send, ...over }),
+        });
+        return renderApp({ controlsHoldMs: 60_000 });
+      };
+      const synced = () => {
+        const { source } = lastStageProps();
+        if (source.kind !== 'synced') throw new Error(`expected a synced source, got ${source.kind}`);
+        return source;
+      };
+      const nextLine = async (index: number) => {
+        clockMs = 10_000 - 1_000 + MUSE_LINES[index]!.startMs + 100;
+        await waitFor(() => expect(synced().scheduled.index).toBe(index));
+      };
+
+      it('the score comes on with the next line; one tap goes to the default and back', async () => {
+        let answer: (value: { ok: true; text: string }) => void = () => undefined;
+        const send = jest.fn(
+          (_text: string) => new Promise<{ ok: true; text: string }>((resolve) => {
+            answer = resolve;
+          }),
+        );
+        const screen = await renderMuse(send);
+        await waitFor(() => expect(screen.getByText('既定の演出（AI案を生成中）')).toBeTruthy());
+        expect(send).toHaveBeenCalledTimes(1);
+        for (const { text } of MUSE_LINES) {
+          if (text !== '') expect(send.mock.calls[0]![0]).not.toContain(text);
+        }
+        await waitFor(() => expect(synced().scheduled.index).toBe(0));
+        const own = synced().direction;
+
+        await act(async () => answer({ ok: true, text: JSON.stringify(SCORE) }));
+        expect(screen.getByText('AI案「錨と灯台」に切り替え待ち')).toBeTruthy();
+        expect(synced().direction).toBe(own);
+        await nextLine(1);
+        expect(synced().pattern).toBe('fog');
+        expect(synced().direction).not.toBe(own);
+        expect(screen.getByText('AI案「錨と灯台」')).toBeTruthy();
+
+        await fireEvent.press(screen.getByTestId('muse-toggle'));
+        expect(screen.getByText('既定の演出に切り替え待ち')).toBeTruthy();
+        await nextLine(3);
+        expect(synced().direction).toBe(own);
+        await fireEvent.press(screen.getByTestId('muse-toggle'));
+        await nextLine(4);
+        expect(synced().pattern).toBe('rain');
+        expect(send).toHaveBeenCalledTimes(1);
+      });
+
+      it('a failure leaves the default on, says why, and asks again only on a press', async () => {
+        const send = jest.fn(async () => ({ ok: false, code: 'network' }) as const);
+        const screen = await renderMuse(send);
+        await waitFor(() => expect(screen.getByText('既定の演出（AI案なし・通信エラー）')).toBeTruthy());
+        expect(synced().lines).toBe(result.lines);
+        expect(screen.queryByTestId('muse-toggle')).toBeNull();
+        await showControls(screen);
+        expect(screen.getByTestId('muse-retry')).toBeTruthy();
+        expect(send).toHaveBeenCalledTimes(1);
+      });
+
+      it('Decisions is stopped while the score is on, and the stage says so', async () => {
+        const send = jest.fn(async () => ({ ok: true, text: JSON.stringify(SCORE) }) as const);
+        const screen = await renderMuse(send, { previewMode: true, bridgeToken: 'fake-token' });
+        await waitFor(() => expect(screen.getByTestId('muse-toggle')).toBeTruthy());
+        await nextLine(1);
+        expect(screen.getByText('Decisions: 停止中（AI案が背景を決めています）')).toBeTruthy();
+      });
+
+      it('the log shows what was invented and from what', async () => {
+        const send = jest.fn(async () => ({ ok: true, text: JSON.stringify(SCORE) }) as const);
+        const screen = await renderMuse(send);
+        await waitFor(() => expect(screen.getByTestId('muse-toggle')).toBeTruthy());
+        expect(screen.queryByTestId('muse-log-open')).toBeNull();
+        await showControls(screen);
+        await fireEvent.press(screen.getByTestId('muse-log-open'));
+        const log = within(screen.getByTestId('muse-log'));
+        for (const text of [SCORE.system, SCORE.concept, SCORE.invention, ...SCORE.scenes.map(({ reason }) => reason)]) {
+          expect(log.getByText(text)).toBeTruthy();
+        }
+        await fireEvent.press(screen.getByTestId('muse-log-close'));
+        expect(screen.queryByTestId('muse-log')).toBeNull();
+      });
+
+      it.each([
+        ['off', { museMode: false }, {}, null],
+        ['unpaired', {}, { status: { ...paired, pairing: 'unpaired' } }, '既定の演出（Museと未ペアリング）'],
+      ] as const)('%s: nothing is asked, and the stage is the default’s', async (_name, stored, over, line) => {
+        const send = jest.fn();
+        const screen = await renderMuse(send, stored, over);
+        await waitFor(() => expect(synced().scheduled.index).toBe(0));
+        expect(send).not.toHaveBeenCalled();
+        if (line === null) expect(screen.queryByTestId('muse-bar')).toBeNull();
+        else expect(screen.getByText(line)).toBeTruthy();
       });
     });
 

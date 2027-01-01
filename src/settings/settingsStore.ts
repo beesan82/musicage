@@ -19,6 +19,8 @@ export interface Settings {
    * secret: never print or log it, the sheet only says whether it is stored.
    */
   bridgeToken: string;
+  /** Muse stages each song (design spec §12). Its token and pairing are in the Keychain, never here. */
+  museMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   intensity: DEFAULT_INTENSITY,
   previewMode: false,
   bridgeToken: '',
+  museMode: false,
 };
 
 function settingsFile(): File {
@@ -42,7 +45,7 @@ export async function loadSettings(): Promise<Settings> {
     // Each setting falls back on its own: a file from before `pattern` or
     // `intensity`, or a pattern this build no longer has, must not lose the
     // others.
-    const { autoRecognize, pattern, intensity, previewMode, bridgeToken } = parsed as Partial<
+    const { autoRecognize, pattern, intensity, previewMode, bridgeToken, museMode } = parsed as Partial<
       Record<keyof Settings, unknown>
     >;
     return {
@@ -51,6 +54,7 @@ export async function loadSettings(): Promise<Settings> {
       intensity: isIntensity(intensity) ? intensity : DEFAULT_SETTINGS.intensity,
       previewMode: typeof previewMode === 'boolean' ? previewMode : DEFAULT_SETTINGS.previewMode,
       bridgeToken: typeof bridgeToken === 'string' ? cleanToken(bridgeToken) : DEFAULT_SETTINGS.bridgeToken,
+      museMode: typeof museMode === 'boolean' ? museMode : DEFAULT_SETTINGS.museMode,
     };
   } catch {
     return DEFAULT_SETTINGS;

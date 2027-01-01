@@ -152,11 +152,16 @@ export function StageVisualizer({
   choiceRef.current = fixedPattern;
   const appliedRef = useRef<VisualizerKey | null>(songPattern);
   const pendingRef = useRef<(PendingHandover & { key: VisualizerKey | null }) | null>(null);
+  // A pattern that arrives together with a new line (a Muse scene at its
+  // section's head, design spec §12) is already on a line change.
+  const lineRef = useRef(lineKey);
+  const withLine = lineRef.current !== lineKey;
+  lineRef.current = lineKey;
   if (songPattern !== appliedRef.current) {
     const now = performance.now();
     let pending = pendingRef.current;
     if (pending === null || pending.key !== songPattern) {
-      pending = { key: songPattern, lineKey, sinceMs: now };
+      pending = { key: songPattern, lineKey: withLine ? null : lineKey, sinceMs: now };
       pendingRef.current = pending;
     }
     if (picked || songPattern === null || handoverDue(stage, lineKey, pending, now)) {

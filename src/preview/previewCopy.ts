@@ -8,6 +8,8 @@ export type PreviewStatus =
   | { kind: 'off' }
   | { kind: 'no_token' }
   | { kind: 'fixed'; key: VisualizerKey }
+  /** The Muse staging on stage has the background (design spec §12). */
+  | { kind: 'paused' }
   /** `subtle` has no back pattern to choose. */
   | { kind: 'subtle' }
   | { kind: 'no_song' }
@@ -49,6 +51,8 @@ export function previewLines(
       return own('トークン未入力のため');
     case 'fixed':
       return [`固定中: ${PATTERN_NAMES[status.key]}（Decisionsは選びません）`];
+    case 'paused':
+      return ['Decisions: 停止中（AI案が背景を決めています）'];
     case 'subtle':
       return ['「控えめ」の間、Decisionsは背景を選びません'];
     case 'no_song':

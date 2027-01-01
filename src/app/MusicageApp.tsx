@@ -6,6 +6,8 @@ import type { ListeningStatus } from '../audio/types';
 import { useEar } from '../audio/useEar';
 import { BackgroundStrip } from '../components/BackgroundStrip';
 import { ListeningControls } from '../components/ListeningControls';
+import { MuseScoreSheet } from '../components/MuseScoreSheet';
+import { MuseStageBar } from '../components/MuseStageBar';
 import { OffsetDial, OffsetReadout } from '../components/OffsetDial';
 import { RecognitionControls } from '../components/RecognitionControls';
 import { SettingsSheet } from '../components/SettingsSheet';
@@ -15,7 +17,14 @@ import { DEFAULT_PALETTE } from '../direction/types';
 import { useBurnInDrift } from '../display/useBurnInDrift';
 import { useKeepScreenOn } from '../display/useKeepScreenOn';
 import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
+import { museLines } from '../preview/museCopy';
+import type { MuseSong } from '../preview/musePrompt';
+import type { MuseScore } from '../preview/museScore';
+import { songKeyOf } from '../preview/museScoreStore';
 import { previewLines } from '../preview/previewCopy';
+import { useMuseLink } from '../preview/useMuseLink';
+import { useMuseScore } from '../preview/useMuseScore';
+import { useMuseStage } from '../preview/useMuseStage';
 import { usePreviewDecisions } from '../preview/usePreviewDecisions';
 import { createSongFollower } from '../recognition/songFollow';
 import { lastSyncText, syncReportText } from '../recognition/syncReport';
@@ -138,10 +147,12 @@ export function MusicageApp({
   // after the last touch (not while the settings sheet is open).
   // A finger resting on the timing dial keeps them too.
   const [dialHeld, setDialHeld] = useState(false);
+  // The Muse staging log being read, as it was when it was opened.
+  const [museLog, setMuseLog] = useState<{ score: MuseScore; adjusted: boolean } | null>(null);
   const controls = useTransientControls({
     holdMs: controlsHoldMs,
     leaveMs: reducedMotion ? 0 : CONTROLS_LEAVE_MS,
-    pinned: settingsVisible || dialHeld,
+    pinned: settingsVisible || dialHeld || museLog !== null,
   });
   const { keep: keepControls } = controls;
   const controlsShown = controls.phase === 'shown';
@@ -183,6 +194,32 @@ export function MusicageApp({
     intensity: settings.intensity,
     lyricOffsetMs,
   });
+  // The Muse staging (design spec §12): one score a song, laid over the source.
+  // Not for the fixture. A re-anchor keeps the lines, so the song stays one.
+  const museLink = useMuseLink(ready && settings.museMode);
+  const timed = !playback.active && result?.kind === 'timestamped' ? result : null;
+  const timedTrack = timed?.track ?? null;
+  const timedLines = timed?.lines ?? null;
+  const museSong = useMemo<MuseSong | null>(
+    () =>
+      timedTrack === null || timedLines === null
+        ? null
+        : { key: songKeyOf(timedTrack), track: timedTrack, lines: timedLines },
+    [timedLines, timedTrack],
+  );
+  const muse = useMuseScore({
+    enabled: ready && settings.museMode,
+    song: museSong,
+    untimed: !playback.active && songId !== null && timed === null,
+    link: museLink,
+  });
+  const museReady = muse.state.kind === 'ready' ? muse.state : null;
+  const museStage = useMuseStage({
+    source: stage.source,
+    score: muse.view === 'ai' ? (museReady?.score ?? null) : null,
+    lines: timedLines,
+    fixedPattern,
+  });
   // The preview mode (design spec §11): Decisions' choice goes on stage in
   // place of the song's draw. Everything behind the draw stays as it is.
   const preview = usePreviewDecisions({
@@ -197,14 +234,29 @@ export function MusicageApp({
     source: stage.source,
     onSongStage: showsSongPattern(stage.source),
     reading: stage.patternReading,
+    // Under `subtle` Decisions chooses nothing anyway, and says that.
+    paused: museStage.applied !== null && settings.intensity !== 'subtle',
   });
   const previewPattern = preview.pattern;
   const source = useMemo<StageSource>(
     () =>
-      previewPattern === null || stage.source.kind === 'idle'
-        ? stage.source
-        : { ...stage.source, pattern: previewPattern },
-    [previewPattern, stage.source],
+      previewPattern === null || museStage.source.kind === 'idle'
+        ? museStage.source
+        : { ...museStage.source, pattern: previewPattern },
+    [museStage.source, previewPattern],
+  );
+  const wanted = museStage.pattern;
+  const museText = museLines(
+    muse.state,
+    muse.view,
+    wanted === null
+      ? null
+      : {
+          wanted,
+          fixed: fixedPattern,
+          leftOut: settings.intensity === 'subtle' && VISUALIZER_PLACE[wanted] === 'back',
+          pending: showsSongPattern(source) && shownPattern !== null && shownPattern !== wanted,
+        },
   );
   const previewText = previewLines(preview.status, stage.patternReading?.key ?? null, shownPattern);
   // Always-on object manners: no sleep while listening, and a slow wander of
@@ -213,7 +265,7 @@ export function MusicageApp({
   const drift = useBurnInDrift(reducedMotion);
   // The chrome is printed in the stage's palette. Keyed on the colours, not
   // the palette object, so it is rebuilt only when the song's colours change.
-  const palette = stage.source.direction?.palette ?? DEFAULT_PALETTE;
+  const palette = source.direction?.palette ?? DEFAULT_PALETTE;
   const { background, ink, accent } = palette;
   const theme = useMemo(
     () => chromeTheme({ background, ink, accent }, chromeFonts),
@@ -316,6 +368,14 @@ export function MusicageApp({
     [ready, update],
   );
 
+  const toggleMuse = useCallback(
+    (next: boolean) => {
+      if (!ready) return;
+      void update({ museMode: next });
+    },
+    [ready, update],
+  );
+
   const turnDial = useCallback(
     (next: number) => {
       keepControls();
@@ -397,6 +457,16 @@ export function MusicageApp({
                 ))}
               </View>
             )}
+            <MuseStageBar
+              control={muse}
+              controlsShown={controlsShown}
+              lines={museText}
+              onOpenLog={() => {
+                if (museReady !== null) setMuseLog({ score: museReady.score, adjusted: museReady.adjusted });
+              }}
+              onTouch={keepControls}
+              theme={theme}
+            />
             {syncLine === null ? null : (
               <View pointerEvents="none" style={[styles.syncLine, { backgroundColor: theme.scrim }]}>
                 <Text
@@ -483,11 +553,22 @@ export function MusicageApp({
       <SafeAreaView pointerEvents="box-none" style={styles.fill}>
         <FixtureControl playback={playback} theme={theme} />
       </SafeAreaView>
+      {museLog === null ? null : (
+        <MuseScoreSheet
+          adjusted={museLog.adjusted}
+          onClose={() => setMuseLog(null)}
+          score={museLog.score}
+          theme={theme}
+          visible
+        />
+      )}
       <SettingsSheet
+        museLink={museLink}
         onClose={() => setSettingsVisible(false)}
         onSaveToken={saveToken}
         onSelectIntensity={selectIntensity}
         onToggleAutoRecognize={toggleAutoRecognize}
+        onToggleMuse={toggleMuse}
         onTogglePreview={togglePreview}
         patternReading={__DEV__ ? stage.patternReading : undefined}
         settings={settings}

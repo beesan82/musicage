@@ -2491,6 +2491,18 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(long.getByTestId('pattern-line-band-rule-bars-bold')).toBeTruthy();
   });
 
+  test('a pattern that comes together with a new line does not wait for another (design spec §12)', async () => {
+    const texts = ['夜の底で', '灯をさがす', '窓をあける'];
+    const view = await render(at(withPattern(synced(texts, 0), 'bars')));
+    await view.rerender(at(withPattern(synced(texts, 1), 'bars-bold')));
+    expect(view.getByTestId('pattern-line-band-rule-bars-bold')).toBeTruthy();
+    // Mid-line it waits as before.
+    await view.rerender(at(withPattern(synced(texts, 1), 'bars')));
+    expect(view.getByTestId('pattern-line-band-rule-bars-bold')).toBeTruthy();
+    await view.rerender(at(withPattern(synced(texts, 2), 'bars')));
+    expect(view.getByTestId('pattern-line-band-rule-bars')).toBeTruthy();
+  });
+
   test('the owner’s pick takes the stage at once, mid-line and with no crossfade; the draw still waits, and the stage tells which is on', async () => {
     const onPatternShown = jest.fn();
     const texts = ['夜の底で', '灯をさがす'];
@@ -2641,6 +2653,11 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     await view.rerender(atIntensity(source, 'subtle'));
     expect(life).toEqual({ mounts: 1, unmounts: 1 });
     expect(view.queryByTestId('pattern-line-band-rule-ripple')).toBeNull();
+    // The visualizer stays mounted, so its opacity is re-derived (0.6 → 0.55)
+    // by the UI-thread work the fake timers hold back: run it before reading.
+    await act(async () => {
+      jest.advanceTimersByTime(0);
+    });
     expect(view.getByTestId('pattern-line-band-rule-bars').props.opacity.value).toBeCloseTo(0.55, 9);
     expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
   });

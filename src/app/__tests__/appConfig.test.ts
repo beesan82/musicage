@@ -15,6 +15,11 @@ test('the iOS app is com.musicage.app with a ShazamKit-era microphone copy', () 
   expect(appJson.expo.ios.infoPlist.ITSAppUsesNonExemptEncryption).toBe(false);
 });
 
+test('the Bluetooth copy says what it is for: pairing with Muse (design spec §12)', () => {
+  const copy = appJson.expo.ios.infoPlist.NSBluetoothAlwaysUsageDescription;
+  for (const word of ['Muse', 'ペアリング', 'Bluetooth']) expect(copy).toContain(word);
+});
+
 test('eas.json has a development client profile with internal distribution', () => {
   expect(easJson.build.development).toEqual({ developmentClient: true, distribution: 'internal' });
   expect(easJson.build.preview).toEqual({ distribution: 'internal' });
