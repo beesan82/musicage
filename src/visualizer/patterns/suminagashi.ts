@@ -1,6 +1,7 @@
 import { fnv1a } from '../../direction/hash';
 import type { PrintArea } from '../../typesetting/layout';
 import type { VisualizerBudget, VisualizerPresence } from '../discipline';
+import { clamp01 } from '../follow';
 
 const FIELDS = [[0.7, 0.19], [0.28, 0.54], [0.66, 0.79]] as const;
 const STRAND_SCALES = [0.84, 0.93, 1.02, 1.12] as const;
@@ -47,6 +48,16 @@ export function suminagashiGeometry(seed: number, area: Bounds, bold: boolean = 
     });
     return { x, y, phase: 2 * Math.PI * unit('flow'), strands };
   });
+}
+
+/** The drift's pace while there is sound (build 35; 1 whatever the loudness before): at no reading and at full. */
+export const SUMINAGASHI_PACE_MIN = 0.5;
+export const SUMINAGASHI_PACE_MAX = 5;
+
+/** How fast the water carries the ink for a reading. The drift sums it up, which smooths it. */
+export function suminagashiPace(reading: number): number {
+  'worklet';
+  return SUMINAGASHI_PACE_MIN + (SUMINAGASHI_PACE_MAX - SUMINAGASHI_PACE_MIN) * clamp01(reading);
 }
 
 /** A rigid drift keeps the inked area constant throughout the cycle. */

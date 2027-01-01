@@ -1,5 +1,13 @@
 import { lightBudgetOf } from '../../discipline';
-import { suminagashiBudget, suminagashiDrift, suminagashiGeometry, suminagashiLook } from '../suminagashi';
+import {
+  SUMINAGASHI_PACE_MAX,
+  SUMINAGASHI_PACE_MIN,
+  suminagashiBudget,
+  suminagashiDrift,
+  suminagashiGeometry,
+  suminagashiLook,
+  suminagashiPace,
+} from '../suminagashi';
 
 const area = { left: 0, right: 430, top: 0, bottom: 932 };
 
@@ -22,6 +30,15 @@ test('the flow is slow and periodic, with a stable resting pose', () => {
   for (const [axis, value] of suminagashiDrift(0.7, 48_000).entries()) {
     expect(value).toBeCloseTo(rest[axis]!, 10);
   }
+});
+
+test('the flow is many times faster at a full reading than at none, and a broken one keeps it in range', () => {
+  expect(suminagashiPace(0)).toBe(SUMINAGASHI_PACE_MIN);
+  expect(suminagashiPace(1)).toBe(SUMINAGASHI_PACE_MAX);
+  expect(suminagashiPace(0.6)).toBeGreaterThan(suminagashiPace(0.4));
+  expect(suminagashiPace(Number.NaN)).toBe(SUMINAGASHI_PACE_MIN);
+  expect(suminagashiPace(9)).toBe(SUMINAGASHI_PACE_MAX);
+  expect(SUMINAGASHI_PACE_MAX / SUMINAGASHI_PACE_MIN).toBeGreaterThanOrEqual(5);
 });
 
 test.each(['standard', 'plate'] as const)('%s keeps the full stroke area and light bounded', (presence) => {

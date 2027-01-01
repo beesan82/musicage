@@ -6,9 +6,12 @@ import {
   FOG_DENSITY_MIN,
   FOG_LAYERS,
   FOG_MOON_GRADIENT,
+  FOG_PACE_MAX,
+  FOG_PACE_MIN,
   fogAt,
   fogBudget,
   fogDensity,
+  fogField,
   fogLayers,
   fogLook,
   fogMoon,
@@ -108,16 +111,26 @@ describe('the drift', () => {
     expect(fogAt(bank, AREA.left, -10)).toBe(start);
   });
 
-  test('it sets in with sound and stops exactly in silence', () => {
-    const run = (from: number, silence: number, ms: number) => {
+  test('it crosses the whole screen at the print area’s heights', () => {
+    expect(fogField(AREA, 375)).toEqual({ left: 0, right: 375, top: AREA.top, bottom: AREA.bottom });
+  });
+
+  test('it drifts several times faster for a loud song than for a soft one, and stops exactly in silence', () => {
+    const run = (from: number, db: number, silence: number, ms: number) => {
       let pace = from;
-      for (let t = 0; t < ms; t += 16) pace = fogPace(pace, silence, 16);
+      for (let t = 0; t < ms; t += 16) {
+        pace = fogPace(pace, { energy: earLevelFromDb(db), silence, gain: VIZ_GAIN }, 16);
+      }
       return pace;
     };
-    expect(run(0, 0, 20_000)).toBe(1);
-    expect(run(1, 1, 1500)).toBeLessThan(0.05);
-    expect(run(1, 1, 5000)).toBe(0);
-    expect(run(Number.NaN, 0, 16)).toBeGreaterThanOrEqual(0);
+    expect(run(0, -70, 0, 20_000)).toBeCloseTo(FOG_PACE_MIN, 3);
+    expect(run(0, -30, 0, 20_000)).toBeCloseTo(FOG_PACE_MAX, 3);
+    // Build 35's least (the pace did not know the loudness before it).
+    expect(FOG_PACE_MAX / FOG_PACE_MIN).toBeGreaterThanOrEqual(5);
+    expect(run(FOG_PACE_MIN, -30, 0, 250) - FOG_PACE_MIN).toBeGreaterThan(1);
+    expect(run(1, -30, 1, 1500)).toBeLessThan(0.05);
+    expect(run(1, -30, 1, 5000)).toBe(0);
+    expect(run(Number.NaN, -30, 0, 16)).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -130,14 +143,16 @@ describe('the density', () => {
     return density;
   };
 
-  test('a little thicker for a loud song than for a soft one, never outside its range', () => {
+  test('clearly thicker for a loud song than for a soft one, never outside its range', () => {
+    // Build 35's least (0.8 before it).
+    expect(FOG_DENSITY_MIN).toBeLessThanOrEqual(0.6);
     expect(run(0, -70, 0, 30_000)).toBeCloseTo(FOG_DENSITY_MIN, 3);
     expect(run(0, -30, 0, 30_000)).toBeCloseTo(1, 3);
     expect(run(1, -30, 1, 30_000)).toBe(FOG_DENSITY_MIN);
   });
 
-  test('a loud moment as long as a beat’s flash hardly shows', () => {
-    expect(run(FOG_DENSITY_MIN, -30, 0, 120) - FOG_DENSITY_MIN).toBeLessThan(0.02);
+  test('a loud moment as long as a beat’s flash is no flash', () => {
+    expect(run(FOG_DENSITY_MIN, -30, 0, 120) - FOG_DENSITY_MIN).toBeLessThan(0.1);
   });
 
   test('a broken reading keeps it in range', () => {
@@ -159,8 +174,8 @@ describe('the light', () => {
   };
 
   test.each(PRESENCES)('what is drawn stays under the back cap and within the budget at %s presence', (presence) => {
-    // The widest print area the budget counts with, sampled every STEP px at full density.
-    const area = { left: 24, right: 416, top: 60, bottom: 560 };
+    // The widest screen the budget counts with, sampled every STEP px at full density.
+    const area = { left: 0, right: 440, top: 60, bottom: 560 };
     const STEP = 4;
     const cap = presence === 'plate' ? PLATE_BACK_OPACITY_MAX : BACK_OPACITY_MAX;
     const budget = fogBudget(presence).steadyInk;

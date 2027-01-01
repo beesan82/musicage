@@ -6,6 +6,7 @@ import type { ListeningStatus } from '../audio/types';
 import { useEar } from '../audio/useEar';
 import { BackgroundStrip } from '../components/BackgroundStrip';
 import { ListeningControls } from '../components/ListeningControls';
+import { OffsetDial, OffsetReadout } from '../components/OffsetDial';
 import { RecognitionControls } from '../components/RecognitionControls';
 import { SettingsSheet } from '../components/SettingsSheet';
 import { FixtureControl } from '../dev/fixture/FixtureControl';
@@ -13,7 +14,9 @@ import { useFixturePlayback } from '../dev/fixture/useFixturePlayback';
 import { DEFAULT_PALETTE } from '../direction/types';
 import { useBurnInDrift } from '../display/useBurnInDrift';
 import { useKeepScreenOn } from '../display/useKeepScreenOn';
+import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
 import { createSongFollower } from '../recognition/songFollow';
+import { lastSyncText, syncReportText } from '../recognition/syncReport';
 import type { RecognitionPhase } from '../recognition/types';
 import { useEarRecognition } from '../recognition/useEarRecognition';
 import type { Intensity } from '../settings/intensity';
@@ -21,14 +24,16 @@ import { usePatternDeck } from '../settings/usePatternDeck';
 import { useSettings } from '../settings/useSettings';
 import { chromeFont, chromeTheme, withAlpha } from '../theme/chrome';
 import type { ChromeFonts, ChromeTheme } from '../theme/chrome';
-import { SPACE, TYPE } from '../theme/tokens';
+import { RADIUS, SPACE, TYPE } from '../theme/tokens';
 import { LyricStage } from '../typesetting/LyricStage';
 import type { StageSource } from '../typesetting/LyricStage';
 import { fixedPatternOf } from '../visualizer/patternChoice';
 import type { PatternChoice } from '../visualizer/patternChoice';
 import { VISUALIZER_PLACE } from '../visualizer/patterns';
 import type { VisualizerKey } from '../visualizer/patterns';
+import { useLyricOffset } from './useLyricOffset';
 import { useStageSource } from './useStageSource';
+import { useSyncNotice } from './useSyncNotice';
 import { CONTROLS_HOLD_MS, CONTROLS_LEAVE_MS, useTransientControls } from './useTransientControls';
 
 interface MusicageAppProps {
@@ -126,10 +131,12 @@ export function MusicageApp({
   // stage sits next to a record with nothing but the picture and the words.
   // A tap on the stage brings them up; they leave by themselves a few seconds
   // after the last touch (not while the settings sheet is open).
+  // A finger resting on the timing dial keeps them too.
+  const [dialHeld, setDialHeld] = useState(false);
   const controls = useTransientControls({
     holdMs: controlsHoldMs,
     leaveMs: reducedMotion ? 0 : CONTROLS_LEAVE_MS,
-    pinned: settingsVisible,
+    pinned: settingsVisible || dialHeld,
   });
   const { keep: keepControls } = controls;
   const controlsShown = controls.phase === 'shown';
@@ -152,6 +159,10 @@ export function MusicageApp({
   }, [controls.phase, controlsOpacity, reducedMotion]);
   const playback = useFixturePlayback();
   const { phase, result } = recognition.state;
+  const { report } = recognition;
+  const reportIsNews = useSyncNotice(report);
+  const songId = result !== null && result.kind !== 'not_recognized' ? result.track.trackId : null;
+  const [lyricOffsetMs, setLyricOffsetMs] = useLyricOffset(songId, recognition.manualSyncs);
   const fixedPattern = fixedPatternOf(settings.pattern);
   // The pattern on stage as the stage reports it: a draw waits for the next
   // line, so the source alone does not tell what is in view.
@@ -165,6 +176,7 @@ export function MusicageApp({
     patternDeck,
     fixedPattern,
     intensity: settings.intensity,
+    lyricOffsetMs,
   });
   // Always-on object manners: no sleep while listening, and a slow wander of
   // the text layer so an OLED does not burn the stage and wordmark in.
@@ -223,7 +235,7 @@ export function MusicageApp({
       // The default (on) must not fire before a stored "off" has loaded.
       enabled: loaded && s.autoRecognize && e.kind === 'native' && e.status === 'listening',
     });
-    if (cue !== null) current.recognize();
+    if (cue !== null) current.recognize('auto');
   }, [stage.beat, stage.pastOutro, stage.afterLyrics, stage.shiftCount, phase, ready, settings.autoRecognize, ear.status, ear.longResumeCount]);
 
   // An update before the stored settings load would be overwritten by them.
@@ -260,7 +272,29 @@ export function MusicageApp({
     [ready, update],
   );
 
+  const turnDial = useCallback(
+    (next: number) => {
+      keepControls();
+      setLyricOffsetMs(next);
+    },
+    [keepControls, setLyricOffsetMs],
+  );
+
   const note = backgroundNote(stage.source, fixedPattern, settings.intensity);
+  // The dial moves synced lyrics only, and not the fixture's. While another
+  // song's lyrics are on their way there is nothing left to adjust.
+  const dialShown =
+    stage.source.kind === 'synced' && !playback.active && phase !== 'resolving_lyrics';
+  // What came of the last press (design spec §10.3): on its own for a few
+  // seconds, also once the controls are gone; after that, with the controls.
+  const syncLine =
+    report === null
+      ? null
+      : reportIsNews
+        ? syncReportText(report)
+        : controlsShown
+          ? lastSyncText(report)
+          : null;
 
   return (
     <View style={styles.root} testID="musicage-root">
@@ -305,42 +339,66 @@ export function MusicageApp({
             </View>
           </View>
           <View pointerEvents="box-none" style={styles.content}>
+            {syncLine === null ? null : (
+              <View pointerEvents="none" style={[styles.syncLine, { backgroundColor: theme.scrim }]}>
+                <Text
+                  style={[styles.syncText, chromeFont(theme, 'regular'), { color: theme.ink }]}
+                  testID="sync-line"
+                >
+                  {syncLine}
+                </Text>
+              </View>
+            )}
             {controls.phase === 'hidden' ? null : (
               <Animated.View
                 pointerEvents={controlsShown ? 'auto' : 'none'}
                 style={[styles.controlsStack, { opacity: reducedMotion ? 1 : controlsOpacity }]}
                 testID="controls-stack"
               >
-                <RecognitionControls
-                  onCancel={() => {
-                    controls.keep();
-                    recognition.cancel();
-                  }}
-                  onOpenSettings={() => {
-                    controls.keep();
-                    setSettingsVisible(true);
-                  }}
-                  onRecognize={() => {
-                    controls.keep();
-                    recognition.recognize();
-                  }}
-                  state={recognition.state}
-                  theme={theme}
-                />
-                {/* Only when the ear is not running: there is no stop control. */}
-                <ListeningControls
-                  errorMessage={ear.errorMessage}
-                  onRetry={() => {
-                    controls.keep();
-                    void ear.retry();
-                  }}
-                  onStart={() => {
-                    controls.keep();
-                    void ear.start();
-                  }}
-                  status={ear.status}
-                  theme={theme}
-                />
+                <View pointerEvents="box-none" style={styles.controlsRow}>
+                  <View pointerEvents="box-none" style={styles.controlsColumn}>
+                    {dialShown ? <OffsetReadout theme={theme} value={lyricOffsetMs} /> : null}
+                    <RecognitionControls
+                      messageShown={
+                        report?.status === 'failed' &&
+                        RECOGNITION_COPY[report.reason] === recognition.state.message
+                      }
+                      onOpenSettings={() => {
+                        controls.keep();
+                        setSettingsVisible(true);
+                      }}
+                      onRecognize={() => {
+                        controls.keep();
+                        recognition.recognize('manual');
+                      }}
+                      pressed={report?.status === 'listening'}
+                      state={recognition.state}
+                      theme={theme}
+                    />
+                    {/* Only when the ear is not running: there is no stop control. */}
+                    <ListeningControls
+                      errorMessage={ear.errorMessage}
+                      onRetry={() => {
+                        controls.keep();
+                        void ear.retry();
+                      }}
+                      onStart={() => {
+                        controls.keep();
+                        void ear.start();
+                      }}
+                      status={ear.status}
+                      theme={theme}
+                    />
+                  </View>
+                  {dialShown ? (
+                    <OffsetDial
+                      onChange={turnDial}
+                      onHold={setDialHeld}
+                      theme={theme}
+                      value={lyricOffsetMs}
+                    />
+                  ) : null}
+                </View>
                 <View style={styles.backgroundPicker}>
                   {note === null ? null : (
                     <Text
@@ -393,7 +451,8 @@ const styles = StyleSheet.create({
   },
   // The stage keeps 28pt clear for this row and 130pt for the controls
   // (typesetting/layout.ts). This row is 8 + 20 = 28; the button row, its gap,
-  // the background strip and the foot are 44 + 8 + 68 + 8 = 128.
+  // the background strip and the foot are 44 + 8 + 68 + 8 = 128. The timing
+  // dial and the sync line go above that, over the stage.
   wordmarkRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -430,6 +489,7 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+    gap: SPACE.xs,
     justifyContent: 'flex-end',
     paddingBottom: SPACE.xs,
     paddingHorizontal: SPACE.lg,
@@ -437,6 +497,26 @@ const styles = StyleSheet.create({
   controlsStack: {
     alignItems: 'flex-start',
     gap: SPACE.xs,
+  },
+  // The dial stands 44pt higher than the buttons, over the stage's right foot.
+  controlsRow: {
+    alignItems: 'flex-end',
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    gap: SPACE.xs,
+  },
+  controlsColumn: {
+    alignItems: 'flex-start',
+    flex: 1,
+    gap: SPACE.xs,
+  },
+  syncLine: {
+    alignSelf: 'flex-start',
+    borderRadius: RADIUS.control,
+    paddingHorizontal: SPACE.xs,
+  },
+  syncText: {
+    ...TYPE.note,
   },
   // Out to both edges of the screen, past the controls' side margins.
   backgroundPicker: {

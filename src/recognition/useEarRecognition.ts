@@ -2,19 +2,34 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { EarModule } from '../../modules/expo-musicage-ear/src';
 import type { ListeningStatus } from '../audio/types';
-import { anchorFromRecognition } from '../sync/lyricClock';
-import { LrclibRequestError, lookupLrclib } from './lrclibClient';
+import { anchorFromRecognition, anchorShiftMs } from '../sync/lyricClock';
+import { lookupLrclib } from './lrclibClient';
 import { createLyricsCache } from './lyricsCache';
 import type { LyricsCache } from './lyricsCache';
 import { RECOGNITION_COPY } from './recognitionCopy';
 import { resolveLyrics } from './resolveLyrics';
-import { trackFromRecognition, type RecognitionViewState } from './types';
+import type { SyncFailure, SyncReport } from './syncReport';
+import { trackFromRecognition } from './types';
+import type { LyricResult, RecognitionViewState } from './types';
 
 export const MATCH_TIMEOUT_MS = 20_000;
+/**
+ * The native side ends every match itself (a song, an error or its timeout).
+ * If none of them has arrived by this time, the attempt is ended here, so that
+ * it cannot block the next one.
+ */
+export const MATCH_WATCHDOG_MS = MATCH_TIMEOUT_MS + 5_000;
+
+/** Who asks for a match: a press of the button, or the follower (design spec §10.1). */
+export type RecognizeSource = 'manual' | 'auto';
 
 export interface EarRecognitionController {
   state: RecognitionViewState;
-  recognize(): void;
+  /** What came of the last press; null before the first one. */
+  report: SyncReport | null;
+  /** How many presses have set a song's clock so far. */
+  manualSyncs: number;
+  recognize(source?: RecognizeSource): void;
   cancel(): void;
 }
 
@@ -27,8 +42,17 @@ const UNAVAILABLE: RecognitionViewState = {
 };
 
 interface Attempt {
-  id: number;
   controller: AbortController;
+  /** Someone pressed the button for it, at the start or while it was under way. */
+  manual: boolean;
+  /**
+   * Pressed while the follower's match was under way: what is left of its time
+   * may be a second, so a timeout is followed by one more match in full.
+   */
+  listenAgain: boolean;
+  /** The song is found, its lyrics are being looked up. */
+  resolving: boolean;
+  watchdog?: ReturnType<typeof setTimeout>;
 }
 
 export function useEarRecognition(
@@ -38,8 +62,9 @@ export function useEarRecognition(
   const [state, setState] = useState<RecognitionViewState>(IDLE);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const [report, setReport] = useState<SyncReport | null>(null);
+  const [manualSyncs, setManualSyncs] = useState(0);
   const activeRef = useRef<Attempt | null>(null);
-  const nextIdRef = useRef(0);
   const earStatusRef = useRef(earStatus);
   earStatusRef.current = earStatus;
   const previousStatusRef = useRef(earStatus);
@@ -49,55 +74,126 @@ export function useEarRecognition(
   cacheRef.current ??= createLyricsCache();
   const cache = cacheRef.current;
 
-  const cancel = useCallback(() => {
-    const active = activeRef.current;
-    if (!recognizer) return;
-    activeRef.current = null;
-    if (active) {
-      active.controller.abort();
-      setState((s) =>
-        s.phase === 'listening' || s.phase === 'resolving_lyrics' ? { ...s, phase: 'idle' } : s,
-      );
-    }
-    recognizer.cancelMatch().catch(() => undefined);
-  }, [recognizer]);
+  /** Every attempt ends here, whatever came of it: nothing stays active, and a press gets its report. */
+  const settle = useCallback((attempt: Attempt, outcome: SyncReport | null) => {
+    if (activeRef.current === attempt) activeRef.current = null;
+    clearTimeout(attempt.watchdog);
+    if (!attempt.manual) return;
+    setReport(outcome);
+    if (outcome?.status === 'synced') setManualSyncs((count) => count + 1);
+  }, []);
 
-  const recognize = useCallback(() => {
-    if (!recognizer || activeRef.current) return;
-    const attempt: Attempt = { id: ++nextIdRef.current, controller: new AbortController() };
-    activeRef.current = attempt;
-    setState((s) => ({ ...s, phase: 'listening', message: null, retryable: false }));
-    recognizer.listenForMatch(MATCH_TIMEOUT_MS).catch(() => {
-      if (activeRef.current !== attempt) return;
-      activeRef.current = null;
+  const succeed = useCallback(
+    (attempt: Attempt, result: LyricResult, shiftMs: number | null) => {
+      const atMs = Date.now();
+      settle(
+        attempt,
+        result.kind === 'timestamped' ? { status: 'synced', shiftMs, atMs } : { status: 'found', atMs },
+      );
+      setState({ phase: 'idle', result, message: null, retryable: false });
+    },
+    [settle],
+  );
+
+  const fail = useCallback(
+    (attempt: Attempt, reason: SyncFailure, result?: LyricResult) => {
+      // A LRCLIB lookup still running for it is aborted too, so its result
+      // cannot land on top of the error copy.
+      attempt.controller.abort();
+      settle(attempt, { status: 'failed', reason, atMs: Date.now() });
       setState((s) => ({
         phase: 'idle',
-        result: s.result,
-        message: RECOGNITION_COPY.match_failed,
+        result: result ?? s.result,
+        message: RECOGNITION_COPY[reason],
         retryable: true,
       }));
-    });
-  }, [recognizer]);
+    },
+    [settle],
+  );
+
+  /** Ends the attempt without an answer; `outcome` is what its press is told. */
+  const stop = useCallback(
+    (outcome: SyncReport | null) => {
+      if (!recognizer) return;
+      const active = activeRef.current;
+      if (active) {
+        active.controller.abort();
+        settle(active, outcome);
+        setState((s) =>
+          s.phase === 'listening' || s.phase === 'resolving_lyrics' ? { ...s, phase: 'idle' } : s,
+        );
+      }
+      recognizer.cancelMatch().catch(() => undefined);
+    },
+    [recognizer, settle],
+  );
+  const cancel = useCallback(() => stop(null), [stop]);
+
+  const listen = useCallback(
+    (attempt: Attempt) => {
+      if (!recognizer) return;
+      clearTimeout(attempt.watchdog);
+      attempt.watchdog = setTimeout(() => {
+        if (activeRef.current !== attempt) return;
+        recognizer.cancelMatch().catch(() => undefined);
+        fail(attempt, 'match_timeout');
+      }, MATCH_WATCHDOG_MS);
+      recognizer.listenForMatch(MATCH_TIMEOUT_MS).catch(() => {
+        if (activeRef.current === attempt) fail(attempt, 'match_failed');
+      });
+    },
+    [fail, recognizer],
+  );
+
+  const recognize = useCallback(
+    (source: RecognizeSource = 'manual') => {
+      if (!recognizer) return;
+      const manual = source === 'manual';
+      const active = activeRef.current;
+      if (active) {
+        // A press takes over the follower's match instead of being dropped:
+        // the sound it has heard so far counts.
+        if (manual && !active.manual) {
+          active.manual = true;
+          active.listenAgain = !active.resolving;
+          setReport({ status: active.resolving ? 'resolving' : 'listening' });
+        }
+        return;
+      }
+      // The native side answers this with an error that is not about a match,
+      // so the attempt would wait for an answer that never comes.
+      if (earStatusRef.current !== 'listening') {
+        if (manual) setReport({ status: 'failed', reason: 'mic_not_ready', atMs: Date.now() });
+        return;
+      }
+      const attempt: Attempt = {
+        controller: new AbortController(),
+        manual,
+        listenAgain: false,
+        resolving: false,
+      };
+      activeRef.current = attempt;
+      if (manual) setReport({ status: 'listening' });
+      setState((s) => ({ ...s, phase: 'listening', message: null, retryable: false }));
+      listen(attempt);
+    },
+    [listen, recognizer],
+  );
 
   useEffect(() => {
     if (!recognizer) return undefined;
 
-    const isLive = (attempt: Attempt | null): attempt is Attempt =>
-      attempt !== null && activeRef.current === attempt && earStatusRef.current === 'listening';
-
+    // An attempt lives only while the ear listens (the effect below ends it
+    // otherwise), so an event that finds one is always answered, never dropped.
     const recognitionSub = recognizer.addRecognitionListener((r) => {
       const attempt = activeRef.current;
-      if (!isLive(attempt)) return;
+      if (attempt === null) return;
+      clearTimeout(attempt.watchdog);
 
+      const anchor = anchorFromRecognition(r);
       const current = stateRef.current.result;
       if (current?.kind === 'timestamped' && current.track.trackId === r.trackId) {
-        activeRef.current = null;
-        setState({
-          phase: 'idle',
-          result: { ...current, anchor: anchorFromRecognition(r) },
-          message: null,
-          retryable: false,
-        });
+        succeed(attempt, { ...current, anchor }, anchorShiftMs(current.anchor, anchor));
         return;
       }
 
@@ -106,79 +202,51 @@ export function useEarRecognition(
       // memory, re-anchored on this match, without another LRCLIB request.
       const known = cache.get(track.trackId);
       if (known !== undefined) {
-        activeRef.current = null;
-        setState({
-          phase: 'idle',
-          result: resolveLyrics(track, known, anchorFromRecognition(r)),
-          message: null,
-          retryable: false,
-        });
+        succeed(attempt, resolveLyrics(track, known, anchor), null);
         return;
       }
 
+      attempt.resolving = true;
+      if (attempt.manual) setReport({ status: 'resolving' });
       setState((s) => ({ ...s, phase: 'resolving_lyrics', message: null, retryable: false }));
       lookupLrclib(track, undefined, attempt.controller.signal).then(
         (record) => {
           if (activeRef.current !== attempt) return;
-          activeRef.current = null;
           cache.set(track.trackId, record);
-          setState({
-            phase: 'idle',
-            result: resolveLyrics(track, record, anchorFromRecognition(r)),
-            message: null,
-            retryable: false,
-          });
+          succeed(attempt, resolveLyrics(track, record, anchor), null);
         },
-        (error: unknown) => {
+        () => {
+          // Whoever aborts the lookup has ended the attempt first.
           if (activeRef.current !== attempt) return;
-          activeRef.current = null;
-          if (error instanceof LrclibRequestError && error.kind !== 'aborted') {
-            setState({
-              phase: 'idle',
-              result: { kind: 'lyrics_unavailable', track },
-              message: RECOGNITION_COPY.lyrics_failed,
-              retryable: true,
-            });
-          } else {
-            setState((s) => ({ ...s, phase: 'idle' }));
-          }
+          fail(attempt, 'lyrics_failed', { kind: 'lyrics_unavailable', track });
         },
       );
     });
 
-    const errorSub = recognizer.addErrorListener((e) => {
-      if (
-        e.code !== 'match_timeout' &&
-        e.code !== 'match_failed' &&
-        e.code !== 'invalid_match'
-      ) {
+    const errorSub = recognizer.addErrorListener(({ code }) => {
+      if (code !== 'match_timeout' && code !== 'match_failed' && code !== 'invalid_match') return;
+      const attempt = activeRef.current;
+      if (attempt === null) return;
+      if (code === 'match_timeout' && attempt.listenAgain && !attempt.resolving) {
+        attempt.listenAgain = false;
+        listen(attempt);
         return;
       }
-      const attempt = activeRef.current;
-      if (!isLive(attempt)) return;
-      activeRef.current = null;
-      // The error ends the attempt: a LRCLIB lookup still running for it
-      // (resolving_lyrics) is aborted too, so its result cannot land on top
-      // of the error copy.
-      attempt.controller.abort();
-      setState((s) => ({
-        phase: 'idle',
-        result: s.result,
-        message: RECOGNITION_COPY[e.code as 'match_timeout' | 'match_failed' | 'invalid_match'],
-        retryable: true,
-      }));
+      fail(attempt, code);
     });
 
     return () => {
       recognitionSub.remove();
       errorSub.remove();
     };
-  }, [cache, recognizer]);
+  }, [cache, fail, listen, recognizer, succeed]);
 
   useEffect(() => {
-    if (previousStatusRef.current === 'listening' && earStatus !== 'listening') cancel();
+    if (previousStatusRef.current === 'listening' && earStatus !== 'listening') {
+      stop({ status: 'failed', reason: 'mic_stopped', atMs: Date.now() });
+    }
     previousStatusRef.current = earStatus;
-  }, [earStatus, cancel]);
+  }, [earStatus, stop]);
 
   const cancelRef = useRef(cancel);
   cancelRef.current = cancel;
@@ -186,6 +254,8 @@ export function useEarRecognition(
 
   return {
     state: recognizer ? state : UNAVAILABLE,
+    report,
+    manualSyncs,
     recognize,
     cancel,
   };

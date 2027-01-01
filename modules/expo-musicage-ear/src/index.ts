@@ -30,7 +30,11 @@ export function createEarModule(native: NativeEarModule, converter: ClockConvert
 
   return {
     now: () => native.now(),
-    startListening: () => native.startListening(),
+    startListening: () => {
+      // The app comes back from the background through here, perhaps from a sleep.
+      converter.recalibrate();
+      return native.startListening();
+    },
     stopListening: () => native.stopListening(),
     listenForMatch: (timeoutMs) => native.listenForMatch(timeoutMs),
     cancelMatch: () => native.cancelMatch(),
@@ -38,6 +42,8 @@ export function createEarModule(native: NativeEarModule, converter: ClockConvert
       native.addListener('onFeatures', (e) => l(mapNativeFeatures(e, converter.toJsMs))),
     addRecognitionListener: (l) =>
       native.addListener('onRecognition', (e) => {
+        // The lyric clock is anchored on this time: use the offset of right now.
+        converter.recalibrate();
         const r = mapNativeRecognition(e, converter.toJsMs);
         if (r) l(r);
         else emitError({ code: 'invalid_match' });

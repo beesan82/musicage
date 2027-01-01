@@ -3,14 +3,18 @@ import { useCallback, useEffect } from 'react';
 import { useFrameCallback, useDerivedValue } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
-import { bandTarget } from '../follow';
+import { bandTarget, louderBand } from '../follow';
 import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
 import { rainBirth, rainLook, rainPoint, rainShape, rainSlots } from './rain';
 import { RIPPLE_FIELDS, rippleFrame } from './ripple';
 
+/**
+ * `rain` (rain.ts): it falls on the whole viewport and nothing clips it but
+ * the canvas's own edge (build 35), so a ring is never cut off inside the screen.
+ */
 export function RainPattern({
-  area, songSeed, state, ink, accent, link, reducedMotion, beat, gain, presence, bold = false, testIDPrefix,
+  area, songSeed, viewport, state, ink, accent, link, reducedMotion, beat, gain, presence, bold = false, testIDPrefix,
 }: PatternRendererProps) {
   const look = rainLook(presence, bold);
   const { clock, rings, onsetSeenAtMs, lastKickAtMs, kimeSeenAtMs, nextIndex } = state.rain;
@@ -18,10 +22,7 @@ export function RainPattern({
   const reach = link?.reach;
   const kime = link?.kimeAtMs;
   const time = link?.time;
-  const left = area?.left ?? 0;
-  const right = area?.right ?? 0;
-  const top = area?.top ?? 0;
-  const bottom = area?.bottom ?? 0;
+  const { width, height } = viewport;
   const onFrame = useCallback((info: FrameInfo) => {
     'worklet';
     const quiet = silence.value;
@@ -34,24 +35,24 @@ export function RainPattern({
     clock.value = frame.clock;
     if (frame.kick) {
       lastKickAtMs.value = frame.lastKickAtMs;
-      const reading = bandTarget(energy.value, quiet, gain) * (reach?.value ?? 1);
+      const reading = bandTarget(louderBand(energy.value, low.value), quiet, gain) * (reach?.value ?? 1);
       const birth = rainBirth(
-        rings.value, frame.clock, songSeed, nextIndex.value, reading, { left, right, top, bottom }, bold,
+        rings.value, frame.clock, songSeed, nextIndex.value, reading,
+        { left: 0, right: width, top: 0, bottom: height }, bold,
       );
       rings.value = birth.rings;
       nextIndex.value = birth.nextIndex;
     }
   }, [clock, rings, onsetSeenAtMs, lastKickAtMs, lastOnsetAtMs, low, silence, gain, kime,
-    kimeSeenAtMs, time, energy, reach, songSeed, nextIndex, left, right, top, bottom, bold]);
+    kimeSeenAtMs, time, energy, reach, songSeed, nextIndex, width, height, bold]);
   const active = !reducedMotion && area !== null;
   const frame = useFrameCallback(onFrame, active);
   useEffect(() => { frame.setActive(active); }, [frame, active]);
   if (!area) return null;
   return (
-    <Group clip={{ x: left, y: top, width: right - left, height: bottom - top }}
-      {...({ testID: `viz-${testIDPrefix}-rain` } as object)}>
+    <Group {...({ testID: `viz-${testIDPrefix}-rain` } as object)}>
       {reducedMotion ? [18, 36].map((r, i) => {
-        const point = rainPoint(songSeed, i, area);
+        const point = rainPoint(songSeed, i, { left: 0, right: width, top: 0, bottom: height });
         return <Circle key={i} cx={point.x} cy={point.y} r={r} style="stroke"
           strokeWidth={look.stroke} color={ink} opacity={look.opacity} {...({ testID: `viz-${testIDPrefix}-rain-still-${i}` } as object)} />;
       }) : Array.from({ length: rainSlots(bold) }, (_, slot) => (

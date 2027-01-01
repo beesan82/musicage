@@ -21,17 +21,26 @@ export const VIZ_GAIN = 1.15;
 /**
  * The reach mapping (revised 2026-11-23 after the build 15a review): at
  * VIZ_GAIN a band at VIZ_FLOOR_DB dBFS stands at the base and one at
- * VIZ_FLOOR_DB + VIZ_SPAN_DB at full reach, linear in dB between. The floor
- * is 4 dB over the beat's silence level (SILENCE_RMS ≈ −72 dBFS), so the
- * noise of a room that is only just not silent leaves the row at its base;
+ * VIZ_FLOOR_DB + VIZ_SPAN_DB at full reach, along the contrast curve below.
+ * The floor is 4 dB over the beat's silence level (SILENCE_RMS ≈ −72 dBFS), so
+ * the noise of a room that is only just not silent leaves the row at its base;
  * the top is where loud music's bands go, so ordinary music moves through the
- * middle of the travel instead of pinning the top. 1/30 of the travel per dB
- * is about 2.4 × the old meter's slope at a band of −50 dBFS (the mock's
- * 1.15 against the old 0.45 asked for about 2.6 ×).
+ * middle of the travel instead of pinning the top.
  */
 export const VIZ_FLOOR_DB = -68;
 /** The dB the travel spans at VIZ_GAIN. */
 export const VIZ_SPAN_DB = 30;
+/**
+ * The contrast (build 35, the owner's review of 2027-01-01: "the reaction is
+ * far too thin"). The reading was linear in dB, so a song's 6 dB between a
+ * valley and a peak moved a pattern by 0.2 of its travel. Now the share of the
+ * span is bent about VIZ_PIVOT (−51.5 dBFS, the middle of music at a
+ * living-room level) by the power VIZ_CONTRAST: valleys sink, peaks rise, and
+ * the slope at the pivot is VIZ_CONTRAST times the linear one. The ends stay
+ * where they were: nothing at the floor, full only at the top.
+ */
+export const VIZ_PIVOT = 0.55;
+export const VIZ_CONTRAST = 2.4;
 
 /** Opacity cap of a foot pattern's elements (the band meter's 0.7). */
 export const FOOT_OPACITY_MAX = 0.7;
@@ -65,8 +74,8 @@ export function steadyLightMax(presence: VisualizerPresence = 'standard'): numbe
 }
 
 /**
- * How steep a gain makes the reach against VIZ_GAIN's (1 at VIZ_GAIN; the
- * slider scales the dB slope from the floor). A broken gain answers nothing.
+ * How strong a gain makes the reach against VIZ_GAIN's (1 at VIZ_GAIN). A
+ * broken gain answers nothing.
  */
 export function vizGainScale(gain: number): number {
   'worklet';
@@ -76,8 +85,11 @@ export function vizGainScale(gain: number): number {
 
 /**
  * A band reading (the ear's 0..1, earLevel.ts) as a pattern answers it at
- * `gain`: back to dBFS, then (dB − VIZ_FLOOR_DB) / VIZ_SPAN_DB × the gain's
- * scale, clamped to 0..1, so a loud band saturates instead of overshooting.
+ * `gain`: back to dBFS, its share of the span clamped to 0..1, bent by the
+ * contrast (VIZ_PIVOT, VIZ_CONTRAST), then the gain. A lower gain than
+ * VIZ_GAIN scales the travel down. A higher one lifts every reading toward the
+ * top without reaching it early (1 − (1 − v)^scale), so `bold` answers more
+ * and still does not pin at the top while ordinary music plays.
  * The same mapping for every pattern and every stage. A reading that is not
  * a number answers nothing; +∞ is full.
  *
@@ -91,9 +103,14 @@ export function vizReading(band: number, gain?: number): number {
   if (scale <= 0) return 0;
   if (band === Infinity) return 1;
   if (!(band > 0)) return 0;
-  const v = ((earLevelDb(band) - VIZ_FLOOR_DB) / VIZ_SPAN_DB) * scale;
-  if (!Number.isFinite(v)) return v === Infinity ? 1 : 0;
-  return v < 0 ? 0 : v > 1 ? 1 : v;
+  const share = (earLevelDb(band) - VIZ_FLOOR_DB) / VIZ_SPAN_DB;
+  if (!(share > 0)) return 0;
+  if (share >= 1) return scale < 1 ? scale : 1;
+  const v =
+    share < VIZ_PIVOT
+      ? VIZ_PIVOT * Math.pow(share / VIZ_PIVOT, VIZ_CONTRAST)
+      : 1 - (1 - VIZ_PIVOT) * Math.pow((1 - share) / (1 - VIZ_PIVOT), VIZ_CONTRAST);
+  return scale <= 1 ? v * scale : 1 - Math.pow(1 - v, scale);
 }
 
 /**

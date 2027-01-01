@@ -8,20 +8,29 @@ import { ChromeButton } from './ChromeButton';
 
 export interface RecognitionControlsProps {
   state: RecognitionViewState;
+  /**
+   * The match under way answers a press. While the app listens by itself this
+   * is false: the button stays ready, and a press takes that match over.
+   */
+  pressed?: boolean;
+  /** The message is already printed elsewhere on the controls. */
+  messageShown?: boolean;
   onRecognize(): void;
-  onCancel(): void;
   onOpenSettings(): void;
   theme?: ChromeTheme;
 }
 
 export function RecognitionControls({
   state,
+  pressed = false,
+  messageShown = false,
   onRecognize,
-  onCancel,
   onOpenSettings,
   theme = DEFAULT_CHROME_THEME,
 }: RecognitionControlsProps) {
-  const listening = state.phase === 'listening';
+  // Pressing again must not stop the match: a match takes seconds, and a press
+  // that cancelled it could be repeated for ever without one coming through.
+  const listening = pressed && state.phase === 'listening';
   const resolving = state.phase === 'resolving_lyrics';
   const unavailable = state.phase === 'unavailable';
   const retries =
@@ -40,12 +49,11 @@ export function RecognitionControls({
         : synced
           ? '再同期'
           : '曲を読み取る';
-  const disabled = resolving || unavailable;
-  const onPress = listening ? onCancel : onRecognize;
+  const disabled = listening || resolving || unavailable;
 
   return (
     <View style={styles.root} testID="recognition-controls">
-      {state.message ? (
+      {state.message && !messageShown ? (
         <Text style={[styles.message, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
           {state.message}
         </Text>
@@ -54,7 +62,7 @@ export function RecognitionControls({
         <ChromeButton
           disabled={disabled}
           label={label}
-          onPress={onPress}
+          onPress={onRecognize}
           primary
           testID="recognize-button"
           theme={theme}

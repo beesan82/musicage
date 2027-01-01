@@ -1,6 +1,6 @@
 // `strings` 弦 (design spec §9.1, back pattern; 2026-12-23). Thirteen thin
 // horizontal strings (a koto's) are stretched over the print area. Every beat
-// sets them trembling by about a pixel; a strong beat plucks one of them: it
+// sets them trembling by a pixel or two; a strong beat plucks one of them: it
 // swings wider, turns amber and a node (a point of light) runs along it from
 // one end to the other. One string sounds at a time.
 //
@@ -27,16 +27,16 @@ export const STRINGS_SEGMENTS = 12;
 export const STRINGS_JITTER = 0.18;
 
 /** The tremble every beat gives, px, and how long it lasts, ms. */
-export const STRINGS_BEAT_AMP = 1;
+export const STRINGS_BEAT_AMP = 2;
 export const STRINGS_BEAT_LIFE_MS = 700;
 /** The plucked string's swing, px. */
-export const STRINGS_PLUCK_AMP = 4;
+export const STRINGS_PLUCK_AMP = 6;
 /**
- * The setting's `bold`: more strings, each swinging twice as far. The first and
+ * The setting's `bold`: more strings, each swinging farther. The first and
  * the last keep STRINGS_BOLD_INSET more off the edges, for their swing.
  */
 export const STRINGS_BOLD_COUNT = 19;
-export const STRINGS_BOLD_BEAT_AMP = 2;
+export const STRINGS_BOLD_BEAT_AMP = 3;
 export const STRINGS_BOLD_PLUCK_AMP = 8;
 const STRINGS_BOLD_INSET = 8;
 /** How long a pluck lasts (the node's run from end to end), ms. */

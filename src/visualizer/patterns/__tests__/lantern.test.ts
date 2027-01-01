@@ -1,4 +1,14 @@
-import { lanternEnvelope, lanternLight } from '../lantern';
+import { LANTERN_TAU_MS, lanternEnvelope, lanternLight, lanternLook } from '../lantern';
+
+test('the halo answers the sound soon, and draws in to less than half its widest (build 35’s least)', () => {
+  expect(LANTERN_TAU_MS).toBeLessThanOrEqual(300);
+  for (const presence of ['standard', 'plate'] as const) {
+    for (const bold of [false, true]) {
+      const { minRadius, maxRadius } = lanternLook(presence, bold);
+      expect(minRadius / maxRadius).toBeLessThanOrEqual(0.4);
+    }
+  }
+});
 
 test('the song seeds a repeatable, changing breath', () => {
   const light = lanternLight(17, 2000, 0.5);

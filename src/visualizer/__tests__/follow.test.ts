@@ -11,6 +11,7 @@ import {
   KICK_LOW_MIN,
   KICK_REFRACTORY_MS,
   kickAt,
+  louderBand,
   VIZ_MAX_DT_MS,
 } from '../follow';
 
@@ -56,6 +57,14 @@ describe('the shared steps of the 15b patterns (follow.ts)', () => {
     expect(followTo(0.6, Infinity, 50, 300, 0.5, 1.5)).toBeLessThanOrEqual(1.5);
     expect(followTo(0.6, Number.NaN, 50, 300, 0.5, 1.5)).toBeGreaterThanOrEqual(0.5);
     expect(followTo(0.8, 1, 16, 0, 0, 1)).toBe(0.8);
+  });
+
+  test('louderBand: whichever of the energy and the low band is louder; broken readings are nothing', () => {
+    expect(louderBand(0.3, 0.6)).toBe(0.6);
+    expect(louderBand(0.6, 0.3)).toBe(0.6);
+    expect(louderBand(Number.NaN, 0.3)).toBe(0.3);
+    expect(louderBand(0.3, Number.NaN)).toBe(0.3);
+    expect(louderBand(-1, Number.NaN)).toBe(0);
   });
 
   test('bandTarget: nothing in silence, the visualizer reading otherwise', () => {

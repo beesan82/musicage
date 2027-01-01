@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
+import { louderBand } from '../follow';
 import { takeKime } from '../link';
 import type { PatternRendererProps } from '../registry';
 import { TATEWAKU_LINES, tatewakuFrame, tatewakuLinePoints, tatewakuLook } from './tatewaku';
@@ -31,7 +32,7 @@ export function TatewakuPattern({
 }: PatternRendererProps) {
   const look = useMemo(() => tatewakuLook(presence, bold), [bold, presence]);
   const { sway, swell, speed, phase, onsetSeenAtMs, kimeSeenAtMs } = state.tatewaku;
-  const { energy, confidence, silence, lastOnsetAtMs } = beat;
+  const { energy, low, confidence, silence, lastOnsetAtMs } = beat;
   // The ties to the type (link.ts, build 15d-3): a surge's reach, the kime landing.
   const reach = link?.reach;
   const kimeAt = link?.kimeAtMs;
@@ -50,7 +51,7 @@ export function TatewakuPattern({
           onsetSeenAtMs: onsetSeenAtMs.value,
         },
         {
-          energy: energy.value,
+          energy: louderBand(energy.value, low.value),
           onsetAtMs: lastOnsetAtMs.value,
           confidence: confidence.value,
           silence: silence.value,
@@ -74,6 +75,7 @@ export function TatewakuPattern({
       kimeAt,
       kimeSeenAtMs,
       lastOnsetAtMs,
+      low,
       onsetSeenAtMs,
       phase,
       reach,

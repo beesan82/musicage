@@ -3,8 +3,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
-import type { PrintArea } from '../../typesetting/layout';
-import { frameDt } from '../follow';
+import { frameDt, louderBand } from '../follow';
 import type { PatternRendererProps } from '../registry';
 import { snowAt, snowFlakes, snowPace } from './snow';
 import type { SnowFlake } from './snow';
@@ -12,7 +11,7 @@ import type { SnowFlake } from './snow';
 function Flake({ flake, area, fall, bold, ink, id }: {
   flake: SnowFlake;
   bold: boolean;
-  area: PrintArea;
+  area: Parameters<typeof snowAt>[1];
   /** How far the snow has fallen; undefined for the still picture. */
   fall: SharedValue<number> | undefined;
   ink: SharedValue<string>;
@@ -31,20 +30,26 @@ function Flake({ flake, area, fall, bold, ink, id }: {
  * moves the pace and how far the snow has fallen; in a silent room, once the
  * fall has stopped, nothing is written. Under reduced motion the flakes stand
  * where the seed puts them.
+ *
+ * The snow falls through the whole viewport and nothing clips it but the
+ * canvas's own edge (build 35): a flake comes in and leaves out of sight, and
+ * is never cut off inside the screen.
  */
 export function SnowPattern({
-  area, songSeed, state, beat, ink, presence, bold = false, reducedMotion, gain, testIDPrefix,
+  area, songSeed, viewport, state, beat, ink, presence, bold = false, reducedMotion, gain, testIDPrefix,
 }: PatternRendererProps) {
   const { pace, fall } = state.snow;
-  const { energy, silence } = beat;
+  const { energy, low, silence } = beat;
   const onFrame = useCallback((info: FrameInfo) => {
     'worklet';
     const dt = frameDt(info.timeSincePreviousFrame ?? 0);
     if (dt === 0) return;
-    const next = snowPace(pace.value, { energy: energy.value, silence: silence.value, gain }, dt);
+    const next = snowPace(
+      pace.value, { energy: louderBand(energy.value, low.value), silence: silence.value, gain }, dt,
+    );
     if (next !== pace.value) pace.value = next;
     if (next > 0) fall.value += dt * next;
-  }, [energy, fall, gain, pace, silence]);
+  }, [energy, fall, gain, low, pace, silence]);
 
   const drawn = area !== null && area.right > area.left && area.bottom > area.top;
   const active = drawn && !reducedMotion;
@@ -52,17 +57,17 @@ export function SnowPattern({
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
   const flakes = useMemo(() => snowFlakes(songSeed, presence, bold), [bold, presence, songSeed]);
+  const { width, height } = viewport;
+  const screen = useMemo(() => ({ left: 0, right: width, top: 0, bottom: height }), [width, height]);
   if (!drawn) return null;
-  const print: PrintArea = area;
-  const { left, right, top, bottom } = print;
   const id = `viz-${testIDPrefix}-snow`;
   return (
-    <Group clip={{ x: left, y: top, width: right - left, height: bottom - top }} {...({ testID: id } as object)}>
+    <Group {...({ testID: id } as object)}>
       {flakes.map((flake) => (
         <Flake
           key={flake.index}
           flake={flake}
-          area={print}
+          area={screen}
           fall={active ? fall : undefined}
           bold={bold}
           ink={ink}

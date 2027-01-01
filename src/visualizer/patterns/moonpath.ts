@@ -13,7 +13,7 @@
 // function of the seed, of how long the water has moved and of the beat's swell.
 
 import type { VisualizerBudget, VisualizerPresence } from '../discipline';
-import { clamp01, follow, followTo, frameDt } from '../follow';
+import { bandTarget, clamp01, follow, followTo, frameDt } from '../follow';
 import { scatter } from './rain';
 
 export const MOONPATH_ROWS = 24;
@@ -50,8 +50,11 @@ const BOLD_SWAY_FOOT = 16;
 /** How far the swell lags from one row to the next, radians: it runs down the column. */
 const SWAY_LAG = 0.55;
 
-/** How soon the water moves with sound, and how soon it stops in silence, ms. */
-const START_TAU_MS = 1500;
+/** The water's pace while there is sound (build 35; 1 however loud before): at no reading and at full. */
+export const MOONPATH_PACE_MIN = 0.5;
+export const MOONPATH_PACE_MAX = 2.5;
+/** How soon the water follows the sound, and how soon it stops in silence, ms. */
+export const MOONPATH_PACE_TAU_MS = 250;
 const STOP_TAU_MS = 400;
 /** The beat's lift dies away over this, and the extra glints follow it over that, ms. */
 const LIFT_TAU_MS = 450;
@@ -202,7 +205,7 @@ export function moonpathPoints(row: MoonpathRow, flowMs?: number, swell?: number
 
 /** The numbers the water runs on (patternState.ts holds one shared value for each). */
 export interface MoonpathValues {
-  /** 0 still .. 1 moving. */
+  /** 0 still, MOONPATH_PACE_MIN..MOONPATH_PACE_MAX with sound. */
   pace: number;
   /** How long the water has moved, ms at a pace of 1. */
   flow: number;
@@ -214,21 +217,27 @@ export interface MoonpathValues {
 }
 
 export interface MoonpathInput {
+  energy: number;
   onsetAtMs: number;
   confidence: number;
   silence: number;
+  gain: number;
 }
 
 /**
- * One frame. The water moves at one pace while there is sound, however loud,
- * and comes to a stop in silence. A new onset with sound lifts the beat's
- * glints by the beat's confidence; an onset seen in silence is let go.
+ * One frame. The water moves faster the louder the sound (build 35), so the
+ * swell and the shimmer quicken with it, and comes to a stop in silence. A new
+ * onset with sound lifts the beat's glints by the beat's confidence; an onset
+ * seen in silence is let go.
  */
 export function moonpathFrame(from: MoonpathValues, input: MoonpathInput, dtMs: number): MoonpathValues {
   'worklet';
   const sound = input.silence < 0.5;
   const fresh = Number.isFinite(input.onsetAtMs) && input.onsetAtMs > from.onsetSeenAtMs;
-  const pace = followTo(from.pace, sound ? 1 : 0, dtMs, sound ? START_TAU_MS : STOP_TAU_MS, 0, 1);
+  const target = sound
+    ? MOONPATH_PACE_MIN + (MOONPATH_PACE_MAX - MOONPATH_PACE_MIN) * bandTarget(input.energy, input.silence, input.gain)
+    : 0;
+  const pace = followTo(from.pace, target, dtMs, sound ? MOONPATH_PACE_TAU_MS : STOP_TAU_MS, 0, MOONPATH_PACE_MAX);
   const left = follow(from.lift, 0, dtMs, LIFT_TAU_MS);
   const beat = fresh && sound ? clamp01(input.confidence) : 0;
   const lift = beat > left ? beat : left;

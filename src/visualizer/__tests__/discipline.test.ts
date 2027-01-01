@@ -11,10 +11,12 @@ import {
   STEADY_LIGHT_MAX_255,
   VIZ_FLOOR_DB,
   VIZ_GAIN,
+  VIZ_PIVOT,
   VIZ_SPAN_DB,
   vizGainScale,
   vizReading,
 } from '../discipline';
+import { INTENSITY_GAIN } from '../../settings/intensity';
 import { lanternLook } from '../patterns/lantern';
 import { shadowLook } from '../patterns/shadow';
 import { PATTERN_RENDERERS } from '../registry';
@@ -25,7 +27,7 @@ const SCREENS = [
   { name: 'iPhone (390 × 844)', width: 390, height: 844 },
 ];
 
-describe('VIZ_GAIN: the reaction strength (design spec §9.1, decided 2026-11-16; mapping revised 2026-11-23)', () => {
+describe('VIZ_GAIN: the reaction strength (design spec §9.1, decided 2026-11-16; mapping revised 2026-11-23 and 2027-01-01)', () => {
   const at = (db: number) => vizReading(earLevelFromDb(db));
 
   test('1.15 on the mock’s slider: the band in dBFS, VIZ_FLOOR_DB … +VIZ_SPAN_DB over the whole travel', () => {
@@ -34,10 +36,32 @@ describe('VIZ_GAIN: the reaction strength (design spec §9.1, decided 2026-11-16
     expect(VIZ_SPAN_DB).toBe(30);
     expect(vizGainScale(VIZ_GAIN)).toBe(1);
     expect(at(-68)).toBeCloseTo(0, 9);
-    expect(at(-53)).toBeCloseTo(0.5, 9);
+    expect(at(VIZ_FLOOR_DB + VIZ_PIVOT * VIZ_SPAN_DB)).toBeCloseTo(VIZ_PIVOT, 9);
     expect(at(-38)).toBeCloseTo(1, 9);
-    // Linear in dB between.
-    expect(at(-50) - at(-60)).toBeCloseTo(10 / 30, 9);
+    // Steadily up between: no step, and no dB that answers nothing.
+    for (let db = -67; db <= -39; db += 1) {
+      expect(at(db + 1)).toBeGreaterThan(at(db));
+      expect(at(db + 1) - at(db)).toBeLessThan(0.09);
+    }
+  });
+
+  test('build 35 (2027-01-01): the least a 6 dB swell must move, twice the linear 0.20 that was “too faint”', () => {
+    const swell = (from: number, gain = VIZ_GAIN) =>
+      vizReading(earLevelFromDb(from + 6), gain) - vizReading(earLevelFromDb(from), gain);
+    expect(swell(-54.5)).toBeGreaterThanOrEqual(0.4);
+    expect(swell(-56)).toBeGreaterThanOrEqual(0.4);
+    expect(swell(-52)).toBeGreaterThanOrEqual(0.35);
+    // Soft, living-room, loud: 0.33, 0.60, 0.87 before.
+    expect(at(-58)).toBeCloseTo(0.165, 2);
+    expect(at(-50)).toBeCloseTo(0.661, 2);
+    expect(at(-42)).toBeCloseTo(0.976, 2);
+    // The three steps of the setting keep their order.
+    const subtle = swell(-54.5, VIZ_GAIN * INTENSITY_GAIN.subtle);
+    const normal = swell(-54.5);
+    const bold = swell(-54.5, VIZ_GAIN * INTENSITY_GAIN.bold);
+    expect(subtle).toBeGreaterThanOrEqual(0.28);
+    expect(normal).toBeGreaterThan(subtle);
+    expect(bold).toBeGreaterThan(normal);
   });
 
   test('the beat’s silence level and a room just above it stay at the base', () => {
@@ -48,28 +72,30 @@ describe('VIZ_GAIN: the reaction strength (design spec §9.1, decided 2026-11-16
 
   test('ordinary music moves through the travel instead of pinning the top (the 15a review’s finding)', () => {
     // Soft, living-room and loud band levels land low, mid and high, not all at 1.
-    expect(at(-62)).toBeGreaterThan(0.1);
-    expect(at(-62)).toBeLessThan(0.3);
+    expect(at(-62)).toBeGreaterThan(0.03);
+    expect(at(-62)).toBeLessThan(0.1);
     expect(at(-50)).toBeGreaterThan(0.5);
     expect(at(-50)).toBeLessThan(0.7);
     expect(at(-42)).toBeLessThan(1);
     // The 15a mapping (2.56 × the ear's value) was already full at −62.8 dBFS: 9 dB over silence.
     expect(earLevelFromDb(-62.8) * (1.15 / 0.45)).toBeGreaterThan(0.999);
-    // A kick of +8 dB in the low band moves a rule about a quarter of the travel.
-    expect(at(-46) - at(-54)).toBeCloseTo(8 / 30, 9);
+    // A kick of +8 dB in the low band moves a rule about half the travel.
+    expect(at(-46) - at(-54)).toBeGreaterThan(0.45);
   });
 
-  test('as strong as the mock asked: about 2.4 × the old meter’s slope at a −50 dBFS band', () => {
+  test('twice what the mock asked: about 4.9 × the old meter’s slope at a −50 dBFS band', () => {
     // The old meter drew the ear's value itself: its slope per dB at −50 dBFS.
     const old = earLevelFromDb(-49.5) - earLevelFromDb(-50.5);
     const now = at(-49.5) - at(-50.5);
-    expect(now / old).toBeGreaterThan(2.2);
-    expect(now / old).toBeLessThan(2.7);
+    expect(now / old).toBeGreaterThan(4.4);
+    expect(now / old).toBeLessThan(5.5);
   });
 
-  test('another gain scales the dB slope from the floor', () => {
-    expect(vizReading(earLevelFromDb(-53), VIZ_GAIN / 2)).toBeCloseTo(0.25, 9);
-    expect(vizReading(earLevelFromDb(-53), VIZ_GAIN * 2)).toBe(1);
+  test('a lower gain scales the reading down; a higher one lifts it without pinning it at the top', () => {
+    const v = at(-53);
+    expect(vizReading(earLevelFromDb(-53), VIZ_GAIN / 2)).toBeCloseTo(v / 2, 9);
+    expect(vizReading(earLevelFromDb(-53), VIZ_GAIN * 2)).toBeCloseTo(1 - (1 - v) ** 2, 9);
+    expect(vizReading(earLevelFromDb(-42), VIZ_GAIN * INTENSITY_GAIN.bold)).toBeLessThan(1);
   });
 
   test('saturates at 1, never below 0; a broken reading or gain answers nothing (+∞ is full)', () => {

@@ -9,6 +9,7 @@ import type { LineDirection, SongDirection } from '../../direction/types';
 import type { LyricLine } from '../../recognition/types';
 import { VISUALIZER_KEYS } from '../../visualizer/patterns';
 import type { VisualizerKey } from '../../visualizer/patterns';
+import { FOG_DENSITY_MIN } from '../../visualizer/patterns/fog';
 import { LANTERN_REST_LIGHT, lanternLook } from '../../visualizer/patterns/lantern';
 import { LyricStage } from '../LyricStage';
 import type { LyricStageProps } from '../LyricStage';
@@ -668,10 +669,10 @@ test.each([false, true])('the nameplate draws a fixed moon behind four drifting 
     expect(densities()).toEqual(quiet);
   } else {
     banks().forEach((place, i) => expect(place).not.toEqual(places[i]));
-    // Thicker for the loud song, by a quarter at the most.
+    // Thicker for the loud song, never past the bands' full opacity.
     densities().forEach((density, i) => {
       expect(density).toBeGreaterThan(quiet[i]!);
-      expect(density).toBeLessThanOrEqual(quiet[i]! * 1.25 + 1e-9);
+      expect(density).toBeLessThanOrEqual(quiet[i]! / FOG_DENSITY_MIN + 1e-9);
     });
   }
   expect(skiaRejections(view)).toEqual([]);

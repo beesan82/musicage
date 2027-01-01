@@ -1,10 +1,11 @@
 // `snow` 雪 (design spec §9.1, back pattern; 2026-12-24). Sixteen soft flakes
-// fall slowly through the print area at sixteen depths: the nearer one is, the
-// larger, softer, fainter and faster, and the wider the side wind carries it.
+// fall through the whole screen (build 35; the print area before) at sixteen
+// depths: the nearer one is, the larger, softer, fainter and faster, and the
+// wider the side wind carries it.
 //
-// The light: a flake keeps its one opacity from above the print area to below
-// it and nothing here answers a beat, so the snow never twinkles. Loudness
-// moves only the pace of the fall, a little and slowly.
+// The light: a flake keeps its one opacity from above the screen to below it,
+// so the snow never twinkles. Loudness moves only the pace of the fall: it
+// hangs in the air in a quiet passage and rushes with a loud one.
 //
 // Pure functions; SnowPattern.tsx moves two shared values with snowRate and
 // places each flake with snowAt. A flake's place is a function of the seed and
@@ -41,10 +42,10 @@ export const SNOW_BOLD_SWAY = 20;
 const FAR_SHARE = 0.35;
 
 /** The pace of the fall while there is sound: at no energy and at full. */
-export const SNOW_PACE_MIN = 0.85;
-export const SNOW_PACE_MAX = 1.15;
-/** How slowly the pace follows the energy, and how soon it stops in silence, ms. */
-const PACE_TAU_MS = 1500;
+export const SNOW_PACE_MIN = 0.4;
+export const SNOW_PACE_MAX = 2.2;
+/** How soon the pace follows the sound, and how soon it stops in silence, ms. */
+export const SNOW_PACE_TAU_MS = 250;
 const STOP_TAU_MS = 400;
 
 /** The blur reaches this many sigmas past a flake's edge: beyond it there is nothing to see. */
@@ -104,7 +105,7 @@ export interface SnowFlake {
   opacity: number;
   /** px/s at a pace of 1. */
   speed: number;
-  /** How far above and below the print area it is out of sight, px. */
+  /** How far above and below the screen it is out of sight, px. */
   margin: number;
   /** Where in its fall it starts, 0..1. */
   start: number;
@@ -173,14 +174,14 @@ interface SnowInput {
   gain: number;
 }
 
-/** One frame of the fall's pace: slowly after the energy, to a stop in silence. */
+/** One frame of the fall's pace: after the energy, to a stop in silence. */
 export function snowPace(current: number, input: SnowInput, dtMs: number): number {
   'worklet';
   const sound = input.silence < 0.5;
   const target = sound
     ? SNOW_PACE_MIN + (SNOW_PACE_MAX - SNOW_PACE_MIN) * bandTarget(input.energy, input.silence, input.gain)
     : 0;
-  return followTo(current, target, dtMs, sound ? PACE_TAU_MS : STOP_TAU_MS, 0, SNOW_PACE_MAX);
+  return followTo(current, target, dtMs, sound ? SNOW_PACE_TAU_MS : STOP_TAU_MS, 0, SNOW_PACE_MAX);
 }
 
 /**

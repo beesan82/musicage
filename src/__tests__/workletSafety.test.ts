@@ -10,10 +10,11 @@ import {
 } from '../typesetting/bandMeter';
 import { scrollRevealEdge, scrollRodPosition, toDotOpacity, underLiftFrame, underSinkFrame } from '../typesetting/lineParts';
 import { vizReading } from '../visualizer/discipline';
+import { louderBand } from '../visualizer/follow';
 import { lanternEnvelope, lanternLight } from '../visualizer/patterns/lantern';
 import { landscapeContour, landscapeRidgeY, landscapeRock, landscapeRockOpacity } from '../visualizer/patterns/landscape';
 import { shadowOpacity } from '../visualizer/patterns/shadow';
-import { suminagashiDrift } from '../visualizer/patterns/suminagashi';
+import { suminagashiDrift, suminagashiPace } from '../visualizer/patterns/suminagashi';
 import { moireOffset } from '../visualizer/patterns/moire';
 import { squeezeBandAt, squeezeGaps, squeezePositions } from '../visualizer/patterns/squeeze';
 import {
@@ -132,7 +133,7 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
   const fogBank = fogLayers(17, area)[2]!.banks[1]!;
   const moonRow = moonpathRows(17, area)[20]!;
   const moonFrom = { pace: 0.4, flow: 900, lift: 0.2, swell: 0.1, onsetSeenAtMs: 0 };
-  const moonInput = { onsetAtMs: 1000, confidence: 0.8, silence: 0 };
+  const moonInput = { energy: 0.6, onsetAtMs: 1000, confidence: 0.8, silence: 0, gain: 1.15 };
   const cases: [string, () => unknown, () => unknown][] = [
     ['scrollRodPosition', () => onUiRuntime(scrollRodPosition)(block, 'x', 350, 700), () => scrollRodPosition(block, 'x', 350, 700)],
     ['scrollRevealEdge', () => onUiRuntime(scrollRevealEdge)(block, 'x', 350, 700), () => scrollRevealEdge(block, 'x', 350, 700)],
@@ -158,6 +159,10 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
     ['meterPeakX', () => onUiRuntime(meterPeakX)(50, 10, 300), () => meterPeakX(50, 10, 300)],
     ['meterPeakTop', () => onUiRuntime(meterPeakTop)(0.5, 800), () => meterPeakTop(0.5, 800)],
     ['vizReading', () => onUiRuntime(vizReading)(0.3), () => vizReading(0.3)],
+    ['vizReading above the pivot', () => onUiRuntime(vizReading)(0.7), () => vizReading(0.7)],
+    ['vizReading at a stronger gain', () => onUiRuntime(vizReading)(0.5, 1.6), () => vizReading(0.5, 1.6)],
+    ['louderBand', () => onUiRuntime(louderBand)(0.3, 0.6), () => louderBand(0.3, 0.6)],
+    ['suminagashiPace', () => onUiRuntime(suminagashiPace)(0.6), () => suminagashiPace(0.6)],
     [
       'wavePoints',
       () => onUiRuntime(wavePoints)(waveEmptyHistory(), row, 0, 1),
@@ -199,7 +204,7 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
     ['snowPace', () => onUiRuntime(snowPace)(0.4, lanternInput, 16), () => snowPace(0.4, lanternInput, 16)],
     ['fogAt', () => onUiRuntime(fogAt)(fogBank, 24, 95_000), () => fogAt(fogBank, 24, 95_000)],
     ['fogAt (still)', () => onUiRuntime(fogAt)(fogBank, 24), () => fogAt(fogBank, 24)],
-    ['fogPace', () => onUiRuntime(fogPace)(0.4, 0, 16), () => fogPace(0.4, 0, 16)],
+    ['fogPace', () => onUiRuntime(fogPace)(0.4, lanternInput, 16), () => fogPace(0.4, lanternInput, 16)],
     ['fogDensity', () => onUiRuntime(fogDensity)(0.9, lanternInput, 16), () => fogDensity(0.9, lanternInput, 16)],
     ['moonpathShimmer', () => onUiRuntime(moonpathShimmer)(4000, 1.2, 9500), () => moonpathShimmer(4000, 1.2, 9500)],
     ['moonpathPoints', () => onUiRuntime(moonpathPoints)(moonRow, 9500, 0.5), () => moonpathPoints(moonRow, 9500, 0.5)],

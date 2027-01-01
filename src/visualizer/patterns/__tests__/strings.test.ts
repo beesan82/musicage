@@ -139,7 +139,7 @@ describe('the beat', () => {
 });
 
 describe('the swing', () => {
-  test('about a pixel for the beat, a few for the pluck, within both at the widest reach; gone at the end', () => {
+  test('about two pixels for the beat, a few more for the pluck, within both at the widest reach; gone at the end', () => {
     for (let t = 0; t <= 1000; t += 5) {
       expect(Math.abs(stringsAmplitude(2, t, 0, REACH_MAX, 0, 5, REACH_MAX))).toBeLessThanOrEqual(STRINGS_BEAT_AMP * REACH_MAX);
       expect(Math.abs(stringsAmplitude(5, t, 0, REACH_MAX, 0, 5, REACH_MAX)))

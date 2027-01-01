@@ -20,7 +20,7 @@ import { isUnsyncedKind } from '../recognition/types';
 import type { LyricLine, LyricResult, UnsyncedKind } from '../recognition/types';
 import { isPastLastLine, isPastOutro, scheduleLine } from '../sync/lineScheduler';
 import type { ScheduledLine } from '../sync/lineScheduler';
-import { songPositionMs } from '../sync/lyricClock';
+import { shiftAnchor, songPositionMs } from '../sync/lyricClock';
 import { DEFAULT_INTENSITY } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
 import type { StageSource } from '../typesetting/LyricStage';
@@ -75,6 +75,11 @@ export interface StageSourceInput {
    * waits for the line on stage to leave. The fixture keeps its authored one.
    */
   intensity?: Intensity;
+  /**
+   * The timing dial (design spec §10.5), ms: how far the recognized song's
+   * clock runs ahead of its anchor. The fixture is not moved by it.
+   */
+  lyricOffsetMs?: number;
 }
 
 export interface StageInputs {
@@ -139,6 +144,7 @@ export function useStageSource({
   patternDeck,
   fixedPattern = null,
   intensity = DEFAULT_INTENSITY,
+  lyricOffsetMs = 0,
 }: StageSourceInput): StageInputs {
   const engineRef = useRef<BeatEngine | null>(null);
   engineRef.current ??= createBeatEngine();
@@ -305,7 +311,12 @@ export function useStageSource({
 
   const timed = result?.kind === 'timestamped' ? result : null;
   const timedLines = timed?.lines ?? null;
-  const timedAnchor = timed?.anchor ?? null;
+  // The dial acts here and nowhere else: all that follows reads this anchor.
+  const matchedAnchor = timed?.anchor ?? null;
+  const timedAnchor = useMemo(
+    () => (matchedAnchor === null ? null : shiftAnchor(matchedAnchor, lyricOffsetMs)),
+    [matchedAnchor, lyricOffsetMs],
+  );
   const named = result !== null && result.kind !== 'not_recognized' ? result.track : null;
   const namedTrackId = named?.trackId ?? null;
   const title = named?.title ?? null;

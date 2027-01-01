@@ -1,4 +1,4 @@
-import { anchorFromRecognition, songPositionMs } from '../lyricClock';
+import { anchorFromRecognition, anchorShiftMs, shiftAnchor, songPositionMs } from '../lyricClock';
 
 test('songPositionMs advances by the monotonic delta', () => {
   expect(songPositionMs({ offsetMs: 30_000, anchoredAtMonotonicMs: 1000 }, 2500)).toBe(31_500);

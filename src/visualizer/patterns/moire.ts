@@ -8,9 +8,10 @@ const MAX_GAP = 13;
 // that makes them travel instead of only breathing.
 export const MOIRE_BOLD_RINGS = 13;
 const DRIFT = 0.8;
-const NUDGE = 0.2;
+// What a beat adds (0.2 and 1.5 before build 35). The fringes magnify it several times.
+const NUDGE = 1.2;
 const BOLD_DRIFT = 5;
-const BOLD_NUDGE = 1.5;
+const BOLD_NUDGE = 3;
 
 /** The rings of each of the two fields. */
 export function moireRings(bold: boolean = false): number {

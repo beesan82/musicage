@@ -6,6 +6,8 @@ export const RECOGNITION_COPY: Record<
   | 'match_failed'
   | 'invalid_match'
   | 'lyrics_failed'
+  | 'mic_not_ready'
+  | 'mic_stopped'
   | 'lyrics_unavailable'
   | 'lyrics_unsynced'
   | 'lyrics_plain_sheet'
@@ -17,6 +19,8 @@ export const RECOGNITION_COPY: Record<
   match_failed: '曲の照合に失敗しました。通信を確認してもう一度。',
   invalid_match: '曲の位置を読めませんでした。もう一度。',
   lyrics_failed: '歌詞を取得できませんでした。もう一度。',
+  mic_not_ready: 'マイクが動いていないため、聴き取れませんでした。',
+  mic_stopped: '途中でマイクが止まり、聴き取れませんでした。',
   // The stage's small note under a recognised song it cannot follow (no
   // label claims a sync; each says plainly what was not found).
   lyrics_unavailable: '歌詞が見つかりませんでした',

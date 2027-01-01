@@ -1,7 +1,8 @@
 import type { VisualizerBudget, VisualizerPresence } from '../discipline';
 import { bandTarget, clamp01, follow } from '../follow';
 
-const LANTERN_TAU_MS = 850;
+/** How soon the light follows the sound, ms (850 before build 35). The shadow's lamp shares it. */
+export const LANTERN_TAU_MS = 300;
 export const LANTERN_REST_LIGHT = 0.26;
 
 // The narrow cream core falls off into an amber halo. Keep the alpha stops
@@ -16,15 +17,17 @@ export const LANTERN_COLORS = STOPS.map(({ rgb, alpha }) => `rgba(${rgb}, ${alph
 export const LANTERN_POSITIONS = STOPS.map(({ position }) => position);
 
 export function lanternLook(presence: VisualizerPresence = 'standard', bold: boolean = false) {
+  // The halo draws in far when the song is quiet (build 35); its widest, and so
+  // the light budget, is as before.
   // The setting's `bold`: a wider halo, still within a tenth of the smallest screen.
   if (bold) {
     return presence === 'plate'
-      ? { minRadius: 50, maxRadius: 88, maxOpacity: 0.48 }
-      : { minRadius: 44, maxRadius: 84, maxOpacity: 0.4 };
+      ? { minRadius: 34, maxRadius: 88, maxOpacity: 0.48 }
+      : { minRadius: 30, maxRadius: 84, maxOpacity: 0.4 };
   }
   return presence === 'plate'
-    ? { minRadius: 38, maxRadius: 65, maxOpacity: 0.52 }
-    : { minRadius: 34, maxRadius: 60, maxOpacity: 0.4 };
+    ? { minRadius: 26, maxRadius: 65, maxOpacity: 0.52 }
+    : { minRadius: 22, maxRadius: 60, maxOpacity: 0.4 };
 }
 
 /** Mix close seeds before converting them to a phase. */

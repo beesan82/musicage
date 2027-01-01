@@ -101,7 +101,7 @@ describe('`tatewaku` 立涌 (design spec §9.1; build 15b step 2, in `curtain`�
     c.forEach((p, i) => expect(p.x - a[i]!.x).toBeCloseTo(PITCH * 2, 9));
   });
 
-  test('the swing: narrow at rest, wider with the sway, a little more on a beat, never over 0.26 of a column', () => {
+  test('the swing: narrow at rest, wider with the sway, a little more on a beat, never over 0.32 of a column', () => {
     expect(tatewakuAmplitude(0, 0, PITCH)).toBeCloseTo(TATEWAKU_AMP_REST * PITCH, 9);
     expect(tatewakuAmplitude(1, 0, PITCH)).toBeCloseTo((TATEWAKU_AMP_MAX - TATEWAKU_AMP_BEAT) * PITCH, 9);
     expect(tatewakuAmplitude(1, 1, PITCH)).toBeCloseTo(TATEWAKU_AMP_MAX * PITCH, 9);
@@ -134,20 +134,23 @@ describe('`tatewaku` 立涌 (design spec §9.1; build 15b step 2, in `curtain`�
     expect(tatewakuLinePoints(1, 0.7, 0.2, Number.NaN, AREA)).toEqual(tatewakuLinePoints(1, 0.7, 0.2, 0, AREA));
   });
 
-  test('the sway follows the energy slowly (about 500 ms), wider for a louder song', () => {
+  test('the sway follows the sound within a beat (about 200 ms), far wider for a louder song', () => {
+    // Build 35: a sway from a tenth to full, and a rise up to 0.5 waves a second.
+    expect(TATEWAKU_SWAY_MIN).toBeLessThanOrEqual(0.1);
+    expect(TATEWAKU_RISE_MAX / TATEWAKU_RISE_MIN).toBeGreaterThanOrEqual(8);
     expect(tatewakuSwayTarget(0, 0, VIZ_GAIN)).toBeCloseTo(TATEWAKU_SWAY_MIN, 9);
     expect(tatewakuSwayTarget(LOUD, 0, VIZ_GAIN)).toBeCloseTo(1, 6);
     expect(tatewakuSwayTarget(LOUD, 1, VIZ_GAIN)).toBe(0);
     const after500 = run(496, { energy: LOUD });
-    expect(after500.sway).toBeGreaterThan(0.55);
-    expect(after500.sway).toBeLessThan(0.7);
+    expect(after500.sway).toBeGreaterThan(0.85);
+    expect(after500.sway).toBeLessThan(0.97);
     const quiet = run(4000, { energy: 0 });
     const loud = run(4000, { energy: LOUD });
     expect(quiet.sway).toBeCloseTo(TATEWAKU_SWAY_MIN, 3);
     expect(loud.sway).toBeGreaterThan(0.99);
   });
 
-  test('the steam rises faster with the energy: 0.06 to 0.3 waves a second', () => {
+  test('the steam rises faster with the energy: 0.06 to 0.5 waves a second', () => {
     expect(tatewakuRise(0)).toBeCloseTo(TATEWAKU_RISE_MIN, 12);
     expect(tatewakuRise(1)).toBeCloseTo(TATEWAKU_RISE_MAX, 12);
     expect(tatewakuRise(Number.NaN)).toBeCloseTo(TATEWAKU_RISE_MIN, 12);

@@ -13,9 +13,10 @@ export const VIZ_MAX_DT_MS = 50;
 /**
  * A kick (design spec §9.1 "キック（低域のオンセット）"): an onset the beat
  * engine locked onto (lastOnsetAtMs moved), with sound, while the low band's
- * reading stands at least this high.
+ * reading stands at least this high: about −60.6 dBFS at VIZ_GAIN, where the
+ * linear reading's 0.25 stood before the contrast of build 35.
  */
-export const KICK_LOW_MIN = 0.25;
+export const KICK_LOW_MIN = 0.08;
 /** No two kicks closer than this, ms (333 BPM): bounds how often anything flashes. */
 export const KICK_REFRACTORY_MS = 180;
 /** A follower this close to its target is put on it, so a still room settles exactly. */
@@ -61,6 +62,19 @@ export function followTo(
 export function follow(current: number, target: number, dtMs: number, tauMs: number): number {
   'worklet';
   return followTo(current, target, dtMs, tauMs, 0, 1);
+}
+
+/**
+ * The louder of the energy and the low band (build 35), for the patterns that
+ * answer with their speed. The beat engine's energy is itself a 400 ms
+ * follower, so on its own a kick hardly shows in it; the low band rises with
+ * the kick. Broken readings count as nothing.
+ */
+export function louderBand(energy: number, low: number): number {
+  'worklet';
+  const e = energy > 0 ? energy : 0;
+  const l = low > 0 ? low : 0;
+  return l > e ? l : e;
 }
 
 /** What a follower of a band heads for: nothing in silence, else the band's reading at `gain`. */

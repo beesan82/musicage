@@ -3,14 +3,15 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
-import { frameDt } from '../follow';
+import { frameDt, louderBand } from '../follow';
 import type { PatternRendererProps } from '../registry';
 import {
   FOG_BANK_GRADIENT,
-  FOG_DENSITY_MIN,
+  FOG_DENSITY_STILL,
   FOG_MOON_GRADIENT,
   fogAt,
   fogDensity,
+  fogField,
   fogLayers,
   fogLook,
   fogMoon,
@@ -54,7 +55,7 @@ function Band({ layer, left, drift, density, ink, id }: {
   id: string;
 }) {
   const full = layer.opacity;
-  const opacity = useDerivedValue(() => full * (density?.value ?? FOG_DENSITY_MIN));
+  const opacity = useDerivedValue(() => full * (density?.value ?? FOG_DENSITY_STILL));
   return (
     <Group opacity={opacity} {...({ testID: id } as object)}>
       {layer.banks.map((bank, i) => (
@@ -68,43 +69,51 @@ function Band({ layer, left, drift, density, ink, id }: {
  * `fog` (fog.ts): the moon, then four bands of two banks each. One frame
  * callback moves the pace, the drift and the density; in a silent room, once
  * they have settled, nothing is written. Under reduced motion the bands stand
- * where the seed puts them, at their quiet density.
+ * where the seed puts them, at a fixed density.
+ *
+ * The bands cross the whole screen and nothing clips them but the canvas's own
+ * edge (build 35); every other edge of theirs fades out by itself.
  */
 export function FogPattern({
-  area, songSeed, state, beat, ink, presence, bold, reducedMotion, gain, testIDPrefix,
+  area, songSeed, viewport, state, beat, ink, presence, bold, reducedMotion, gain, testIDPrefix,
 }: PatternRendererProps) {
   const { pace, drift, density } = state.fog;
-  const { energy, silence } = beat;
+  const { energy, low, silence } = beat;
   const onFrame = useCallback((info: FrameInfo) => {
     'worklet';
     const dt = frameDt(info.timeSincePreviousFrame ?? 0);
     if (dt === 0) return;
-    const nextPace = fogPace(pace.value, silence.value, dt);
+    const nextPace = fogPace(
+      pace.value, { energy: louderBand(energy.value, low.value), silence: silence.value, gain }, dt,
+    );
     if (nextPace !== pace.value) pace.value = nextPace;
     if (nextPace > 0) drift.value += dt * nextPace;
+    // The density is light: it follows the energy alone, never a kick.
     const nextDensity = fogDensity(density.value, { energy: energy.value, silence: silence.value, gain }, dt);
     if (nextDensity !== density.value) density.value = nextDensity;
-  }, [density, drift, energy, gain, pace, silence]);
+  }, [density, drift, energy, gain, low, pace, silence]);
 
   const drawn = area !== null && area.right > area.left && area.bottom > area.top;
   const active = drawn && !reducedMotion;
   const frame = useFrameCallback(onFrame, active);
   useEffect(() => { frame.setActive(active); }, [frame, active]);
 
-  const scene = useMemo(
-    () =>
-      area === null
-        ? null
-        : { layers: fogLayers(songSeed, area, presence, bold), moon: fogMoon(songSeed, area, bold) },
-    [area, bold, presence, songSeed],
-  );
+  const { width } = viewport;
+  const scene = useMemo(() => {
+    if (area === null) return null;
+    const field = fogField(area, width);
+    return {
+      left: field.left,
+      layers: fogLayers(songSeed, field, presence, bold),
+      moon: fogMoon(songSeed, field, bold),
+    };
+  }, [area, bold, presence, songSeed, width]);
   if (!drawn || scene === null) return null;
-  const { left, right, top, bottom } = area;
-  const { layers, moon } = scene;
+  const { left, layers, moon } = scene;
   const centre = { x: moon.x, y: moon.y };
   const id = `viz-${testIDPrefix}-fog`;
   return (
-    <Group clip={{ x: left, y: top, width: right - left, height: bottom - top }} {...({ testID: id } as object)}>
+    <Group {...({ testID: id } as object)}>
       <Circle
         cx={moon.x} cy={moon.y} r={moon.radius} opacity={fogLook(presence, bold).moon}
         {...({ testID: `${id}-moon` } as object)}

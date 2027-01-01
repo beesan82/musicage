@@ -12,10 +12,10 @@ test('the seed fixes two separated centres and two distinct ring spacings', () =
   expect(first[1].gap).not.toBe(first[0].gap);
 });
 
-test('the second centre breathes slowly with at most a quarter point of beat response', () => {
+test('the second centre breathes slowly and a beat nudges it by 1.2 px at most', () => {
   expect(moireOffset()).toBe(0);
   expect(moireOffset(3000)).toBeCloseTo(0.8);
-  expect(moireOffset(3000, 3250, 500)).toBeCloseTo(1);
+  expect(moireOffset(3000, 3250, 500)).toBeCloseTo(2);
   expect(moireOffset(3000, 3000, 500)).toBeCloseTo(0.8);
   expect(moireOffset(3000, 3500, 500)).toBeCloseTo(0.8);
   expect(moireOffset(3000, 3250, 0)).toBeCloseTo(0.8);

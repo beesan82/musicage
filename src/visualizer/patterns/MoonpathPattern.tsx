@@ -4,6 +4,7 @@ import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
 import type { PrintArea } from '../../typesetting/layout';
+import { louderBand } from '../follow';
 import type { PatternRendererProps } from '../registry';
 import { moonpathFrame, moonpathPoints, moonpathRows } from './moonpath';
 import type { MoonpathRow } from './moonpath';
@@ -38,10 +39,10 @@ function Row({ row, flow, swell, ink, id }: {
  * glints stand where the seed puts them, without the beat's.
  */
 export function MoonpathPattern({
-  area, songSeed, state, beat, ink, presence, bold, reducedMotion, testIDPrefix,
+  area, songSeed, state, beat, ink, presence, bold, reducedMotion, gain, testIDPrefix,
 }: PatternRendererProps) {
   const { pace, flow, lift, swell, onsetSeenAtMs } = state.moonpath;
-  const { confidence, silence, lastOnsetAtMs } = beat;
+  const { energy, low, confidence, silence, lastOnsetAtMs } = beat;
   const onFrame = useCallback((info: FrameInfo) => {
     'worklet';
     const next = moonpathFrame(
@@ -52,7 +53,13 @@ export function MoonpathPattern({
         swell: swell.value,
         onsetSeenAtMs: onsetSeenAtMs.value,
       },
-      { onsetAtMs: lastOnsetAtMs.value, confidence: confidence.value, silence: silence.value },
+      {
+        energy: louderBand(energy.value, low.value),
+        onsetAtMs: lastOnsetAtMs.value,
+        confidence: confidence.value,
+        silence: silence.value,
+        gain,
+      },
       info.timeSincePreviousFrame ?? 0,
     );
     if (next.pace !== pace.value) pace.value = next.pace;
@@ -60,7 +67,7 @@ export function MoonpathPattern({
     if (next.lift !== lift.value) lift.value = next.lift;
     if (next.swell !== swell.value) swell.value = next.swell;
     if (next.onsetSeenAtMs !== onsetSeenAtMs.value) onsetSeenAtMs.value = next.onsetSeenAtMs;
-  }, [confidence, flow, lastOnsetAtMs, lift, onsetSeenAtMs, pace, silence, swell]);
+  }, [confidence, energy, flow, gain, lastOnsetAtMs, lift, low, onsetSeenAtMs, pace, silence, swell]);
 
   const drawn = area !== null && area.right > area.left && area.bottom > area.top;
   const active = drawn && !reducedMotion;

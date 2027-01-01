@@ -62,7 +62,7 @@ const STEPS: Readonly<Record<VisualizerKey, readonly Step[]>> = {
   lantern: [['最大半径 px', (p, b) => lanternLook(p, b).maxRadius, [60, 84], [65, 88]]],
   stipple: [['点の最大半径 px', (p, b) => stippleLook(p, b).rMax, [2.5, 3.3], [3, 4]]],
   squeeze: [['罫の本数', (_p, b) => squeezeLines(b), [12, 20], [12, 20]]],
-  tatewaku: [['最大の振れ（列幅100）', (_p, b) => tatewakuAmplitude(1, 1, 100, b), [26, 42], [26, 42]]],
+  tatewaku: [['最大の振れ（列幅100）', (_p, b) => tatewakuAmplitude(1, 1, 100, b), [32, 42], [32, 42]]],
   ring: [
     ['罫の本数', (_p, b) => ringRules(b), [64, 80], [64, 80]],
     ['罫の最大の長さ（径300）', (_p, b) => ringRuleLength(1, 1, 300, b), [39, 54], [39, 54]],

@@ -35,7 +35,7 @@ import {
   meterRuleCount,
 } from '../bandMeter';
 import { earLevelFromDb } from '../../audio/earLevel';
-import { VIZ_FLOOR_DB, VIZ_GAIN, VIZ_SPAN_DB, vizReading } from '../../visualizer/discipline';
+import { VIZ_FLOOR_DB, VIZ_GAIN, VIZ_PIVOT, VIZ_SPAN_DB, vizReading } from '../../visualizer/discipline';
 
 const FRAME_MS = 1000 / 60;
 const TRAVEL = METER_MAX_HEIGHT - METER_BASE_HEIGHT;
@@ -132,7 +132,7 @@ describe('meterRuleHeight', () => {
 describe('meterTarget: what the follower heads for', () => {
   test('the band through the reach mapping (build 15: VIZ_GAIN by default; dBFS window since 2026-11-23), saturating at 1', () => {
     // The band in dBFS: VIZ_FLOOR_DB at the base, VIZ_FLOOR_DB + VIZ_SPAN_DB at full reach.
-    expect(meterTarget(earLevelFromDb(VIZ_FLOOR_DB + VIZ_SPAN_DB / 2), 0)).toBeCloseTo(0.5, 9);
+    expect(meterTarget(earLevelFromDb(VIZ_FLOOR_DB + VIZ_SPAN_DB * VIZ_PIVOT), 0)).toBeCloseTo(VIZ_PIVOT, 9);
     expect(meterTarget(earLevelFromDb(-50), 0)).toBeCloseTo(vizReading(earLevelFromDb(-50)), 9);
     expect(meterTarget(0.6, 0, VIZ_GAIN)).toBe(meterTarget(0.6, 0));
     expect(meterTarget(earLevelFromDb(VIZ_FLOOR_DB + VIZ_SPAN_DB + 1), 0)).toBe(1);

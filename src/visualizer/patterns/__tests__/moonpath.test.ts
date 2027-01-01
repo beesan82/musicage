@@ -1,7 +1,10 @@
-import { BACK_OPACITY_MAX, lightBudgetOf, PLATE_BACK_OPACITY_MAX } from '../../discipline';
+import { earLevelFromDb } from '../../../audio/earLevel';
+import { BACK_OPACITY_MAX, lightBudgetOf, PLATE_BACK_OPACITY_MAX, VIZ_GAIN } from '../../discipline';
 import {
   MOONPATH_GLINT_MIN,
   MOONPATH_GLINTS_MAX,
+  MOONPATH_PACE_MAX,
+  MOONPATH_PACE_MIN,
   MOONPATH_ROWS,
   moonpathBudget,
   moonpathFrame,
@@ -18,7 +21,8 @@ const PRESENCES = ['standard', 'plate'] as const;
 const FRAME_MS = 16;
 
 const START: MoonpathValues = { pace: 0, flow: 0, lift: 0, swell: 0, onsetSeenAtMs: 0 };
-const SOUND: MoonpathInput = { onsetAtMs: 0, confidence: 1, silence: 0 };
+const SOUND: MoonpathInput = { energy: 0, onsetAtMs: 0, confidence: 1, silence: 0, gain: VIZ_GAIN };
+const LOUD: MoonpathInput = { ...SOUND, energy: earLevelFromDb(-30) };
 
 /** The length of light a row shows, px. */
 const lengthOf = (row: MoonpathRow, flow?: number, swell?: number) => {
@@ -102,18 +106,22 @@ describe('the water', () => {
     expect(moonpathPoints(row, -10, -1)).toEqual(still);
   });
 
-  test('it moves at one pace with sound and stops exactly in silence', () => {
+  test('it moves several times faster for a loud song than for a soft one, and stops exactly in silence', () => {
     let v = START;
     for (let t = 0; t < 20_000; t += FRAME_MS) v = moonpathFrame(v, SOUND, FRAME_MS);
-    expect(v.pace).toBe(1);
+    expect(v.pace).toBe(MOONPATH_PACE_MIN);
+    for (let t = 0; t < 20_000; t += FRAME_MS) v = moonpathFrame(v, LOUD, FRAME_MS);
+    expect(v.pace).toBe(MOONPATH_PACE_MAX);
+    // Build 35's least (the pace did not know the loudness before it).
+    expect(MOONPATH_PACE_MAX / MOONPATH_PACE_MIN).toBeGreaterThanOrEqual(5);
     for (let t = 0; t < 10_000; t += FRAME_MS) v = moonpathFrame(v, { ...SOUND, silence: 1 }, FRAME_MS);
     expect(v).toMatchObject({ pace: 0, lift: 0, swell: 0 });
     expect(moonpathFrame(v, { ...SOUND, silence: 1 }, FRAME_MS)).toEqual(v);
   });
 
   test('a long frame counts for 50 ms at most, a broken one for nothing', () => {
-    const moving = { ...START, pace: 1 };
-    expect(moonpathFrame(moving, SOUND, 5000).flow).toBeCloseTo(50, 9);
+    const moving = { ...START, pace: MOONPATH_PACE_MIN };
+    expect(moonpathFrame(moving, SOUND, 5000).flow).toBeCloseTo(50 * MOONPATH_PACE_MIN, 9);
     expect(moonpathFrame(moving, SOUND, Number.NaN).flow).toBe(0);
     expect(moonpathFrame(moving, SOUND, -16).flow).toBe(0);
   });
@@ -146,14 +154,14 @@ describe('the beat', () => {
     expect(moonpathFrame(quiet, { ...SOUND, onsetAtMs: 1000 }, FRAME_MS).lift).toBe(0);
   });
 
-  test('the whole column never blinks, whatever the tempo', () => {
+  test('the whole column never blinks, whatever the tempo, at its fastest', () => {
     const rows = moonpathRows(SEED, AREA, 'plate');
     for (const bpm of [70, 110, 180]) {
       const period = 60_000 / bpm;
       let v = START;
       let before = inkOf(rows, 0, 0);
       for (let t = FRAME_MS; t < 20_000; t += FRAME_MS) {
-        v = moonpathFrame(v, { ...SOUND, onsetAtMs: 1 + Math.floor(t / period) * period }, FRAME_MS);
+        v = moonpathFrame(v, { ...LOUD, onsetAtMs: 1 + Math.floor(t / period) * period }, FRAME_MS);
         const now = inkOf(rows, v.flow, v.swell);
         // Under 3% a frame, up or down.
         expect(Math.abs(now - before) / before).toBeLessThan(0.03);

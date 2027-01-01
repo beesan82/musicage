@@ -8,7 +8,7 @@ import type {
 import type { ListeningStatus } from '../../audio/types';
 import { LrclibRequestError, lookupLrclib } from '../lrclibClient';
 import { RECOGNITION_COPY } from '../recognitionCopy';
-import { useEarRecognition } from '../useEarRecognition';
+import { MATCH_WATCHDOG_MS, useEarRecognition } from '../useEarRecognition';
 
 jest.mock('../lrclibClient', () => {
   const actual = jest.requireActual('../lrclibClient');
@@ -267,11 +267,153 @@ describe('useEarRecognition', () => {
     expect(result.current.state.retryable).toBe(true);
   });
 
-  test('recognize while listening is a no-op', async () => {
+  test('pressing again while a press is being answered neither restarts nor cancels it', async () => {
     const { result } = await setup();
     await act(async () => result.current.recognize());
     await act(async () => result.current.recognize());
     expect(fake.listenForMatch).toHaveBeenCalledTimes(1);
+    expect(fake.cancelMatch).not.toHaveBeenCalled();
+    await emitRecognition(rec());
+    await waitFor(() => expect(result.current.report).toMatchObject({ status: 'synced' }));
+  });
+
+  describe('the report of a press (design spec §10.3)', () => {
+    const syncedOnStage = async () => {
+      const hook = await setup();
+      await act(async () => hook.result.current.recognize('auto'));
+      await emitRecognition(rec());
+      await waitFor(() => expect(hook.result.current.state.phase).toBe('idle'));
+      return hook;
+    };
+
+    test('a re-sync reports how far it moved the clock', async () => {
+      const { result } = await syncedOnStage();
+      // Matches of the app's own are not reported.
+      expect(result.current.report).toBeNull();
+      expect(result.current.manualSyncs).toBe(0);
+
+      await act(async () => result.current.recognize('manual'));
+      expect(result.current.report).toEqual({ status: 'listening' });
+      // The old clock says 52_345 here; the song is at 53_145.
+      await emitRecognition(rec({ matchedAtMonotonicMs: 50_000, currentOffsetMs: 53_145 }));
+      expect(result.current.report).toMatchObject({ status: 'synced', shiftMs: 800 });
+      expect(result.current.manualSyncs).toBe(1);
+    });
+
+    test('a first recognition has no shift, and a song without synced lyrics no sync', async () => {
+      const { result } = await setup();
+      await act(async () => result.current.recognize());
+      await emitRecognition(rec());
+      await waitFor(() => expect(result.current.report).toMatchObject({ status: 'synced', shiftMs: null }));
+
+      lookup.mockResolvedValueOnce(null);
+      await act(async () => result.current.recognize());
+      await emitRecognition(rec({ trackId: 't2' }));
+      await waitFor(() => expect(result.current.report).toMatchObject({ status: 'found' }));
+      expect(result.current.manualSyncs).toBe(1);
+    });
+
+    test.each(['match_timeout', 'match_failed', 'invalid_match'] as const)(
+      '%s is reported with its reason, and the next press listens again',
+      async (code) => {
+        const { result } = await setup();
+        await act(async () => result.current.recognize());
+        await emitError({ code });
+        expect(result.current.report).toMatchObject({ status: 'failed', reason: code });
+        await act(async () => result.current.recognize());
+        expect(fake.listenForMatch).toHaveBeenCalledTimes(2);
+        expect(result.current.report).toEqual({ status: 'listening' });
+      },
+    );
+
+    test('a failed lyrics lookup is reported', async () => {
+      lookup.mockRejectedValueOnce(new LrclibRequestError('network'));
+      const { result } = await setup();
+      await act(async () => result.current.recognize());
+      await emitRecognition(rec());
+      await waitFor(() =>
+        expect(result.current.report).toMatchObject({ status: 'failed', reason: 'lyrics_failed' }),
+      );
+    });
+
+    test('a press during the patrol takes its match over, without cancelling it', async () => {
+      const { result } = await syncedOnStage();
+      await act(async () => result.current.recognize('auto'));
+      expect(result.current.report).toBeNull();
+      await act(async () => result.current.recognize('manual'));
+      expect(result.current.report).toEqual({ status: 'listening' });
+      expect(fake.listenForMatch).toHaveBeenCalledTimes(2);
+      expect(fake.cancelMatch).not.toHaveBeenCalled();
+
+      await emitRecognition(rec({ matchedAtMonotonicMs: 50_000, currentOffsetMs: 52_345 }));
+      expect(result.current.report).toMatchObject({ status: 'synced', shiftMs: 0 });
+      expect(result.current.manualSyncs).toBe(1);
+    });
+
+    test('a patrol match that times out after the press is followed by one in full, and only one', async () => {
+      const { result } = await setup();
+      await act(async () => result.current.recognize('auto'));
+      await act(async () => result.current.recognize('manual'));
+      await emitError({ code: 'match_timeout' });
+      expect(fake.listenForMatch).toHaveBeenCalledTimes(2);
+      expect(result.current.state.phase).toBe('listening');
+      expect(result.current.report).toEqual({ status: 'listening' });
+      await emitError({ code: 'match_timeout' });
+      expect(fake.listenForMatch).toHaveBeenCalledTimes(2);
+      expect(result.current.state.phase).toBe('idle');
+      expect(result.current.report).toMatchObject({ status: 'failed', reason: 'match_timeout' });
+    });
+
+    test.each<ListeningStatus>(['idle', 'requesting', 'denied', 'error'])(
+      'a press while the ear is %s asks for nothing and says why; once it listens a press works',
+      async (status) => {
+        const { result, rerender } = await setup(status);
+        await act(async () => result.current.recognize());
+        expect(fake.listenForMatch).not.toHaveBeenCalled();
+        expect(result.current.state.phase).toBe('idle');
+        expect(result.current.report).toMatchObject({ status: 'failed', reason: 'mic_not_ready' });
+
+        await rerender({ s: 'listening' });
+        await act(async () => result.current.recognize());
+        expect(fake.listenForMatch).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test('a match lost because the ear stopped leaves no attempt behind, and says why', async () => {
+      const { result, rerender } = await setup();
+      await act(async () => result.current.recognize());
+      await rerender({ s: 'idle' });
+      await emitRecognition(rec());
+      expect(lookup).not.toHaveBeenCalled();
+      expect(result.current.report).toMatchObject({ status: 'failed', reason: 'mic_stopped' });
+
+      await rerender({ s: 'listening' });
+      await act(async () => result.current.recognize());
+      expect(fake.listenForMatch).toHaveBeenCalledTimes(2);
+      expect(result.current.state.phase).toBe('listening');
+    });
+
+    test('a match the native side never ends is ended by the watchdog', async () => {
+      const { result } = await setup();
+      jest.useFakeTimers();
+      try {
+        await act(async () => result.current.recognize());
+        await act(async () => {
+          jest.advanceTimersByTime(MATCH_WATCHDOG_MS - 1);
+        });
+        expect(result.current.state.phase).toBe('listening');
+        await act(async () => {
+          jest.advanceTimersByTime(1);
+        });
+        expect(result.current.state.phase).toBe('idle');
+        expect(result.current.report).toMatchObject({ status: 'failed', reason: 'match_timeout' });
+        await act(async () => result.current.recognize());
+        expect(fake.listenForMatch).toHaveBeenCalledTimes(2);
+        await act(async () => result.current.cancel());
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   test('unmount cancels the native match', async () => {

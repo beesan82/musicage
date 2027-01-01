@@ -98,11 +98,18 @@ describe('the pace', () => {
     return pace;
   };
 
-  test('a little faster for a loud song than for a soft one, never outside its range', () => {
+  test('several times faster for a loud song than for a soft one, never outside its range', () => {
     expect(run(0, -70, 0, 20_000)).toBeCloseTo(SNOW_PACE_MIN, 3);
     expect(run(0, -30, 0, 20_000)).toBeCloseTo(SNOW_PACE_MAX, 3);
-    // A loud moment hardly shows: it follows over seconds, not beats.
-    expect(run(SNOW_PACE_MIN, -30, 0, 100) - SNOW_PACE_MIN).toBeLessThan(0.03);
+    // Build 35's least (1.35 × before it, which could not be seen).
+    expect(SNOW_PACE_MAX / SNOW_PACE_MIN).toBeGreaterThanOrEqual(5);
+  });
+
+  test('a loud moment shows within a tenth of a second, and a 6 dB swell within a beat', () => {
+    expect(run(SNOW_PACE_MIN, -30, 0, 100) - SNOW_PACE_MIN).toBeGreaterThan(0.3);
+    // 500 ms of each, as a song at 60 bpm swells. Before build 35 the pace moved about 0.02.
+    const soft = run(1, -54.5, 0, 4000);
+    expect(run(soft, -48.5, 0, 500) - soft).toBeGreaterThan(0.5);
   });
 
   test('silence stops it within a few seconds, exactly', () => {

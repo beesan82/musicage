@@ -15,15 +15,19 @@ const idleState: RecognitionViewState = {
   retryable: false,
 };
 
-function setup(state: RecognitionViewState) {
-  const handlers = { onRecognize: jest.fn(), onCancel: jest.fn(), onOpenSettings: jest.fn() };
-  return { handlers, render: () => render(<RecognitionControls state={state} {...handlers} />) };
+function setup(state: RecognitionViewState, pressed = false) {
+  const handlers = { onRecognize: jest.fn(), onOpenSettings: jest.fn() };
+  return {
+    handlers,
+    render: () => render(<RecognitionControls pressed={pressed} state={state} {...handlers} />),
+  };
 }
 
 describe('RecognitionControls', () => {
   test.each<[RecognitionPhase, string, boolean]>([
     ['idle', '曲を読み取る', false],
-    ['listening', '聴き取り中…', false],
+    // The app listens by itself: the button is ready to take that match over.
+    ['listening', '曲を読み取る', false],
     ['resolving_lyrics', '歌詞を探しています…', true],
     ['unavailable', '曲を読み取る', true],
   ])('phase %s shows %s (disabled %s)', async (phase, label, disabled) => {
@@ -32,22 +36,37 @@ describe('RecognitionControls', () => {
     expect(Boolean(button.props.accessibilityState.disabled)).toBe(disabled);
   });
 
-  test('listening press cancels, idle press recognizes', async () => {
-    const listening = setup({ ...idleState, phase: 'listening' });
-    const a = await listening.render();
-    await fireEvent.press(a.getByRole('button', { name: '聴き取り中…' }));
-    expect(listening.handlers.onCancel).toHaveBeenCalledTimes(1);
-    expect(listening.handlers.onRecognize).not.toHaveBeenCalled();
-    await a.unmount();
-
+  test('an idle press recognizes', async () => {
     const idle = setup(idleState);
-    const b = await idle.render();
-    await fireEvent.press(b.getByRole('button', { name: '曲を読み取る' }));
+    const screen = await idle.render();
+    await fireEvent.press(screen.getByRole('button', { name: '曲を読み取る' }));
     expect(idle.handlers.onRecognize).toHaveBeenCalledTimes(1);
   });
 
+  test('while a press is being answered the button says so and takes no other', async () => {
+    const s = setup({ ...idleState, phase: 'listening' }, true);
+    const screen = await s.render();
+    const button = screen.getByRole('button', { name: '聴き取り中…' });
+    expect(button.props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(button);
+    expect(s.handlers.onRecognize).not.toHaveBeenCalled();
+  });
+
+  test('a message printed elsewhere is not repeated, and the button still offers a retry', async () => {
+    const screen = await render(
+      <RecognitionControls
+        messageShown
+        onOpenSettings={jest.fn()}
+        onRecognize={jest.fn()}
+        state={{ ...idleState, message: RECOGNITION_COPY.match_timeout }}
+      />,
+    );
+    expect(screen.queryByText(RECOGNITION_COPY.match_timeout)).toBeNull();
+    expect(screen.getByRole('button', { name: 'もう一度読み取る' })).toBeTruthy();
+  });
+
   test.each<RecognitionPhase>(['resolving_lyrics', 'unavailable'])(
-    'pressing the disabled button in phase %s calls neither onRecognize nor onCancel',
+    'pressing the disabled button in phase %s asks for nothing',
     async (phase) => {
       const s = setup({ ...idleState, phase });
       const screen = await s.render();
@@ -57,7 +76,6 @@ describe('RecognitionControls', () => {
       await fireEvent.press(button);
 
       expect(s.handlers.onRecognize).not.toHaveBeenCalled();
-      expect(s.handlers.onCancel).not.toHaveBeenCalled();
     },
   );
 
@@ -92,14 +110,13 @@ describe('RecognitionControls', () => {
       expect(screen.queryByRole('button', { name: '曲を読み取る' })).toBeNull();
       await fireEvent.press(screen.getByRole('button', { name: '再同期' }));
       expect(s.handlers.onRecognize).toHaveBeenCalledTimes(1);
-      expect(s.handlers.onCancel).not.toHaveBeenCalled();
     });
 
-    test('while the re-sync is listening the button cancels, as for any match', async () => {
+    test('while the app listens by itself a press of 再同期 still gets through', async () => {
       const s = setup({ ...synced, phase: 'listening' });
       const screen = await s.render();
-      await fireEvent.press(screen.getByRole('button', { name: '聴き取り中…' }));
-      expect(s.handlers.onCancel).toHaveBeenCalledTimes(1);
+      await fireEvent.press(screen.getByRole('button', { name: '再同期' }));
+      expect(s.handlers.onRecognize).toHaveBeenCalledTimes(1);
     });
 
     test('a failed re-sync offers a retry and keeps its message', async () => {
@@ -143,7 +160,7 @@ describe('RecognitionControls', () => {
 
     test('colours come from the theme: recognize is ruled in accent, settings in border', async () => {
       const theme = chromeTheme(kohaku);
-      const handlers = { onRecognize: jest.fn(), onCancel: jest.fn(), onOpenSettings: jest.fn() };
+      const handlers = { onRecognize: jest.fn(), onOpenSettings: jest.fn() };
       const screen = await render(
         <RecognitionControls
           state={{ ...idleState, message: RECOGNITION_COPY.unavailable }}

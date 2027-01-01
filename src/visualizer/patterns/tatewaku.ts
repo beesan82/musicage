@@ -28,22 +28,22 @@ export const TATEWAKU_SEGMENTS = 32;
 export const TATEWAKU_WAVELENGTH = 3.6;
 /** A line's swing to each side, in columns' widths: at rest (silence, reduced motion) … at the most. */
 export const TATEWAKU_AMP_REST = 0.1;
-export const TATEWAKU_AMP_MAX = 0.26;
+export const TATEWAKU_AMP_MAX = 0.32;
 /** The share of the swing a beat adds at its peak (inside TATEWAKU_AMP_MAX). */
 export const TATEWAKU_AMP_BEAT = 0.05;
 /** With sound the sway never heads under this (a quiet song still swells a little). */
-export const TATEWAKU_SWAY_MIN = 0.25;
-/** The sway and the rising speed follow the energy with this time constant, ms: cloth, not a meter. */
-export const TATEWAKU_TAU_MS = 500;
+export const TATEWAKU_SWAY_MIN = 0.1;
+/** The sway and the rising speed follow the sound with this time constant, ms (500 before build 35). */
+export const TATEWAKU_TAU_MS = 200;
 /** How fast the steam rises, in waves per second, from a quiet song to a loud one. */
 export const TATEWAKU_RISE_MIN = 0.06;
-export const TATEWAKU_RISE_MAX = 0.3;
+export const TATEWAKU_RISE_MAX = 0.5;
 /**
  * In silence the rising slows with this time constant, ms, and under
- * TATEWAKU_RISE_STOP it has stopped (from the top speed in about 1.36 s, so
+ * TATEWAKU_RISE_STOP it has stopped (from the top speed in about 1.45 s, so
  * within the 1.5 s the landscape takes too).
  */
-export const TATEWAKU_STOP_TAU_MS = 375;
+export const TATEWAKU_STOP_TAU_MS = 350;
 export const TATEWAKU_RISE_STOP = 0.008;
 /** The beat confidence at which a beat's swell is whole. */
 export const TATEWAKU_BEAT_CONFIDENCE = 0.5;

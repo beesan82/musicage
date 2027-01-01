@@ -1,10 +1,12 @@
 // `fog` 霧 (design spec §9.1, back pattern; 2026-12-24). Four bands of fog
-// drift sideways through the upper half of the print area, each at its own
-// height and speed, in front of a moon's blurred light. The lower half stays
-// all but black.
+// drift sideways through the upper half of the print area and from one side of
+// the screen to the other (build 35; the print area's width before), each at
+// its own height and speed, in front of a moon's blurred light. The lower half
+// stays all but black.
 //
-// The light: the moon has one place and one opacity, and nothing here answers
-// a beat. Loudness only thickens the bands a little, over seconds.
+// The light: the moon has one place and one opacity. Loudness drives the
+// drift, and thins the bands in a quiet passage: they are never denser than
+// their full opacity, and the density follows slower than a beat.
 //
 // Pure functions; FogPattern.tsx moves three shared values with fogPace and
 // fogDensity and places each bank with fogAt. A bank's place is a function of
@@ -18,10 +20,10 @@ export const FOG_LAYERS = 4;
 /** Banks in a band, evenly spaced along its way. */
 export const FOG_BANKS = 2;
 /**
- * A bank's half width, in widths of the print area. A band's way is the area
- * and one half width on either side, so a bank turns round out of sight; its
- * two banks are then 1.2 widths apart, and the area never shows more than one
- * bank's worth of a band (fogBudget counts on it).
+ * A bank's half width, in widths of the field (fogField). A band's way is the
+ * field and one half width on either side, so a bank turns round out of sight;
+ * its two banks are then 1.2 widths apart, and the field never shows more than
+ * one bank's worth of a band (fogBudget counts on it).
  */
 export const FOG_REACH = 0.7;
 /** A band's half height, px: the farthest (highest) and the nearest (lowest). */
@@ -82,15 +84,20 @@ export function fogShape(bold: boolean = false): FogShape {
 }
 
 /** The bands' density while the song is quiet, against 1 at its loudest. */
-export const FOG_DENSITY_MIN = 0.8;
-/** How slowly the density follows the energy, ms: seconds, not beats. */
-const DENSITY_TAU_MS = 2000;
-/** How soon the drift sets in with sound, and how soon it stops in silence, ms. */
-const START_TAU_MS = 1500;
+export const FOG_DENSITY_MIN = 0.6;
+/** The density of the still picture of reduced motion. */
+export const FOG_DENSITY_STILL = 0.8;
+/** How slowly the density follows the energy, ms: a phrase, not a beat. */
+export const FOG_DENSITY_TAU_MS = 600;
+/** The drift's pace while there is sound (build 35; 1 however loud before): at no reading and at full. */
+export const FOG_PACE_MIN = 0.5;
+export const FOG_PACE_MAX = 3;
+/** How soon the drift follows the sound, and how soon it stops in silence, ms. */
+export const FOG_PACE_TAU_MS = 250;
 const STOP_TAU_MS = 400;
 
-/** The widest print area the budget counts with, px. */
-const WIDTH_MAX = 392;
+/** The widest field the budget counts with, px: the widest iPhone's screen. */
+const WIDTH_MAX = 440;
 
 // Each soft edge as the alpha of white from the centre out; the renderer tints
 // it with the ink. The budget reads the same stops.
@@ -116,10 +123,16 @@ export const FOG_MOON_GRADIENT = gradientOf(MOON_STOPS);
 
 type Area = { left: number; right: number; top: number; bottom: number };
 
+/** Where the fog drifts: the whole width of the screen, at the print area's heights. */
+export function fogField(area: Area, screenWidth: number): Area {
+  return { left: 0, right: screenWidth, top: area.top, bottom: area.bottom };
+}
+
 export function fogLook(presence?: VisualizerPresence, bold?: boolean) {
-  // Six thick bands share the light four thin ones had: each is thinner air.
+  // Six thick bands share the light four thin ones had: each is thinner air,
+  // and a little thinner again since they cross the whole screen (build 35).
   if (bold === true) {
-    return presence === 'plate' ? { far: 0.12, near: 0.095, moon: 0.4 } : { far: 0.058, near: 0.047, moon: 0.24 };
+    return presence === 'plate' ? { far: 0.111, near: 0.088, moon: 0.4 } : { far: 0.0515, near: 0.0425, moon: 0.24 };
   }
   return presence === 'plate' ? { far: 0.2, near: 0.17, moon: 0.48 } : { far: 0.12, near: 0.1, moon: 0.34 };
 }
@@ -201,24 +214,27 @@ export function fogAt(bank: FogBank, left: number, driftMs?: number): number {
   return left - bank.radiusX + bank.span * (along - Math.floor(along));
 }
 
-/** One frame of the drift's pace: 1 while there is sound, however loud; to a stop in silence. */
-export function fogPace(current: number, silence: number, dtMs: number): number {
-  'worklet';
-  const sound = silence < 0.5;
-  return followTo(current, sound ? 1 : 0, dtMs, sound ? START_TAU_MS : STOP_TAU_MS, 0, 1);
-}
-
 interface FogInput {
   energy: number;
   silence: number;
   gain: number;
 }
 
+/** One frame of the drift's pace: faster the louder the sound, to a stop in silence. */
+export function fogPace(current: number, input: FogInput, dtMs: number): number {
+  'worklet';
+  const sound = input.silence < 0.5;
+  const target = sound
+    ? FOG_PACE_MIN + (FOG_PACE_MAX - FOG_PACE_MIN) * bandTarget(input.energy, input.silence, input.gain)
+    : 0;
+  return followTo(current, target, dtMs, sound ? FOG_PACE_TAU_MS : STOP_TAU_MS, 0, FOG_PACE_MAX);
+}
+
 /** One frame of the bands' density, FOG_DENSITY_MIN..1: slowly after the energy. */
 export function fogDensity(current: number, input: FogInput, dtMs: number): number {
   'worklet';
   const target = FOG_DENSITY_MIN + (1 - FOG_DENSITY_MIN) * bandTarget(input.energy, input.silence, input.gain);
-  return followTo(current, target, dtMs, DENSITY_TAU_MS, FOG_DENSITY_MIN, 1);
+  return followTo(current, target, dtMs, FOG_DENSITY_TAU_MS, FOG_DENSITY_MIN, 1);
 }
 
 /** The mean alpha over a disc whose alpha runs linearly from stop to stop. */
@@ -236,7 +252,7 @@ function meanAlpha(stops: readonly Stop[]): number {
 
 /**
  * The worst case: the whole moon, and of every band one whole bank at full
- * height and density (FOG_REACH: the area never shows more).
+ * height and density (FOG_REACH: the field never shows more).
  */
 export function fogBudget(presence?: VisualizerPresence, bold?: boolean): VisualizerBudget {
   const { far, near, moon } = fogLook(presence, bold);

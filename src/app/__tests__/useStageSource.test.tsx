@@ -140,6 +140,50 @@ describe('useStageSource', () => {
     expect(hook.result.current.nowMonotonicMs).toBe(clockMs);
   });
 
+  test('the timing dial moves the recognized song at once, both ways, and keeps its lines and drop', async () => {
+    clockMs = 11_000; // position 2_000 ms → line 0
+    const propsAt = (lyricOffsetMs: number) => ({
+      status: 'listening' as const,
+      playback: playbackOff,
+      result,
+      lyricOffsetMs,
+    });
+    const hook = await renderHook(
+      (props: Props & { lyricOffsetMs: number }) => useStageSource({ earStream: emitter, ...props }),
+      { initialProps: propsAt(0) },
+    );
+    const before = syncedOf(hook.result.current);
+    expect(before.scheduled.index).toBe(0);
+
+    await hook.rerender(propsAt(2_500)); // position 4_500 ms → line 1
+    const early = syncedOf(hook.result.current);
+    expect(early.scheduled.index).toBe(1);
+    expect(early.lines).toBe(before.lines);
+    expect(early.direction).toBe(before.direction);
+    expect(early.dropAtMs).toBe(before.dropAtMs);
+
+    await hook.rerender(propsAt(-500)); // position 1_500 ms → line 0
+    expect(syncedOf(hook.result.current).scheduled.index).toBe(0);
+    await hook.rerender(propsAt(-2_500)); // before the first line
+    expect(syncedOf(hook.result.current).scheduled.index).toBe(-1);
+  });
+
+  test('the timing dial leaves the fixture where it is', async () => {
+    const hook = await renderHook(
+      (props: Props & { lyricOffsetMs: number }) => useStageSource({ earStream: emitter, ...props }),
+      {
+        initialProps: {
+          status: 'listening' as const,
+          // The fixture's first line starts at 0:02.
+          playback: { ...playbackOff, active: true, anchor: { offsetMs: 1_000, anchoredAtMonotonicMs: clockMs } },
+          result,
+          lyricOffsetMs: 3_000,
+        } as Props & { lyricOffsetMs: number },
+      },
+    );
+    expect(syncedOf(hook.result.current).scheduled.index).toBe(-1);
+  });
+
   test('a new intensity waits for the next line: the line on stage and the drop are left alone', async () => {
     clockMs = 14_000; // position 5_000 ms → line 1, 「走れ！」, a kime line
     const propsAt = (intensity: Intensity, offsetMs: number, at: number) => ({

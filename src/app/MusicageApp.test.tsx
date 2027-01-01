@@ -15,6 +15,7 @@ import { TYPE } from '../theme/tokens';
 import { parseLrc } from '../recognition/lrc';
 import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
 import { FOLLOW_PATROL_MS } from '../recognition/songFollow';
+import type { SyncReport } from '../recognition/syncReport';
 import type {
   LyricResult,
   RecognitionViewState,
@@ -124,8 +125,14 @@ const createEar = ({ kind = 'native', status = 'listening', emitter = createEarE
   recognizer: null,
 }) satisfies Ear;
 
-const createRecognition = (state: RecognitionViewState = IDLE_STATE) => ({
+const createRecognition = (
+  state: RecognitionViewState = IDLE_STATE,
+  report: SyncReport | null = null,
+  manualSyncs = 0,
+) => ({
   state,
+  report,
+  manualSyncs,
   recognize: jest.fn(),
   cancel: jest.fn(),
 }) satisfies EarRecognitionController;
@@ -200,7 +207,9 @@ describe('MusicageApp', () => {
   });
 
   it('shows MATCHING while listening for a match and LYRICS while resolving', async () => {
-    mockApp({ recognition: createRecognition({ ...IDLE_STATE, phase: 'listening' }) });
+    mockApp({
+      recognition: createRecognition({ ...IDLE_STATE, phase: 'listening' }, { status: 'listening' }),
+    });
     const screen = await renderApp();
     expect(screen.getByText('MATCHING')).toBeTruthy();
     await showControls(screen);
@@ -229,15 +238,142 @@ describe('MusicageApp', () => {
     expect(recognition.recognize).toHaveBeenCalledTimes(1);
   });
 
-  it('cancels a match from the listening button', async () => {
+  it('a press while a press is being answered does not cancel the match', async () => {
     const { recognition } = mockApp({
-      recognition: createRecognition({ ...IDLE_STATE, phase: 'listening' }),
+      recognition: createRecognition({ ...IDLE_STATE, phase: 'listening' }, { status: 'listening' }),
     });
     const screen = await renderApp();
 
     await showControls(screen);
     await fireEvent.press(screen.getByRole('button', { name: '聴き取り中…' }));
-    expect(recognition.cancel).toHaveBeenCalledTimes(1);
+    expect(recognition.cancel).not.toHaveBeenCalled();
+    expect(recognition.recognize).not.toHaveBeenCalled();
+  });
+
+  it('a press while the app listens by itself is handed on as a press', async () => {
+    const { recognition } = mockApp({
+      recognition: createRecognition({ ...IDLE_STATE, phase: 'listening' }),
+      settings: createSettings(false),
+    });
+    const screen = await renderApp();
+
+    await showControls(screen);
+    await fireEvent.press(screen.getByRole('button', { name: '曲を読み取る' }));
+    expect(recognition.cancel).not.toHaveBeenCalled();
+    expect(recognition.recognize).toHaveBeenCalledTimes(1);
+    expect(recognition.recognize).toHaveBeenCalledWith('manual');
+  });
+
+  describe('what came of a press (design spec §10.3)', () => {
+    it.each<[string, SyncReport, string]>([
+      ['under way', { status: 'listening' }, '聴き取り中…'],
+      ['a success', { status: 'synced', shiftMs: 800, atMs: 0 }, '同期しました（位置の補正 +0.8秒）'],
+      ['a failure', { status: 'failed', reason: 'match_timeout', atMs: 0 }, RECOGNITION_COPY.match_timeout],
+    ])('%s is readable with the controls gone', async (_name, report, text) => {
+      mockApp({ recognition: createRecognition(IDLE_STATE, report) });
+      const screen = await renderApp();
+      expect(screen.queryByTestId('controls-stack')).toBeNull();
+      expect(screen.getByTestId('sync-line').props.children).toBe(text);
+    });
+
+    it('a failure is printed once with the controls up', async () => {
+      mockApp({
+        recognition: createRecognition(
+          { ...IDLE_STATE, message: RECOGNITION_COPY.match_timeout, retryable: true },
+          { status: 'failed', reason: 'match_timeout', atMs: 0 },
+        ),
+      });
+      const screen = await renderApp();
+      await showControls(screen);
+      expect(screen.getAllByText(RECOGNITION_COPY.match_timeout)).toHaveLength(1);
+      expect(screen.getByRole('button', { name: 'もう一度読み取る' })).toBeTruthy();
+    });
+  });
+
+  describe('the timing dial (design spec §10.5)', () => {
+    // One array for all: a re-anchored result keeps its lines.
+    const lines = [
+      { startMs: 0, text: '夜の底で' },
+      { startMs: 30_000, text: '走れ！' },
+      { startMs: 600_000, text: '朝の端まで' },
+    ];
+    const synced = (trackId = 'shazam-1'): TimestampedLyricResult => ({
+      kind: 'timestamped',
+      track: { ...track, trackId },
+      lines,
+      anchor: { offsetMs: 29_000, anchoredAtMonotonicMs: performance.now() },
+    });
+    const increment = { nativeEvent: { actionName: 'increment' } };
+    const lineIndex = () => {
+      const { source } = lastStageProps();
+      if (source.kind !== 'synced') throw new Error(`expected a synced source, got ${source.kind}`);
+      return source.scheduled.index;
+    };
+
+    it('comes up with the controls of a synced song, and moves the line on stage', async () => {
+      mockApp({ recognition: createRecognition({ ...IDLE_STATE, result: synced() }), settings: createSettings(false) });
+      const screen = await renderApp();
+      expect(screen.queryByTestId('offset-dial')).toBeNull();
+      await showControls(screen);
+      expect(screen.getByTestId('offset-value').props.children).toBe('±0.0秒');
+
+      // A third of a turn clockwise and a bit: +1.2 s, past the 30 s mark.
+      const at = (x: number, y: number) => ({ nativeEvent: { locationX: x, locationY: y, pageX: x, pageY: y } });
+      const a = (144 * Math.PI) / 180;
+      await fireEvent(screen.getByTestId('offset-dial'), 'responderGrant', at(44, 8));
+      await fireEvent(
+        screen.getByTestId('offset-dial'),
+        'responderMove',
+        at(44 + 36 * Math.sin(a), 44 - 36 * Math.cos(a)),
+      );
+      await fireEvent(screen.getByTestId('offset-dial'), 'responderRelease', at(44, 8));
+      expect(screen.getByTestId('offset-value').props.children).toBe('+1.2秒');
+      expect(lineIndex()).toBe(1);
+    });
+
+    it.each<[string, string, number]>([
+      ['another song', 'shazam-2', 0],
+      ['a pressed re-sync', 'shazam-1', 1],
+    ])('goes back to 0 with %s, and stays through a re-anchor by the app itself', async (_name, trackId, syncs) => {
+      const settings = createSettings(false);
+      mockApp({ recognition: createRecognition({ ...IDLE_STATE, result: synced() }), settings });
+      const screen = await renderApp();
+      await showControls(screen);
+      await fireEvent(screen.getByTestId('offset-dial'), 'accessibilityAction', increment);
+      expect(screen.getByTestId('offset-value').props.children).toBe('+0.1秒');
+
+      mockApp({ recognition: createRecognition({ ...IDLE_STATE, result: synced() }), settings });
+      await screen.rerender(app());
+      expect(screen.getByTestId('offset-value').props.children).toBe('+0.1秒');
+
+      mockApp({ recognition: createRecognition({ ...IDLE_STATE, result: synced(trackId) }, null, syncs), settings });
+      await screen.rerender(app());
+      expect((await screen.findByTestId('offset-value')).props.children).toBe('±0.0秒');
+    });
+
+    it.each<LyricResult>([
+      { kind: 'plain', track, text: '夜の底で' },
+      { kind: 'lyrics_unavailable', track },
+    ])('is not there without synced lyrics ($kind)', async (result) => {
+      mockApp({ recognition: createRecognition({ ...IDLE_STATE, result }) });
+      const screen = await renderApp();
+      await showControls(screen);
+      expect(screen.queryByTestId('offset-dial')).toBeNull();
+      expect(screen.queryByTestId('offset-value')).toBeNull();
+    });
+
+    it('a finger on it keeps the controls up', async () => {
+      mockApp({ recognition: createRecognition({ ...IDLE_STATE, result: synced() }), settings: createSettings(false) });
+      const screen = await renderApp({ controlsHoldMs: 150 });
+      await showControls(screen);
+      const touch = { nativeEvent: { locationX: 44, locationY: 8, pageX: 44, pageY: 8 } };
+      await fireEvent(screen.getByTestId('offset-dial'), 'responderGrant', touch);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      await fireEvent(screen.getByTestId('offset-dial'), 'responderRelease', touch);
+      await waitFor(() => expect(screen.queryByTestId('controls-stack')).toBeNull());
+    });
   });
 
   it('offers recognition and settings in the tapped-up controls, never a microphone stop, and no player controls', async () => {

@@ -28,6 +28,10 @@ import {
   LANDSCAPE_ROCK_SLOTS,
 } from '../landscape';
 import { LandscapePattern } from '../LandscapePattern';
+import { fogAt, fogField, fogLayers } from '../fog';
+import { FogPattern } from '../FogPattern';
+import { snowAt, snowFlakes } from '../snow';
+import { SnowPattern } from '../SnowPattern';
 import { MoirePattern } from '../MoirePattern';
 import { MoonpathPattern } from '../MoonpathPattern';
 import { SqueezePattern } from '../SqueezePattern';
@@ -75,6 +79,8 @@ const beat: BeatSharedValues = {
 const AREA: PrintArea = { left: 24, right: 366, top: 75, bottom: 605, captionBaseline: 640 };
 const ROW = { x: 24, width: 342, baseline: 605 };
 const VIEWPORT = { width: 390, height: 844 };
+/** Where the weather (snow, rain) falls since build 35: the whole viewport. */
+const SCREEN = { left: 0, right: VIEWPORT.width, top: 0, bottom: VIEWPORT.height };
 
 function WithState({
   Pattern,
@@ -156,12 +162,43 @@ describe('the 15b renderers under the Skia mock', () => {
     expect(value(flash, 'opacity')).toBe(0);
   });
 
+  test.each([
+    ['snow', SnowPattern],
+    ['rain', RainPattern],
+    ['fog', FogPattern],
+  ] as const)('`%s` is not cut off at the print area: nothing clips it inside the screen', async (name, Pattern) => {
+    for (const reducedMotion of [false, true]) {
+      const view = await renderPattern(Pattern, { reducedMotion });
+      const group = view.getByTestId(`viz-line-band-rule-${name}`) as unknown as Node;
+      expect(group.props.clip).toBeUndefined();
+      await view.unmount();
+    }
+  });
+
+  test('`snow` falls through the whole viewport, and `fog` crosses its whole width', async () => {
+    const snow = await renderPattern(SnowPattern, { reducedMotion: true });
+    snowFlakes(17).forEach((flake) => {
+      const node = snow.getByTestId(`viz-line-band-rule-snow-flake-${flake.index}`) as unknown as Node;
+      expect(value(node, 'c')).toEqual(snowAt(flake, SCREEN));
+    });
+    await snow.unmount();
+
+    const fog = await renderPattern(FogPattern, { reducedMotion: true });
+    const field = fogField(AREA, VIEWPORT.width);
+    for (const { index, banks } of fogLayers(17, field)) {
+      banks.forEach((bank, i) => {
+        const node = fog.getByTestId(`viz-line-band-rule-fog-band-${index}-bank-${i}`) as unknown as Node;
+        expect(value(node, 'transform')[0]).toEqual({ translateX: fogAt(bank, 0) });
+      });
+    }
+  });
+
   test.each(['standard', 'plate'] as const)('rain keeps two still landing sites at %s presence', async (presence) => {
     const view = await renderPattern(RainPattern, { reducedMotion: true, presence });
     const still = view.getAllByTestId(/^viz-line-band-rule-rain-still-/) as unknown as Node[];
     expect(still).toHaveLength(2);
     still.forEach((ring, i) => {
-      const point = rainPoint(17, i, AREA);
+      const point = rainPoint(17, i, SCREEN);
       expect(value(ring, 'cx')).toBe(point.x);
       expect(value(ring, 'cy')).toBe(point.y);
       expect(value(ring, 'strokeWidth')).toBe(presence === 'plate' ? 2 : 1);

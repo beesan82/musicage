@@ -3,9 +3,9 @@ import { useCallback, useEffect } from 'react';
 import { useDerivedValue, useFrameCallback } from 'react-native-reanimated';
 import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
-import { frameDt } from '../follow';
+import { bandTarget, frameDt, louderBand } from '../follow';
 import type { PatternRendererProps } from '../registry';
-import { suminagashiDrift, suminagashiGeometry, suminagashiLook } from './suminagashi';
+import { suminagashiDrift, suminagashiGeometry, suminagashiLook, suminagashiPace } from './suminagashi';
 
 type Field = ReturnType<typeof suminagashiGeometry>[number];
 
@@ -41,17 +41,18 @@ function InkField({ field, clock, ink, look, bold, id }: {
 }
 
 export function SuminagashiPattern({
-  area, songSeed, state, beat, ink, presence, bold = false, reducedMotion, testIDPrefix,
+  area, songSeed, state, beat, ink, presence, bold = false, reducedMotion, gain, testIDPrefix,
 }: PatternRendererProps) {
   const clock = state.suminagashiClock;
-  const { silence } = beat;
+  const { energy, low, silence } = beat;
   const onFrame = useCallback((info: FrameInfo) => {
     'worklet';
     if (!silence.value) {
       const dt = frameDt(info.timeSincePreviousFrame ?? 0);
-      if (dt > 0) clock.value += dt;
+      const reading = bandTarget(louderBand(energy.value, low.value), silence.value, gain);
+      if (dt > 0) clock.value += dt * suminagashiPace(reading);
     }
-  }, [clock, silence]);
+  }, [clock, energy, gain, low, silence]);
 
   const hasArea = area !== null && area.right > area.left && area.bottom > area.top;
   const active = hasArea && !reducedMotion;
