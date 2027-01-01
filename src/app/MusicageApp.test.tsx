@@ -138,7 +138,13 @@ const createRecognition = (
 }) satisfies EarRecognitionController;
 
 const createSettings = (autoRecognize = true, ready = true, pattern: PatternChoice = 'auto') => ({
-  settings: { autoRecognize, pattern, intensity: 'normal' as Intensity },
+  settings: {
+    autoRecognize,
+    pattern,
+    intensity: 'normal' as Intensity,
+    previewMode: false,
+    bridgeToken: '',
+  },
   ready,
   update: jest.fn().mockResolvedValue(undefined),
 });
@@ -620,7 +626,7 @@ describe('MusicageApp', () => {
     expect(screen.queryByTestId('background-note')).toBeNull();
   });
 
-  it('the settings sheet holds only the two settings, and no background choice', async () => {
+  it('the settings sheet holds the two settings and the preview mode, and no background choice', async () => {
     mockApp();
     const screen = await renderApp();
     await showControls(screen);
@@ -629,6 +635,7 @@ describe('MusicageApp', () => {
     const sheet = within(screen.getByTestId('settings-sheet'));
     expect(sheet.getByText('曲の自動読み取り')).toBeTruthy();
     expect(sheet.getByText('演出の強さ')).toBeTruthy();
+    expect(sheet.getByText('プレビューモード（Decisions）')).toBeTruthy();
     expect(sheet.queryAllByTestId(/^(pattern|background)-option-/)).toHaveLength(0);
   });
 
@@ -964,6 +971,89 @@ describe('MusicageApp', () => {
       const { source } = lastStageProps();
       if (source.kind !== 'synced') throw new Error(`expected a synced source, got ${source.kind}`);
       expect(source.lines).toBe(result.lines);
+    });
+
+    describe('the preview mode (design spec §11)', () => {
+      const unavailable: LyricResult = { kind: 'lyrics_unavailable', track };
+      const realFetch = globalThis.fetch;
+      const fetchMock = jest.fn();
+      beforeEach(() => {
+        fetchMock.mockReset();
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+      });
+      afterEach(() => {
+        globalThis.fetch = realFetch;
+      });
+
+      /** The app with a song that has been heard long enough for its draw. */
+      const renderHeard = async (preview: { previewMode: boolean; bridgeToken: string }, pattern: PatternChoice = 'auto') => {
+        const emitter = createEarEmitter();
+        const settings = createSettings(false, true, pattern);
+        Object.assign(settings.settings, preview);
+        mockApp({
+          ear: createEar({ emitter }),
+          recognition: createRecognition({ ...IDLE_STATE, result: unavailable }),
+          settings,
+        });
+        const screen = await renderApp();
+        for (let t = 0; t < 12_000; t += 1_000) {
+          await act(async () => {
+            for (let s = t; s < t + 1_000; s += 50) {
+              clockMs = 10_000 + s;
+              emitter.emit(frame(clockMs, 0.3));
+            }
+          });
+        }
+        return screen;
+      };
+      const stagePattern = () => {
+        const { source } = lastStageProps();
+        return source.kind === 'idle' ? undefined : source.pattern;
+      };
+
+      it('off: nothing is asked and nothing is printed', async () => {
+        const screen = await renderHeard({ previewMode: false, bridgeToken: 'fake-token' });
+        expect(stagePattern()).toBeTruthy();
+        expect(screen.queryByTestId('preview-line-0')).toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('on without a token: the device chooses, and the stage says so', async () => {
+        const screen = await renderHeard({ previewMode: true, bridgeToken: '' });
+        expect(stagePattern()).toBeTruthy();
+        expect(screen.getByText(/^端末内: .+（トークン未入力のため）$/)).toBeTruthy();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('on: the answer goes on stage, and the request names no song', async () => {
+        let asked = '';
+        fetchMock.mockImplementation(async (_url: string, init: { body: string }) => {
+          const { questions } = JSON.parse(init.body) as {
+            questions: { background: { criteria: Record<string, string> } };
+          };
+          asked = Object.keys(questions.background.criteria)[0]!;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ answers: { background: { choice: asked, confidence: 0.82 } } }),
+          };
+        });
+        const screen = await renderHeard({ previewMode: true, bridgeToken: 'fake-token' });
+        await waitFor(() => expect(screen.getByText(/^Decisions: .+確信度0\.82/)).toBeTruthy(), { timeout: 3_000 });
+        expect(stagePattern()).toBe(asked);
+        expect(screen.getByText(/^端末内なら: /)).toBeTruthy();
+        const body = (fetchMock.mock.calls[0]![1] as { body: string }).body;
+        for (const secret of [track.title, track.artist, track.trackId, 'fake-token']) {
+          expect(body).not.toContain(secret);
+        }
+      });
+
+      it('a fixed background is never replaced, nor asked about', async () => {
+        const screen = await renderHeard({ previewMode: true, bridgeToken: 'fake-token' }, 'snow');
+        expect(stagePattern()).toBe('snow');
+        expect(screen.getByText('固定中: 雪（Decisionsは選びません）')).toBeTruthy();
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
     });
 
     it('advances the fixture from its first line to its second on the scheduler tick', async () => {

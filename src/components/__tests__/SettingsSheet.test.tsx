@@ -13,15 +13,19 @@ import { patternReadingLines } from '../../visualizer/patternReading';
 import type { PatternReading } from '../../visualizer/patternReading';
 import { SettingsSheet } from '../SettingsSheet';
 
+const PREVIEW_OFF = { previewMode: false, bridgeToken: '' };
+const previewHandlers = { onTogglePreview: () => undefined, onSaveToken: () => undefined };
+
 test('shows the auto-recognize switch with its value and calls onToggleAutoRecognize', async () => {
   const onToggle = jest.fn();
   const onClose = jest.fn();
   const screen = await render(
     <SettingsSheet
+      {...previewHandlers}
       onClose={onClose}
       onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={onToggle}
-      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF }}
       visible
     />,
   );
@@ -46,9 +50,10 @@ const styleOf = (element: { props: { style?: unknown } }) =>
 const renderSheet = (theme?: ChromeTheme) =>
   render(
     <SettingsSheet
+      {...previewHandlers}
       onClose={jest.fn()}
       onSelectIntensity={jest.fn()} onToggleAutoRecognize={jest.fn()}
-      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal' }}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF }}
       theme={theme}
       visible
     />,
@@ -96,11 +101,12 @@ test('the sheet is printed from the theme (stage F)', async () => {
 describe('the development readout of the pattern choice (design spec §9.1)', () => {
   const sheet = (patternReading?: PatternReading | null, pattern: PatternChoice = 'auto') => (
     <SettingsSheet
+      {...previewHandlers}
       onClose={jest.fn()}
       onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={jest.fn()}
       patternReading={patternReading}
-      settings={{ autoRecognize: true, pattern, intensity: 'normal' }}
+      settings={{ autoRecognize: true, pattern, intensity: 'normal', ...PREVIEW_OFF }}
       visible
     />
   );
@@ -174,10 +180,11 @@ describe('the intensity choice (design spec §7)', () => {
   });
   const sheet = (intensity: Intensity, onSelectIntensity = jest.fn()) => (
     <SettingsSheet
+      {...previewHandlers}
       onClose={jest.fn()}
       onSelectIntensity={onSelectIntensity}
       onToggleAutoRecognize={() => undefined}
-      settings={{ autoRecognize: true, pattern: 'auto', intensity }}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity, ...PREVIEW_OFF }}
       theme={theme}
       visible
     />
@@ -212,6 +219,65 @@ describe('the intensity choice (design spec §7)', () => {
   });
 });
 
+describe('the preview mode (design spec §11)', () => {
+  const STORED = 'fake-stored-token';
+  const sheet = (
+    preview: { previewMode: boolean; bridgeToken: string },
+    handlers: { onTogglePreview?: jest.Mock; onSaveToken?: jest.Mock } = {},
+  ) => (
+    <SettingsSheet
+      onClose={jest.fn()}
+      onSaveToken={handlers.onSaveToken ?? jest.fn()}
+      onSelectIntensity={jest.fn()}
+      onToggleAutoRecognize={jest.fn()}
+      onTogglePreview={handlers.onTogglePreview ?? jest.fn()}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...preview }}
+      visible
+    />
+  );
+  const statusOf = (screen: Awaited<ReturnType<typeof render>>) =>
+    screen.getByTestId('bridge-token-status').props.children;
+
+  test('the switch and its row toggle the mode', async () => {
+    const onTogglePreview = jest.fn();
+    const screen = await render(sheet(PREVIEW_OFF, { onTogglePreview }));
+    const toggle = screen.getByLabelText('プレビューモード（Decisions）');
+    expect(toggle.props.value).toBe(false);
+    await fireEvent(toggle, 'valueChange', true);
+    await fireEvent.press(screen.getByTestId('preview-row'));
+    expect(onTogglePreview.mock.calls).toEqual([[true], [true]]);
+  });
+
+  test('says when the mode is on without a token', async () => {
+    const screen = await render(sheet({ previewMode: true, bridgeToken: '' }));
+    expect(statusOf(screen)).toBe('トークンが未入力のため、背景は端末内で選びます。');
+    expect(screen.queryByTestId('bridge-token-clear')).toBeNull();
+  });
+
+  test('a typed token is masked, saved without spaces, and gone from the field', async () => {
+    const onSaveToken = jest.fn();
+    const screen = await render(sheet(PREVIEW_OFF, { onSaveToken }));
+    expect(screen.getByTestId('bridge-token-input').props.secureTextEntry).toBe(true);
+
+    await fireEvent.press(screen.getByTestId('bridge-token-save'));
+    expect(onSaveToken).not.toHaveBeenCalled();
+
+    await fireEvent.changeText(screen.getByTestId('bridge-token-input'), ' fake-new-token\n');
+    await fireEvent.press(screen.getByTestId('bridge-token-save'));
+    expect(onSaveToken).toHaveBeenCalledWith('fake-new-token');
+    expect(screen.getByTestId('bridge-token-input').props.value).toBe('');
+  });
+
+  test('a stored token is only said to be stored, and can be erased', async () => {
+    const onSaveToken = jest.fn();
+    const screen = await render(sheet({ previewMode: true, bridgeToken: STORED }, { onSaveToken }));
+    expect(statusOf(screen)).toBe('トークンは保存済みです。');
+    expect(JSON.stringify(screen.toJSON())).not.toContain(STORED);
+    await fireEvent.press(screen.getByTestId('bridge-token-clear'));
+    expect(onSaveToken).toHaveBeenCalledWith('');
+  });
+});
+
 describe('the operating layer rules (docs/design-tokens.md)', () => {
   const theme = chromeTheme(PALETTE_FAMILIES.find((f) => f.key === 'ai')!.palette, {
     regular: 'Gothic-R',
@@ -219,10 +285,11 @@ describe('the operating layer rules (docs/design-tokens.md)', () => {
   });
   const sheet = (autoRecognize: boolean, onToggle = jest.fn()) => (
     <SettingsSheet
+      {...previewHandlers}
       onClose={jest.fn()}
       onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={onToggle}
-      settings={{ autoRecognize, pattern: 'auto', intensity: 'normal' }}
+      settings={{ autoRecognize, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF }}
       theme={theme}
       visible
     />
@@ -230,7 +297,7 @@ describe('the operating layer rules (docs/design-tokens.md)', () => {
 
   test('everything that takes a tap is at least 44pt high', async () => {
     const screen = await render(sheet(true));
-    for (const id of ['auto-recognize-row', 'settings-close']) {
+    for (const id of ['auto-recognize-row', 'preview-row', 'bridge-token-input', 'bridge-token-save', 'settings-close']) {
       expect(styleOf(screen.getByTestId(id)).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
     }
   });

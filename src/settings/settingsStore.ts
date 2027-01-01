@@ -2,6 +2,7 @@ import { File, Paths } from 'expo-file-system';
 
 import { isPatternChoice } from '../visualizer/patternChoice';
 import type { PatternChoice } from '../visualizer/patternChoice';
+import { cleanToken } from './bridgeToken';
 import { DEFAULT_INTENSITY, isIntensity } from './intensity';
 import type { Intensity } from './intensity';
 
@@ -11,12 +12,21 @@ export interface Settings {
   pattern: PatternChoice;
   /** How strongly the back and the type move (`normal`: as before the setting). */
   intensity: Intensity;
+  /** The preview mode: Decisions chooses the background (design spec §11). */
+  previewMode: boolean;
+  /**
+   * The owner's token for the Decisions bridge; empty when there is none. A
+   * secret: never print or log it, the sheet only says whether it is stored.
+   */
+  bridgeToken: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   autoRecognize: true,
   pattern: 'auto',
   intensity: DEFAULT_INTENSITY,
+  previewMode: false,
+  bridgeToken: '',
 };
 
 function settingsFile(): File {
@@ -32,11 +42,15 @@ export async function loadSettings(): Promise<Settings> {
     // Each setting falls back on its own: a file from before `pattern` or
     // `intensity`, or a pattern this build no longer has, must not lose the
     // others.
-    const { autoRecognize, pattern, intensity } = parsed as Partial<Record<keyof Settings, unknown>>;
+    const { autoRecognize, pattern, intensity, previewMode, bridgeToken } = parsed as Partial<
+      Record<keyof Settings, unknown>
+    >;
     return {
       autoRecognize: typeof autoRecognize === 'boolean' ? autoRecognize : DEFAULT_SETTINGS.autoRecognize,
       pattern: isPatternChoice(pattern) ? pattern : DEFAULT_SETTINGS.pattern,
       intensity: isIntensity(intensity) ? intensity : DEFAULT_SETTINGS.intensity,
+      previewMode: typeof previewMode === 'boolean' ? previewMode : DEFAULT_SETTINGS.previewMode,
+      bridgeToken: typeof bridgeToken === 'string' ? cleanToken(bridgeToken) : DEFAULT_SETTINGS.bridgeToken,
     };
   } catch {
     return DEFAULT_SETTINGS;

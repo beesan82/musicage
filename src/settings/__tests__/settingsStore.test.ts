@@ -12,6 +12,7 @@ import { INTENSITY_OPTIONS } from '../intensity';
 import { DEFAULT_SETTINGS,loadSettings, saveSettings } from '../settingsStore';
 
 const FileMock = File as unknown as jest.Mock;
+const PREVIEW_OFF = { previewMode: false, bridgeToken: '' };
 
 beforeEach(() => {
   mockFile.exists = true;
@@ -25,7 +26,7 @@ describe('settingsStore', () => {
   test('reads and writes one file, musicage-settings.json in the document directory', async () => {
     mockFile.text.mockResolvedValue('{"autoRecognize":false}');
     await loadSettings();
-    await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal' });
+    await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF });
 
     expect(FileMock).toHaveBeenCalledTimes(2);
     for (const call of FileMock.mock.calls) {
@@ -49,25 +50,25 @@ describe('settingsStore', () => {
   });
 
   test('round-trips autoRecognize', async () => {
-    await saveSettings({ autoRecognize: false, pattern: 'auto', intensity: 'normal' });
+    await saveSettings({ autoRecognize: false, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF });
     const written = mockFile.write.mock.calls[0][0] as string;
     mockFile.text.mockResolvedValue(written);
-    expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'auto', intensity: 'normal' });
+    expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF });
   });
 
   test('round-trips every pattern choice', async () => {
     for (const { value } of PATTERN_OPTIONS) {
       mockFile.write.mockClear();
-      await saveSettings({ autoRecognize: true, pattern: value, intensity: 'normal' });
+      await saveSettings({ autoRecognize: true, pattern: value, intensity: 'normal', ...PREVIEW_OFF });
       mockFile.text.mockResolvedValue(mockFile.write.mock.calls[0][0] as string);
-      expect(await loadSettings()).toEqual({ autoRecognize: true, pattern: value, intensity: 'normal' });
+      expect(await loadSettings()).toEqual({ autoRecognize: true, pattern: value, intensity: 'normal', ...PREVIEW_OFF });
     }
   });
 
   test('a missing or unknown pattern is `auto`, and keeps the other setting', async () => {
     for (const stored of ['{"autoRecognize":false}', '{"autoRecognize":false,"pattern":"curtain"}']) {
       mockFile.text.mockResolvedValue(stored);
-      expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'auto', intensity: 'normal' });
+      expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF });
     }
   });
 
@@ -76,9 +77,9 @@ describe('settingsStore', () => {
     expect(INTENSITY_OPTIONS.map(({ value }) => value)).toEqual(['subtle', 'normal', 'bold']);
     for (const { value } of INTENSITY_OPTIONS) {
       mockFile.write.mockClear();
-      await saveSettings({ autoRecognize: true, pattern: 'fog', intensity: value });
+      await saveSettings({ autoRecognize: true, pattern: 'fog', intensity: value, ...PREVIEW_OFF });
       mockFile.text.mockResolvedValue(mockFile.write.mock.calls[0][0] as string);
-      expect(await loadSettings()).toEqual({ autoRecognize: true, pattern: 'fog', intensity: value });
+      expect(await loadSettings()).toEqual({ autoRecognize: true, pattern: 'fog', intensity: value, ...PREVIEW_OFF });
     }
   });
 
@@ -86,22 +87,37 @@ describe('settingsStore', () => {
     const others = '"autoRecognize":false,"pattern":"snow"';
     for (const stored of [`{${others}}`, `{${others},"intensity":"loud"}`, `{${others},"intensity":2}`]) {
       mockFile.text.mockResolvedValue(stored);
-      expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'snow', intensity: 'normal' });
+      expect(await loadSettings()).toEqual({ autoRecognize: false, pattern: 'snow', intensity: 'normal', ...PREVIEW_OFF });
     }
     mockFile.text.mockResolvedValue('{"autoRecognize":"yes","pattern":"curtain","intensity":"bold"}');
-    expect(await loadSettings()).toEqual({ autoRecognize: true, pattern: 'auto', intensity: 'bold' });
+    expect(await loadSettings()).toEqual({ autoRecognize: true, pattern: 'auto', intensity: 'bold', ...PREVIEW_OFF });
+  });
+
+  test('the preview mode is off without a token by default, and both round-trip', async () => {
+    expect(DEFAULT_SETTINGS).toMatchObject(PREVIEW_OFF);
+    const stored = { ...DEFAULT_SETTINGS, previewMode: true, bridgeToken: 'fake-token' };
+    await saveSettings(stored);
+    mockFile.text.mockResolvedValue(mockFile.write.mock.calls[0][0] as string);
+    expect(await loadSettings()).toEqual(stored);
+  });
+
+  test('a broken preview setting falls back on its own, and a token loses its spaces', async () => {
+    mockFile.text.mockResolvedValue('{"pattern":"snow","previewMode":"yes","bridgeToken":7}');
+    expect(await loadSettings()).toEqual({ ...DEFAULT_SETTINGS, pattern: 'snow' });
+    mockFile.text.mockResolvedValue('{"previewMode":true,"bridgeToken":" fake-token\\n"}');
+    expect(await loadSettings()).toEqual({ ...DEFAULT_SETTINGS, previewMode: true, bridgeToken: 'fake-token' });
   });
 
   test('saveSettings creates a missing file and returns true', async () => {
     mockFile.exists = false;
-    expect(await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal' })).toBe(true);
+    expect(await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF })).toBe(true);
     expect(mockFile.create).toHaveBeenCalledTimes(1);
     expect(mockFile.write).toHaveBeenCalledTimes(1);
   });
 
   test('saveSettings does not create an existing file', async () => {
     mockFile.exists = true;
-    await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal' });
+    await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF });
     expect(mockFile.create).not.toHaveBeenCalled();
   });
 
@@ -109,7 +125,7 @@ describe('settingsStore', () => {
     mockFile.write.mockImplementation(() => {
       throw new Error('disk');
     });
-    expect(await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal' })).toBe(false);
+    expect(await saveSettings({ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF })).toBe(false);
     mockFile.write.mockReset();
   });
 });

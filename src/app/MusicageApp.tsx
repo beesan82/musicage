@@ -15,6 +15,8 @@ import { DEFAULT_PALETTE } from '../direction/types';
 import { useBurnInDrift } from '../display/useBurnInDrift';
 import { useKeepScreenOn } from '../display/useKeepScreenOn';
 import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
+import { previewLines } from '../preview/previewCopy';
+import { usePreviewDecisions } from '../preview/usePreviewDecisions';
 import { createSongFollower } from '../recognition/songFollow';
 import { lastSyncText, syncReportText } from '../recognition/syncReport';
 import type { RecognitionPhase } from '../recognition/types';
@@ -48,6 +50,9 @@ interface MusicageAppProps {
 const CONTROLS_ENTER_MS = 180;
 
 const NO_FONTS: ChromeFonts = {};
+
+/** The fixture among the songs the preview mode chooses for. */
+const FIXTURE_SONG_KEY = 'fixture';
 
 const OWN_BACKGROUND_COPY = '時計と歌詞カードの画面では、背景は変わりません。';
 /** `subtle` draws no back pattern (design spec §9.1). */
@@ -178,6 +183,30 @@ export function MusicageApp({
     intensity: settings.intensity,
     lyricOffsetMs,
   });
+  // The preview mode (design spec §11): Decisions' choice goes on stage in
+  // place of the song's draw. Everything behind the draw stays as it is.
+  const preview = usePreviewDecisions({
+    // The defaults stand in until the stored settings have loaded.
+    enabled: ready && settings.previewMode,
+    token: settings.bridgeToken,
+    songKey: playback.active ? FIXTURE_SONG_KEY : songId,
+    fixedPattern,
+    intensity: settings.intensity,
+    earStream: ear.earStream,
+    beat: stage.beat,
+    source: stage.source,
+    onSongStage: showsSongPattern(stage.source),
+    reading: stage.patternReading,
+  });
+  const previewPattern = preview.pattern;
+  const source = useMemo<StageSource>(
+    () =>
+      previewPattern === null || stage.source.kind === 'idle'
+        ? stage.source
+        : { ...stage.source, pattern: previewPattern },
+    [previewPattern, stage.source],
+  );
+  const previewText = previewLines(preview.status, stage.patternReading?.key ?? null, shownPattern);
   // Always-on object manners: no sleep while listening, and a slow wander of
   // the text layer so an OLED does not burn the stage and wordmark in.
   useKeepScreenOn(ear.status === 'listening');
@@ -272,6 +301,21 @@ export function MusicageApp({
     [ready, update],
   );
 
+  const togglePreview = useCallback(
+    (next: boolean) => {
+      if (!ready) return;
+      void update({ previewMode: next });
+    },
+    [ready, update],
+  );
+  const saveToken = useCallback(
+    (next: string) => {
+      if (!ready) return;
+      void update({ bridgeToken: next });
+    },
+    [ready, update],
+  );
+
   const turnDial = useCallback(
     (next: number) => {
       keepControls();
@@ -320,7 +364,7 @@ export function MusicageApp({
             nowMonotonicMs={stage.nowMonotonicMs}
             onPatternShown={setShownPattern}
             reducedMotion={reducedMotion}
-            source={stage.source}
+            source={source}
           />
         </View>
         <SafeAreaView pointerEvents="box-none" style={styles.safeArea}>
@@ -339,6 +383,20 @@ export function MusicageApp({
             </View>
           </View>
           <View pointerEvents="box-none" style={styles.content}>
+            {/* Also with the controls gone: the mode is there to see who chose what. */}
+            {previewText.length === 0 ? null : (
+              <View pointerEvents="none" style={[styles.syncLine, { backgroundColor: theme.scrim }]}>
+                {previewText.map((line, i) => (
+                  <Text
+                    key={i}
+                    style={[styles.syncText, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}
+                    testID={`preview-line-${i}`}
+                  >
+                    {line}
+                  </Text>
+                ))}
+              </View>
+            )}
             {syncLine === null ? null : (
               <View pointerEvents="none" style={[styles.syncLine, { backgroundColor: theme.scrim }]}>
                 <Text
@@ -427,8 +485,10 @@ export function MusicageApp({
       </SafeAreaView>
       <SettingsSheet
         onClose={() => setSettingsVisible(false)}
+        onSaveToken={saveToken}
         onSelectIntensity={selectIntensity}
         onToggleAutoRecognize={toggleAutoRecognize}
+        onTogglePreview={togglePreview}
         patternReading={__DEV__ ? stage.patternReading : undefined}
         settings={settings}
         theme={theme}

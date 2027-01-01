@@ -1,4 +1,4 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { INTENSITY_OPTIONS } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
@@ -10,6 +10,7 @@ import { AUTO_PATTERN } from '../visualizer/patternChoice';
 import { patternReadingLines } from '../visualizer/patternReading';
 import type { PatternReading } from '../visualizer/patternReading';
 import { ChromeButton } from './ChromeButton';
+import { PreviewSettings } from './PreviewSettings';
 import { Tick } from './Tick';
 
 export interface SettingsSheetProps {
@@ -17,6 +18,9 @@ export interface SettingsSheetProps {
   settings: Settings;
   onToggleAutoRecognize(next: boolean): void;
   onSelectIntensity(next: Intensity): void;
+  onTogglePreview(next: boolean): void;
+  /** The bridge token to store; empty to erase the stored one. */
+  onSaveToken(next: string): void;
   onClose(): void;
   theme?: ChromeTheme;
   /**
@@ -78,6 +82,8 @@ export function SettingsSheet({
   settings,
   onToggleAutoRecognize,
   onSelectIntensity,
+  onTogglePreview,
+  onSaveToken,
   onClose,
   theme = DEFAULT_CHROME_THEME,
   patternReading,
@@ -87,7 +93,12 @@ export function SettingsSheet({
 
   return (
     <Modal animationType="slide" onRequestClose={onClose} transparent visible={visible}>
-      <View style={[styles.backdrop, { backgroundColor: theme.scrim }]} testID="settings-backdrop">
+      {/* The token field is near the foot of the sheet: the keyboard lifts it. */}
+      <KeyboardAvoidingView
+        behavior="padding"
+        style={[styles.backdrop, { backgroundColor: theme.scrim }]}
+        testID="settings-backdrop"
+      >
         <View
           style={[styles.sheet, { backgroundColor: theme.surface, borderTopColor: theme.border }]}
           testID="settings-sheet"
@@ -98,7 +109,12 @@ export function SettingsSheet({
           >
             設定
           </Text>
-          <ScrollView alwaysBounceVertical={false} contentContainerStyle={styles.content} style={styles.scroll}>
+          <ScrollView
+            alwaysBounceVertical={false}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            style={styles.scroll}
+          >
             <View style={styles.section}>
               {/* The switch alone is under 44pt, so its whole row takes the tap. The
                   switch claims its own touches, and stays the one spoken element. */}
@@ -142,6 +158,13 @@ export function SettingsSheet({
                 「控えめ」は歌詞の読みやすさを優先し、「派手」は背景と文字の動きが強くなります。
               </Text>
             </View>
+            <PreviewSettings
+              enabled={settings.previewMode}
+              hasToken={settings.bridgeToken !== ''}
+              onSaveToken={onSaveToken}
+              onToggle={onTogglePreview}
+              theme={theme}
+            />
             {patternReading === undefined ? null : (
               <View style={[styles.devBlock, { borderTopColor: theme.border }]} testID="pattern-reading">
                 <Text style={[styles.devHeading, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
@@ -163,7 +186,7 @@ export function SettingsSheet({
           </ScrollView>
           <ChromeButton label="閉じる" onPress={onClose} testID="settings-close" theme={theme} />
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -187,9 +210,10 @@ const styles = StyleSheet.create({
     ...TYPE.heading,
     letterSpacing: 2,
   },
-  // The settings fit without scrolling (about 400pt). It scrolls only when
-  // something makes them taller: a large system text size, the development
-  // readout.
+  // The settings are laid out to fit without scrolling (about 600pt with the
+  // token field). It scrolls when something makes them taller or the sheet
+  // shorter: a large system text size, a small screen, the keyboard, the
+  // development readout.
   scroll: {
     flexGrow: 0,
     flexShrink: 1,
