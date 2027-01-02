@@ -6,6 +6,7 @@ import { DEFAULT_CHROME_THEME, chromeTheme } from '../../theme/chrome';
 import type { ChromeTheme } from '../../theme/chrome';
 import { MIN_TOUCH, TYPE } from '../../theme/tokens';
 import { earLevelFromDb } from '../../audio/earLevel';
+import { BRIDGE_TOKEN_GUIDE, PAIRING_GUIDE, SDK_TOKEN_GUIDE } from '../../preview/guideCopy';
 import type { MuseLink } from '../../preview/useMuseLink';
 import { INTENSITY_OPTIONS } from '../../settings/intensity';
 import type { Intensity } from '../../settings/intensity';
@@ -14,7 +15,8 @@ import { patternReadingLines } from '../../visualizer/patternReading';
 import type { PatternReading } from '../../visualizer/patternReading';
 import { SettingsSheet } from '../SettingsSheet';
 
-const PREVIEW_OFF = { previewMode: false, bridgeToken: '', museMode: false };
+const PREVIEW_OFF = { previewMaster: false, previewMode: false, bridgeToken: '', museMode: false };
+const PREVIEW_ON = { ...PREVIEW_OFF, previewMaster: true };
 const museLink: MuseLink = {
   available: true,
   status: null,
@@ -25,7 +27,12 @@ const museLink: MuseLink = {
   stopPairing: () => undefined,
 };
 const museHandlers = { museLink, onToggleMuse: () => undefined };
-const previewHandlers = { ...museHandlers, onTogglePreview: () => undefined, onSaveToken: () => undefined };
+const previewHandlers = {
+  ...museHandlers,
+  onTogglePreview: () => undefined,
+  onToggleDecisions: () => undefined,
+  onSaveToken: () => undefined,
+};
 
 test('shows the auto-recognize switch with its value and calls onToggleAutoRecognize', async () => {
   const onToggle = jest.fn();
@@ -230,11 +237,145 @@ describe('the intensity choice (design spec §7)', () => {
   });
 });
 
-describe('the preview mode (design spec §11)', () => {
+describe('the preview switch over Decisions and Muse (design spec §7)', () => {
+  const UNDER_IT = [
+    'decisions-row',
+    'bridge-token-input',
+    'bridge-token-save',
+    'bridge-token-clear',
+    'bridge-token-status',
+    'bridge-token-guide',
+    'muse-row',
+    'muse-token-input',
+    'muse-token-save',
+    'muse-token-clear',
+    'muse-token-status',
+    'muse-token-guide',
+    'muse-pairing',
+    'muse-pairing-status',
+    'muse-pairing-guide',
+  ];
+  const status = { pairing: 'paired', advertisedName: null, nodeId: 'fake-node', hasToken: true, error: null } as const;
+  const handlers = {
+    onTogglePreview: jest.fn(),
+    onToggleDecisions: jest.fn(),
+    onToggleMuse: jest.fn(),
+    onSaveToken: jest.fn(),
+  };
+  const saveToken = jest.fn();
+  beforeEach(() => {
+    for (const handler of [...Object.values(handlers), saveToken]) handler.mockClear();
+  });
+  /** Everything under the switch is on and stored: only the switch hides it. */
+  const sheet = (previewMaster: boolean) => (
+    <SettingsSheet
+      {...handlers}
+      museLink={{ ...museLink, status, saveToken }}
+      onClose={jest.fn()}
+      onSelectIntensity={jest.fn()}
+      onToggleAutoRecognize={jest.fn()}
+      settings={{
+        autoRecognize: true,
+        pattern: 'auto',
+        intensity: 'normal',
+        previewMaster,
+        previewMode: true,
+        bridgeToken: 'fake-stored-token',
+        museMode: true,
+      }}
+      visible
+    />
+  );
+
+  test('off: the switch and what it does, and nothing under it', async () => {
+    const screen = await render(sheet(false));
+    expect(screen.getByLabelText('プレビューモード').props.value).toBe(false);
+    expect(
+      screen.getByText('AIが背景や演出を選ぶ、試作中の機能です。オンにすると、ここに設定が出ます。'),
+    ).toBeTruthy();
+    for (const id of UNDER_IT) expect(screen.queryByTestId(id)).toBeNull();
+    for (const { title } of [BRIDGE_TOKEN_GUIDE, SDK_TOKEN_GUIDE, PAIRING_GUIDE]) {
+      expect(screen.queryByText(title)).toBeNull();
+    }
+  });
+
+  test('on: all of it is there, as it was stored; off and on again changes nothing', async () => {
+    const screen = await render(sheet(true));
+    await screen.rerender(sheet(false));
+    await screen.rerender(sheet(true));
+    for (const id of UNDER_IT) expect(screen.getByTestId(id)).toBeTruthy();
+    expect(screen.getByLabelText('Decisions（背景の選択）').props.value).toBe(true);
+    expect(screen.getByLabelText('Muse接続（演出案）').props.value).toBe(true);
+    expect(screen.getByTestId('bridge-token-status').props.children).toBe('トークンは保存済みです。');
+    expect(screen.getByTestId('muse-token-status').props.children).toBe('SDKトークンは保存済みです。');
+    for (const handler of [...Object.values(handlers), saveToken]) expect(handler).not.toHaveBeenCalled();
+  });
+
+  test('the switch and its row toggle the preview mode only', async () => {
+    const screen = await render(sheet(false));
+    await fireEvent(screen.getByLabelText('プレビューモード'), 'valueChange', true);
+    await fireEvent.press(screen.getByTestId('preview-row'));
+    expect(handlers.onTogglePreview.mock.calls).toEqual([[true], [true]]);
+    expect(handlers.onToggleDecisions).not.toHaveBeenCalled();
+    expect(handlers.onToggleMuse).not.toHaveBeenCalled();
+    expect(handlers.onSaveToken).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['bridge-token-guide', BRIDGE_TOKEN_GUIDE],
+    ['muse-token-guide', SDK_TOKEN_GUIDE],
+    ['muse-pairing-guide', PAIRING_GUIDE],
+  ])('%s opens on its steps and folds again', async (id, guide) => {
+    const screen = await render(sheet(true));
+    const head = screen.getByTestId(id);
+    expect(styleOf(head).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+    expect(head.props.accessibilityState).toEqual(expect.objectContaining({ expanded: false }));
+    expect(screen.queryByTestId(`${id}-steps`)).toBeNull();
+
+    await fireEvent.press(head);
+    expect(screen.getByTestId(id).props.accessibilityState).toEqual(expect.objectContaining({ expanded: true }));
+    for (const step of guide.steps) expect(screen.getByText(step)).toBeTruthy();
+    if (guide.note !== undefined) expect(screen.getByText(guide.note)).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId(id));
+    expect(screen.queryByTestId(`${id}-steps`)).toBeNull();
+  });
+
+  test('the guides say where each token comes from, and send nobody to a document', () => {
+    const textOf = ({ steps, note }: typeof PAIRING_GUIDE) => [...steps, note ?? ''].join('\n');
+    const bridge = textOf(BRIDGE_TOKEN_GUIDE);
+    for (const part of [
+      '相棒に「ブリッジトークンを教えて」',
+      '~/workspace/projects/decisions-bridge/tokens.json',
+      'BRIDGE_TOKEN',
+      'python3 rotate_token.py',
+      '古いトークンは使えなくなる',
+    ]) {
+      expect(bridge).toContain(part);
+    }
+    const sdk = textOf(SDK_TOKEN_GUIDE);
+    for (const part of ['gadgets.muse.ai', 'community devices', 'キーチェーン']) expect(sdk).toContain(part);
+    for (const text of [bridge, sdk]) expect(text).toContain('チャットやGitに貼らないでください');
+    const pairing = textOf(PAIRING_GUIDE);
+    for (const part of ['同じiPhone', 'Add Device', 'MuseGadget-', '再起動しても']) expect(pairing).toContain(part);
+    for (const text of [bridge, sdk, pairing]) expect(text).not.toMatch(/README|SPIKE-GADGET|\.md/);
+  });
+
+  test('the token guide and the pairing guide can be read together', async () => {
+    const screen = await render(sheet(true));
+    await fireEvent.press(screen.getByTestId('muse-token-guide'));
+    await fireEvent.press(screen.getByTestId('muse-pairing-guide'));
+    expect(screen.getByTestId('muse-token-guide-steps')).toBeTruthy();
+    expect(screen.getByTestId('muse-pairing-guide-steps')).toBeTruthy();
+    expect(screen.getByText(/Add Device/)).toBeTruthy();
+  });
+});
+
+describe('Decisions in the preview mode (design spec §11)', () => {
   const STORED = 'fake-stored-token';
   const sheet = (
     preview: { previewMode: boolean; bridgeToken: string },
-    handlers: { onTogglePreview?: jest.Mock; onSaveToken?: jest.Mock } = {},
+    handlers: { onToggleDecisions?: jest.Mock; onSaveToken?: jest.Mock } = {},
   ) => (
     <SettingsSheet
       {...museHandlers}
@@ -242,22 +383,23 @@ describe('the preview mode (design spec §11)', () => {
       onSaveToken={handlers.onSaveToken ?? jest.fn()}
       onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={jest.fn()}
-      onTogglePreview={handlers.onTogglePreview ?? jest.fn()}
-      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', museMode: false, ...preview }}
+      onToggleDecisions={handlers.onToggleDecisions ?? jest.fn()}
+      onTogglePreview={jest.fn()}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_ON, ...preview }}
       visible
     />
   );
   const statusOf = (screen: Awaited<ReturnType<typeof render>>) =>
     screen.getByTestId('bridge-token-status').props.children;
 
-  test('the switch and its row toggle the mode', async () => {
-    const onTogglePreview = jest.fn();
-    const screen = await render(sheet(PREVIEW_OFF, { onTogglePreview }));
-    const toggle = screen.getByLabelText('プレビューモード（Decisions）');
+  test('the switch and its row toggle Decisions', async () => {
+    const onToggleDecisions = jest.fn();
+    const screen = await render(sheet(PREVIEW_ON, { onToggleDecisions }));
+    const toggle = screen.getByLabelText('Decisions（背景の選択）');
     expect(toggle.props.value).toBe(false);
     await fireEvent(toggle, 'valueChange', true);
-    await fireEvent.press(screen.getByTestId('preview-row'));
-    expect(onTogglePreview.mock.calls).toEqual([[true], [true]]);
+    await fireEvent.press(screen.getByTestId('decisions-row'));
+    expect(onToggleDecisions.mock.calls).toEqual([[true], [true]]);
   });
 
   test('says when the mode is on without a token', async () => {
@@ -268,7 +410,7 @@ describe('the preview mode (design spec §11)', () => {
 
   test('a typed token is masked, saved without spaces, and gone from the field', async () => {
     const onSaveToken = jest.fn();
-    const screen = await render(sheet(PREVIEW_OFF, { onSaveToken }));
+    const screen = await render(sheet(PREVIEW_ON, { onSaveToken }));
     expect(screen.getByTestId('bridge-token-input').props.secureTextEntry).toBe(true);
 
     await fireEvent.press(screen.getByTestId('bridge-token-save'));
@@ -300,7 +442,7 @@ describe('the Muse connection (design spec §12)', () => {
       onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={jest.fn()}
       onToggleMuse={onToggleMuse}
-      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF, museMode }}
+      settings={{ autoRecognize: true, pattern: 'auto', intensity: 'normal', ...PREVIEW_ON, museMode }}
       visible
     />
   );
@@ -373,7 +515,7 @@ describe('the operating layer rules (docs/design-tokens.md)', () => {
       onClose={jest.fn()}
       onSelectIntensity={jest.fn()}
       onToggleAutoRecognize={onToggle}
-      settings={{ autoRecognize, pattern: 'auto', intensity: 'normal', ...PREVIEW_OFF }}
+      settings={{ autoRecognize, pattern: 'auto', intensity: 'normal', ...PREVIEW_ON }}
       theme={theme}
       visible
     />
@@ -381,7 +523,7 @@ describe('the operating layer rules (docs/design-tokens.md)', () => {
 
   test('everything that takes a tap is at least 44pt high', async () => {
     const screen = await render(sheet(true));
-    for (const id of ['auto-recognize-row', 'preview-row', 'bridge-token-input', 'bridge-token-save', 'muse-row', 'settings-close']) {
+    for (const id of ['auto-recognize-row', 'preview-row', 'decisions-row', 'bridge-token-input', 'bridge-token-save', 'muse-row', 'settings-close']) {
       expect(styleOf(screen.getByTestId(id)).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
     }
   });

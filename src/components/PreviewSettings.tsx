@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
+import { BRIDGE_TOKEN_GUIDE } from '../preview/guideCopy';
 import { cleanToken } from '../settings/bridgeToken';
 import { chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
 import { MIN_TOUCH, RADIUS, SPACE, TYPE } from '../theme/tokens';
 import { ChromeButton } from './ChromeButton';
+import { SetupGuide } from './SetupGuide';
 
 export interface PreviewSettingsProps {
   enabled: boolean;
@@ -17,10 +19,13 @@ export interface PreviewSettingsProps {
   theme: ChromeTheme;
 }
 
+const TITLE = 'Decisions（背景の選択）';
+
 /**
- * The entrance of the preview mode (design spec §11): the switch and the
- * bridge token. A stored token cannot be read back: the field is for typing a
- * new one, masked, and is emptied when it is saved.
+ * The Decisions part of the preview mode (design spec §11), shown while that
+ * mode is on: the switch and the bridge token. A stored token cannot be read
+ * back: the field is for typing a new one, masked, and is emptied when it is
+ * saved.
  */
 export function PreviewSettings({ enabled, hasToken, onToggle, onSaveToken, theme }: PreviewSettingsProps) {
   const [draft, setDraft] = useState('');
@@ -34,12 +39,10 @@ export function PreviewSettings({ enabled, hasToken, onToggle, onSaveToken, them
 
   return (
     <View style={styles.section}>
-      <Pressable accessible={false} onPress={() => onToggle(!enabled)} style={styles.row} testID="preview-row">
-        <Text style={[styles.title, chromeFont(theme, 'bold'), { color: theme.ink }]}>
-          プレビューモード（Decisions）
-        </Text>
+      <Pressable accessible={false} onPress={() => onToggle(!enabled)} style={styles.row} testID="decisions-row">
+        <Text style={[styles.title, chromeFont(theme, 'bold'), { color: theme.ink }]}>{TITLE}</Text>
         <Switch
-          accessibilityLabel="プレビューモード（Decisions）"
+          accessibilityLabel={TITLE}
           onValueChange={onToggle}
           thumbColor={theme.ink}
           trackColor={{ true: theme.accent, false: theme.border }}
@@ -95,6 +98,7 @@ export function PreviewSettings({ enabled, hasToken, onToggle, onSaveToken, them
             ? 'トークンが未入力のため、背景は端末内で選びます。'
             : 'トークンは未入力です。'}
       </Text>
+      <SetupGuide guide={BRIDGE_TOKEN_GUIDE} testID="bridge-token-guide" theme={theme} />
     </View>
   );
 }

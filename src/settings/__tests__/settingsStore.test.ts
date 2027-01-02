@@ -12,7 +12,7 @@ import { INTENSITY_OPTIONS } from '../intensity';
 import { DEFAULT_SETTINGS,loadSettings, saveSettings } from '../settingsStore';
 
 const FileMock = File as unknown as jest.Mock;
-const PREVIEW_OFF = { previewMode: false, bridgeToken: '', museMode: false };
+const PREVIEW_OFF = { previewMaster: false, previewMode: false, bridgeToken: '', museMode: false };
 
 beforeEach(() => {
   mockFile.exists = true;
@@ -105,7 +105,38 @@ describe('settingsStore', () => {
     mockFile.text.mockResolvedValue('{"pattern":"snow","previewMode":"yes","bridgeToken":7}');
     expect(await loadSettings()).toEqual({ ...DEFAULT_SETTINGS, pattern: 'snow' });
     mockFile.text.mockResolvedValue('{"previewMode":true,"bridgeToken":" fake-token\\n"}');
-    expect(await loadSettings()).toEqual({ ...DEFAULT_SETTINGS, previewMode: true, bridgeToken: 'fake-token' });
+    expect(await loadSettings()).toEqual({
+      ...DEFAULT_SETTINGS,
+      previewMaster: true,
+      previewMode: true,
+      bridgeToken: 'fake-token',
+    });
+  });
+
+  test.each([
+    ['Decisions on', { previewMode: true, museMode: false }, true],
+    ['Muse on', { previewMode: false, museMode: true }, true],
+    ['both on', { previewMode: true, museMode: true }, true],
+    ['both off', { previewMode: false, museMode: false }, false],
+  ])('a file from before the preview switch, %s: nothing stored is lost', async (_name, modes, previewMaster) => {
+    const old = { autoRecognize: false, pattern: 'snow', intensity: 'bold', bridgeToken: 'fake-token', ...modes };
+    for (const file of [old, { ...old, previewMaster: 'yes' }]) {
+      mockFile.text.mockResolvedValue(JSON.stringify(file));
+      expect(await loadSettings()).toEqual({ ...old, previewMaster });
+    }
+  });
+
+  test('the preview switch off keeps what is under it, over a restart', async () => {
+    const stored = {
+      ...DEFAULT_SETTINGS,
+      previewMaster: false,
+      previewMode: true,
+      bridgeToken: 'fake-token',
+      museMode: true,
+    };
+    await saveSettings(stored);
+    mockFile.text.mockResolvedValue(mockFile.write.mock.calls[0]?.[0]);
+    expect(await loadSettings()).toEqual(stored);
   });
 
   test('the Muse staging is off by default, round-trips, and falls back on its own', async () => {

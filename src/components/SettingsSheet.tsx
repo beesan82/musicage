@@ -20,7 +20,9 @@ export interface SettingsSheetProps {
   settings: Settings;
   onToggleAutoRecognize(next: boolean): void;
   onSelectIntensity(next: Intensity): void;
+  /** The preview mode as a whole; Decisions and Muse have their own switches under it. */
   onTogglePreview(next: boolean): void;
+  onToggleDecisions(next: boolean): void;
   /** The bridge token to store; empty to erase the stored one. */
   onSaveToken(next: string): void;
   onToggleMuse(next: boolean): void;
@@ -87,6 +89,7 @@ export function SettingsSheet({
   onToggleAutoRecognize,
   onSelectIntensity,
   onTogglePreview,
+  onToggleDecisions,
   onSaveToken,
   onToggleMuse,
   museLink,
@@ -164,19 +167,45 @@ export function SettingsSheet({
                 「控えめ」は歌詞の読みやすさを優先し、「派手」は背景と文字の動きが強くなります。
               </Text>
             </View>
-            <PreviewSettings
-              enabled={settings.previewMode}
-              hasToken={settings.bridgeToken !== ''}
-              onSaveToken={onSaveToken}
-              onToggle={onTogglePreview}
-              theme={theme}
-            />
-            <MuseSettings
-              enabled={settings.museMode}
-              link={museLink}
-              onToggle={onToggleMuse}
-              theme={theme}
-            />
+            <View style={styles.section}>
+              <Pressable
+                accessible={false}
+                onPress={() => onTogglePreview(!settings.previewMaster)}
+                style={styles.row}
+                testID="preview-row"
+              >
+                <Text style={titleStyle}>プレビューモード</Text>
+                <Switch
+                  accessibilityLabel="プレビューモード"
+                  onValueChange={onTogglePreview}
+                  thumbColor={theme.ink}
+                  trackColor={{ true: theme.accent, false: theme.border }}
+                  value={settings.previewMaster}
+                />
+              </Pressable>
+              <Text style={noteStyle}>
+                {settings.previewMaster
+                  ? 'オフにすると、下の2つの機能が止まります。トークンと設定は残ります。'
+                  : 'AIが背景や演出を選ぶ、試作中の機能です。オンにすると、ここに設定が出ます。'}
+              </Text>
+            </View>
+            {settings.previewMaster ? (
+              <>
+                <PreviewSettings
+                  enabled={settings.previewMode}
+                  hasToken={settings.bridgeToken !== ''}
+                  onSaveToken={onSaveToken}
+                  onToggle={onToggleDecisions}
+                  theme={theme}
+                />
+                <MuseSettings
+                  enabled={settings.museMode}
+                  link={museLink}
+                  onToggle={onToggleMuse}
+                  theme={theme}
+                />
+              </>
+            ) : null}
             {patternReading === undefined ? null : (
               <View style={[styles.devBlock, { borderTopColor: theme.border }]} testID="pattern-reading">
                 <Text style={[styles.devHeading, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
@@ -222,10 +251,10 @@ const styles = StyleSheet.create({
     ...TYPE.heading,
     letterSpacing: 2,
   },
-  // The settings took about 600pt before the Muse section, which adds some 110
-  // while it is off and its token and pairing while it is on. It scrolls where
-  // that does not fit: a small screen, a large system text size, the keyboard,
-  // the development readout.
+  // With the preview mode off only its switch is added to the first two
+  // settings. It scrolls, inside the sheet, where the rest does not fit: the
+  // preview mode's settings and open guides, a small screen, a large system
+  // text size, the keyboard, the development readout.
   scroll: {
     flexGrow: 0,
     flexShrink: 1,

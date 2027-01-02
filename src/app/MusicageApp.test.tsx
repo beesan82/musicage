@@ -158,6 +158,7 @@ const createSettings = (autoRecognize = true, ready = true, pattern: PatternChoi
     autoRecognize,
     pattern,
     intensity: 'normal' as Intensity,
+    previewMaster: false,
     previewMode: false,
     bridgeToken: '',
     museMode: false,
@@ -681,9 +682,32 @@ describe('MusicageApp', () => {
     const sheet = within(screen.getByTestId('settings-sheet'));
     expect(sheet.getByText('曲の自動読み取り')).toBeTruthy();
     expect(sheet.getByText('演出の強さ')).toBeTruthy();
-    expect(sheet.getByText('プレビューモード（Decisions）')).toBeTruthy();
-    expect(sheet.getByText('Muse接続（演出案）')).toBeTruthy();
+    expect(sheet.getByText('プレビューモード')).toBeTruthy();
+    expect(sheet.queryByText('Decisions（背景の選択）')).toBeNull();
+    expect(sheet.queryByText('Muse接続（演出案）')).toBeNull();
     expect(sheet.queryAllByTestId(/^(pattern|background)-option-/)).toHaveLength(0);
+  });
+
+  it('the preview switch and the two under it each save their own value only', async () => {
+    const settings = createSettings();
+    Object.assign(settings.settings, {
+      previewMaster: true,
+      previewMode: true,
+      bridgeToken: 'fake-token',
+      museMode: true,
+    });
+    mockApp({ settings });
+    const screen = await renderApp();
+    await showControls(screen);
+    await fireEvent.press(screen.getByRole('button', { name: '設定' }));
+    for (const id of ['preview-row', 'decisions-row', 'muse-row']) {
+      await fireEvent.press(screen.getByTestId(id));
+    }
+    expect(settings.update.mock.calls).toEqual([
+      [{ previewMaster: false }],
+      [{ previewMode: false }],
+      [{ museMode: false }],
+    ]);
   });
 
   it('shows the pattern readout in development builds only', async () => {
@@ -1080,10 +1104,13 @@ describe('MusicageApp', () => {
       });
 
       /** The app with a song that has been heard long enough for its draw. */
-      const renderHeard = async (preview: { previewMode: boolean; bridgeToken: string }, pattern: PatternChoice = 'auto') => {
+      const renderHeard = async (
+        preview: { previewMaster?: boolean; previewMode: boolean; bridgeToken: string },
+        pattern: PatternChoice = 'auto',
+      ) => {
         const emitter = createEarEmitter();
         const settings = createSettings(false, true, pattern);
-        Object.assign(settings.settings, preview);
+        Object.assign(settings.settings, { previewMaster: true }, preview);
         mockApp({
           ear: createEar({ emitter }),
           recognition: createRecognition({ ...IDLE_STATE, result: unavailable }),
@@ -1105,8 +1132,11 @@ describe('MusicageApp', () => {
         return source.kind === 'idle' ? undefined : source.pattern;
       };
 
-      it('off: nothing is asked and nothing is printed', async () => {
-        const screen = await renderHeard({ previewMode: false, bridgeToken: 'fake-token' });
+      it.each([
+        ['Decisions off', { previewMaster: true, previewMode: false }],
+        ['the preview mode off over it', { previewMaster: false, previewMode: true }],
+      ])('%s: nothing is asked and nothing is printed', async (_name, off) => {
+        const screen = await renderHeard({ ...off, bridgeToken: 'fake-token' });
         expect(stagePattern()).toBeTruthy();
         expect(screen.queryByTestId('preview-line-0')).toBeNull();
         expect(fetchMock).not.toHaveBeenCalled();
@@ -1160,7 +1190,7 @@ describe('MusicageApp', () => {
       const paired = { pairing: 'paired', advertisedName: null, nodeId: 'fake-node', hasToken: true, error: null } as const;
       const renderMuse = async (send: MuseLink['send'], stored: object = {}, over: Partial<MuseLink> = {}) => {
         const settings = createSettings(false);
-        Object.assign(settings.settings, { museMode: true }, stored);
+        Object.assign(settings.settings, { previewMaster: true, museMode: true }, stored);
         mockApp({
           recognition: createRecognition({ ...IDLE_STATE, result }),
           settings,
@@ -1248,6 +1278,7 @@ describe('MusicageApp', () => {
 
       it.each([
         ['off', { museMode: false }, {}, null],
+        ['the preview mode off over it', { previewMaster: false }, {}, null],
         ['unpaired', {}, { status: { ...paired, pairing: 'unpaired' } }, '既定の演出（Museと未ペアリング）'],
       ] as const)('%s: nothing is asked, and the stage is the default’s', async (_name, stored, over, line) => {
         const send = jest.fn();

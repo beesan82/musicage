@@ -203,7 +203,9 @@ export function MusicageApp({
   });
   // The Muse staging (design spec §12): one score a song, laid over the source.
   // Not for the fixture. A re-anchor keeps the lines, so the song stays one.
-  const museLink = useMuseLink(ready && settings.museMode);
+  // The preview mode's own switch is over this one and Decisions' below.
+  const museOn = ready && settings.previewMaster && settings.museMode;
+  const museLink = useMuseLink(museOn);
   const timed = !playback.active && result?.kind === 'timestamped' ? result : null;
   const timedTrack = timed?.track ?? null;
   const timedLines = timed?.lines ?? null;
@@ -215,7 +217,7 @@ export function MusicageApp({
     [timedLines, timedTrack],
   );
   const muse = useMuseScore({
-    enabled: ready && settings.museMode,
+    enabled: museOn,
     song: museSong,
     untimed: !playback.active && songId !== null && timed === null,
     link: museLink,
@@ -231,7 +233,7 @@ export function MusicageApp({
   // place of the song's draw. Everything behind the draw stays as it is.
   const preview = usePreviewDecisions({
     // The defaults stand in until the stored settings have loaded.
-    enabled: ready && settings.previewMode,
+    enabled: ready && settings.previewMaster && settings.previewMode,
     token: settings.bridgeToken,
     songKey: playback.active ? FIXTURE_SONG_KEY : songId,
     fixedPattern,
@@ -375,7 +377,15 @@ export function MusicageApp({
     [ready, update],
   );
 
+  // Only its own value: the two switches under it and the tokens stay as they are.
   const togglePreview = useCallback(
+    (next: boolean) => {
+      if (!ready) return;
+      void update({ previewMaster: next });
+    },
+    [ready, update],
+  );
+  const toggleDecisions = useCallback(
     (next: boolean) => {
       if (!ready) return;
       void update({ previewMode: next });
@@ -591,6 +601,7 @@ export function MusicageApp({
         onSaveToken={saveToken}
         onSelectIntensity={selectIntensity}
         onToggleAutoRecognize={toggleAutoRecognize}
+        onToggleDecisions={toggleDecisions}
         onToggleMuse={toggleMuse}
         onTogglePreview={togglePreview}
         patternReading={__DEV__ ? stage.patternReading : undefined}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
+import { PAIRING_GUIDE, SDK_TOKEN_GUIDE } from '../preview/guideCopy';
 import { pairingText } from '../preview/museCopy';
 import type { MuseLink } from '../preview/useMuseLink';
 import { cleanToken } from '../settings/bridgeToken';
@@ -8,6 +9,7 @@ import { chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
 import { MIN_TOUCH, RADIUS, SPACE, TYPE } from '../theme/tokens';
 import { ChromeButton } from './ChromeButton';
+import { SetupGuide } from './SetupGuide';
 
 export interface MuseSettingsProps {
   enabled: boolean;
@@ -19,8 +21,8 @@ export interface MuseSettingsProps {
 const TITLE = 'Muse接続（演出案）';
 
 /**
- * The entrance of the Muse staging (design spec §12), on or off apart from
- * Decisions: the switch, and while it is on the SDK token and the pairing. The
+ * The Muse staging (design spec §12), shown while the preview mode is on, and on
+ * or off apart from Decisions: the switch, and while it is on the SDK token and the pairing. The
  * token typed goes to the native side and nowhere else; it cannot be read back.
  */
 export function MuseSettings({ enabled, onToggle, link, theme }: MuseSettingsProps) {
@@ -98,6 +100,11 @@ export function MuseSettings({ enabled, onToggle, link, theme }: MuseSettingsPro
           <Text style={noteStyle} testID="muse-token-status">
             {hasToken ? 'SDKトークンは保存済みです。' : 'SDKトークンは未入力です。'}
           </Text>
+          {/* One under the other, so both can be open and read through. */}
+          <View>
+            <SetupGuide guide={SDK_TOKEN_GUIDE} testID="muse-token-guide" theme={theme} />
+            <SetupGuide guide={PAIRING_GUIDE} testID="muse-pairing-guide" theme={theme} />
+          </View>
           <View style={styles.start}>
             <ChromeButton
               label={

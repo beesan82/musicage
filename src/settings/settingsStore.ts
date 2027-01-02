@@ -12,7 +12,12 @@ export interface Settings {
   pattern: PatternChoice;
   /** How strongly the back and the type move (`normal`: as before the setting). */
   intensity: Intensity;
-  /** The preview mode: Decisions chooses the background (design spec §11). */
+  /**
+   * The preview mode as a whole. Off, neither `previewMode` nor `museMode` is
+   * in effect and their settings are not shown; both keep their own value.
+   */
+  previewMaster: boolean;
+  /** Decisions chooses the background (design spec §11). The key is older than `previewMaster`. */
   previewMode: boolean;
   /**
    * The owner's token for the Decisions bridge; empty when there is none. A
@@ -27,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoRecognize: true,
   pattern: 'auto',
   intensity: DEFAULT_INTENSITY,
+  previewMaster: false,
   previewMode: false,
   bridgeToken: '',
   museMode: false,
@@ -45,13 +51,15 @@ export async function loadSettings(): Promise<Settings> {
     // Each setting falls back on its own: a file from before `pattern` or
     // `intensity`, or a pattern this build no longer has, must not lose the
     // others.
-    const { autoRecognize, pattern, intensity, previewMode, bridgeToken, museMode } = parsed as Partial<
-      Record<keyof Settings, unknown>
-    >;
+    const { autoRecognize, pattern, intensity, previewMaster, previewMode, bridgeToken, museMode } =
+      parsed as Partial<Record<keyof Settings, unknown>>;
     return {
       autoRecognize: typeof autoRecognize === 'boolean' ? autoRecognize : DEFAULT_SETTINGS.autoRecognize,
       pattern: isPatternChoice(pattern) ? pattern : DEFAULT_SETTINGS.pattern,
       intensity: isIntensity(intensity) ? intensity : DEFAULT_SETTINGS.intensity,
+      // A file from before `previewMaster`: what was on stays on, and in sight.
+      previewMaster:
+        typeof previewMaster === 'boolean' ? previewMaster : previewMode === true || museMode === true,
       previewMode: typeof previewMode === 'boolean' ? previewMode : DEFAULT_SETTINGS.previewMode,
       bridgeToken: typeof bridgeToken === 'string' ? cleanToken(bridgeToken) : DEFAULT_SETTINGS.bridgeToken,
       museMode: typeof museMode === 'boolean' ? museMode : DEFAULT_SETTINGS.museMode,
