@@ -16,6 +16,8 @@ import { lanternBudget } from './patterns/lantern';
 import { LanternPattern } from './patterns/LanternPattern';
 import { landscapeBudget } from './patterns/landscape';
 import { LandscapePattern } from './patterns/LandscapePattern';
+import { meteorBudget } from './patterns/meteor';
+import { MeteorPattern } from './patterns/MeteorPattern';
 import { moireBudget } from './patterns/moire';
 import { MoirePattern } from './patterns/MoirePattern';
 import { moonpathBudget } from './patterns/moonpath';
@@ -191,6 +193,7 @@ export const PATTERN_RENDERERS: Readonly<Partial<Record<VisualizerKey, PatternRe
   snow: renderer(SnowPattern, snowBudget),
   fog: renderer(FogPattern, fogBudget),
   moonpath: renderer(MoonpathPattern, moonpathBudget),
+  meteor: renderer(MeteorPattern, meteorBudget),
   stipple: renderer(StipplePattern, stippleBudget),
   tatewaku: renderer(TatewakuPattern, (presence, bold) => tatewakuBudget(undefined, undefined, presence, bold)),
   ring: renderer(RingPattern, (presence, bold) => ringBudget(undefined, undefined, presence, bold)),

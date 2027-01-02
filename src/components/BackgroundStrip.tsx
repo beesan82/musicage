@@ -98,7 +98,7 @@ export const BackgroundStrip = memo(function BackgroundStrip({
                   ]}
                 >
                   <View style={styles.drawing} testID={`background-preview-${value}`}>
-                    {PATTERN_PREVIEWS[value as Exclude<PatternChoice, 'bars'>].map((shape, i) => (
+                    {PATTERN_PREVIEWS[value as keyof typeof PATTERN_PREVIEWS].map((shape, i) => (
                       <View key={i} style={[styles.shape, shapeStyle(shape, theme.ink)]} />
                     ))}
                   </View>

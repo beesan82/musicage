@@ -1,4 +1,3 @@
-import type { VisualizerKey } from '../visualizer/patterns';
 import { QUESTION_KEY } from './decisionRequest';
 import type { DecisionRequest } from './decisionRequest';
 
@@ -19,8 +18,15 @@ export type DecisionFailure =
   | 'network'
   | 'malformed';
 
+export interface Decision {
+  /** One of the options asked about. */
+  choice: string;
+  confidence: number;
+}
+
 export type DecisionOutcome =
-  | { ok: true; key: VisualizerKey; confidence: number; elapsedMs: number }
+  /** By question; one that got no valid answer is missing. */
+  | { ok: true; answers: Record<string, Decision>; elapsedMs: number }
   | { ok: false; reason: DecisionFailure };
 
 export interface DecideOptions {
@@ -46,19 +52,23 @@ function failureOf(status: number): DecisionFailure {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object';
 
-/** The answer, if it is one of the options asked about with a confidence in 0..1. */
-function readAnswer(
-  payload: unknown,
-  candidates: readonly VisualizerKey[],
-): { key: VisualizerKey; confidence: number } | null {
+/**
+ * The answers that are one of the options asked about, with a confidence in
+ * 0..1. None at all, or none for the background when it was asked, is no reply.
+ */
+function readAnswers(payload: unknown, { questions }: DecisionRequest): Record<string, Decision> | null {
   if (!isRecord(payload) || !isRecord(payload.answers)) return null;
-  const answer = payload.answers[QUESTION_KEY];
-  if (!isRecord(answer)) return null;
-  const { choice, confidence } = answer;
-  const key = candidates.find((candidate) => candidate === choice);
-  if (key === undefined) return null;
-  if (typeof confidence !== 'number' || !(confidence >= 0 && confidence <= 1)) return null;
-  return { key, confidence };
+  const read: Record<string, Decision> = {};
+  for (const [question, { criteria }] of Object.entries(questions)) {
+    const answer = payload.answers[question];
+    if (!isRecord(answer)) continue;
+    const { choice, confidence } = answer;
+    if (typeof choice !== 'string' || !Object.hasOwn(criteria, choice)) continue;
+    if (typeof confidence !== 'number' || !(confidence >= 0 && confidence <= 1)) continue;
+    read[question] = { choice, confidence };
+  }
+  if (Object.keys(read).length === 0) return null;
+  return Object.hasOwn(questions, QUESTION_KEY) && read[QUESTION_KEY] === undefined ? null : read;
 }
 
 /**
@@ -68,7 +78,6 @@ function readAnswer(
  */
 export async function decide(
   request: DecisionRequest,
-  candidates: readonly VisualizerKey[],
   token: string,
   { fetchImpl = fetch, timeoutMs = DECISION_TIMEOUT_MS, signal }: DecideOptions = {},
 ): Promise<DecisionOutcome> {
@@ -105,10 +114,10 @@ export async function decide(
     } catch {
       return { ok: false, reason: 'malformed' };
     }
-    const answer = readAnswer(payload, candidates);
-    return answer === null
+    const answers = readAnswers(payload, request);
+    return answers === null
       ? { ok: false, reason: 'malformed' }
-      : { ok: true, ...answer, elapsedMs: performance.now() - startedAtMs };
+      : { ok: true, answers, elapsedMs: performance.now() - startedAtMs };
   };
 
   try {

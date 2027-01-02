@@ -5,6 +5,7 @@ import {
   flashAccentShare,
   HANDOVER_WAIT_MAX_MS,
   handoverDue,
+  heldReach,
   KIME_STALE_MS,
   kimeSeen,
   LAST_LINE_HOLD_MS,
@@ -64,6 +65,15 @@ describe('the ties’ strength: whole through the song, let go at its end', () =
     expect(reachOf(Number.NaN)).toBe(1);
     expect(reachOf(0.2)).toBe(1);
     expect(reachOf(9)).toBe(REACH_MAX);
+  });
+
+  test('the moment holds the reach between its two bounds, never past REACH_MAX; its least lets go at the end', () => {
+    // No moment (NO_FORCE): as it was.
+    for (const r of [1, 1.2, REACH_MAX]) expect(heldReach(r, 1, REACH_MAX, 1)).toBe(r);
+    expect(heldReach(1, 1.2, REACH_MAX, 1)).toBeCloseTo(1.2, 12);
+    expect(heldReach(1, 1.2, REACH_MAX, 0)).toBe(1);
+    expect(heldReach(REACH_MAX, 1, 1, 1)).toBe(1);
+    expect(heldReach(9, 9, 9, 1)).toBe(REACH_MAX);
   });
 
   test('the flash’s colour: half way to the accent outside a surge, the accent at a full one, back at the end', () => {

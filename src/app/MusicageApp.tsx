@@ -229,8 +229,14 @@ export function MusicageApp({
     lines: timedLines,
     fixedPattern,
   });
+  const { applied: museApplied, pattern: musePattern } = museStage;
+  const museOnStage =
+    museApplied === null || musePattern === null
+      ? null
+      : { pattern: musePattern, themed: museApplied.theme !== null && museApplied.theme.kind !== 'none' };
   // The preview mode (design spec §11): Decisions' choice goes on stage in
-  // place of the song's draw. Everything behind the draw stays as it is.
+  // place of the song's draw, and its judgement of the moment says how hard the
+  // stage answers. Everything behind the draw stays as it is.
   const preview = usePreviewDecisions({
     // The defaults stand in until the stored settings have loaded.
     enabled: ready && settings.previewMaster && settings.previewMode,
@@ -243,8 +249,8 @@ export function MusicageApp({
     source: stage.source,
     onSongStage: showsSongPattern(stage.source),
     reading: stage.patternReading,
-    // Under `subtle` Decisions chooses nothing anyway, and says that.
-    paused: museStage.applied !== null && settings.intensity !== 'subtle',
+    // A score on stage has the background; Decisions goes on judging the moment.
+    muse: museOnStage,
   });
   const previewPattern = preview.pattern;
   const source = useMemo<StageSource>(
@@ -267,7 +273,12 @@ export function MusicageApp({
           pending: showsSongPattern(source) && shownPattern !== null && shownPattern !== wanted,
         },
   );
-  const previewText = previewLines(preview.status, stage.patternReading?.key ?? null, shownPattern);
+  const previewText = previewLines(
+    preview.status,
+    stage.patternReading?.key ?? null,
+    shownPattern,
+    preview.momentStatus,
+  );
   // Always-on object manners: no sleep while listening, and a slow wander of
   // the text layer so an OLED does not burn the stage and wordmark in.
   useKeepScreenOn(ear.status === 'listening');
@@ -453,6 +464,7 @@ export function MusicageApp({
             beatValues={stage.beatValues}
             fixedPattern={fixedPattern}
             intensity={settings.intensity}
+            moment={preview.moment}
             nowMonotonicMs={stage.nowMonotonicMs}
             onPatternShown={setShownPattern}
             reducedMotion={reducedMotion}

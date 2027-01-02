@@ -30,6 +30,8 @@ import {
 import { snowAt, snowFlakes, snowPace } from '../visualizer/patterns/snow';
 import { fogAt, fogDensity, fogLayers, fogPace } from '../visualizer/patterns/fog';
 import { moonpathFrame, moonpathPoints, moonpathRows, moonpathShimmer } from '../visualizer/patterns/moonpath';
+import { heldReach } from '../visualizer/link';
+import { meteorAt, meteorBirth, meteorEmpty, meteorFrame, meteorSlotAt, meteorStill } from '../visualizer/patterns/meteor';
 import { rainShape, rainSlots } from '../visualizer/patterns/rain';
 import { ringRadius, ringRuleLength } from '../visualizer/patterns/ring';
 import { rippleFlashOpacity, rippleOpacity, rippleRadius, rippleSpeed } from '../visualizer/patterns/ripple';
@@ -125,6 +127,9 @@ const STIPPLE_INPUT = {
 const SWAY_TABLE = swayBirth(emptyWaves(), 1000, 0.8);
 const SWAY_FROM = { clock: 1300, level: 0.4, waves: SWAY_TABLE, onsetSeenAtMs: 900, lastWaveAtMs: 400 };
 const SWAY_INPUT = { energy: 0.6, low: 0.5, silence: 0, confidence: 0.9, onsetAtMs: 1000, gain: 1.15 };
+const SCREEN = { width: 390, height: 844 };
+const METEORS = meteorBirth(meteorEmpty(), 2, 1000, 4);
+const METEOR_INPUT = { energy: 0.6, silence: 0, gain: 1.15, kime: true };
 const STRINGS_INPUT = { onsetAtMs: 1000, low: 0.6, mid: 0.4, confidence: 0.9, silence: 0, gain: 1.15 };
 
 describe('worklets whose optional arguments have constant fallbacks run on the UI runtime with them left out', () => {
@@ -267,6 +272,18 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
       () => tatewakuLinePoints(2, 0.6, 0.4, 1, area, true),
     ],
     ['landscapeRidgeY (bold)', () => onUiRuntime(landscapeRidgeY)(1, 120, 0.3, area, true), () => landscapeRidgeY(1, 120, 0.3, area, true)],
+    // `meteor` and the moment's reach (build 42).
+    ['heldReach', () => onUiRuntime(heldReach)(1, 1.2, 1.35, 0.5), () => heldReach(1, 1.2, 1.35, 0.5)],
+    ['meteorAt', () => onUiRuntime(meteorAt)(17, 3, 900, SCREEN), () => meteorAt(17, 3, 900, SCREEN)],
+    ['meteorStill', () => onUiRuntime(meteorStill)(17, 3, SCREEN), () => meteorStill(17, 3, SCREEN)],
+    ['meteorSlotAt', () => onUiRuntime(meteorSlotAt)(METEORS, 2, 1900, 17, SCREEN), () => meteorSlotAt(METEORS, 2, 1900, 17, SCREEN)],
+    ['meteorSlotAt (bold)', () => onUiRuntime(meteorSlotAt)(METEORS, 2, 1900, 17, SCREEN, true), () => meteorSlotAt(METEORS, 2, 1900, 17, SCREEN, true)],
+    ['meteorBirth', () => onUiRuntime(meteorBirth)(METEORS, 1, 1200, 5), () => meteorBirth(METEORS, 1, 1200, 5)],
+    [
+      'meteorFrame (a kime line lands)',
+      () => onUiRuntime(meteorFrame)({ clock: 1900, due: 0.2, flights: METEORS }, 17, METEOR_INPUT, 16, SCREEN),
+      () => meteorFrame({ clock: 1900, due: 0.2, flights: METEORS }, 17, METEOR_INPUT, 16, SCREEN),
+    ],
     // The sway (2027-01-02): a wave under way, the field's frame, a wave born.
     ['swayAt', () => onUiRuntime(swayAt)(80, 1300, 0.6, SWAY_TABLE), () => swayAt(80, 1300, 0.6, SWAY_TABLE)],
     [

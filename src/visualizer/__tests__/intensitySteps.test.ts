@@ -11,6 +11,7 @@ import type { VisualizerKey } from '../patterns';
 import { fogLayers, fogLook } from '../patterns/fog';
 import { landscapeContours, landscapeLook, landscapeRockSlots } from '../patterns/landscape';
 import { lanternLook } from '../patterns/lantern';
+import { meteorLength, meteorLook, meteorSlots } from '../patterns/meteor';
 import { moireLook, moireOffset, moireRings } from '../patterns/moire';
 import { moonpathCount, moonpathLook, moonpathRowCount } from '../patterns/moonpath';
 import { rainLook, rainShape, rainSlots } from '../patterns/rain';
@@ -97,6 +98,10 @@ const STEPS: Readonly<Record<VisualizerKey, readonly Step[]>> = {
     ['光の段', (_p, b) => moonpathRowCount(b), [24, 34], [24, 34]],
     ['裾の破片', (_p, b) => moonpathCount(1, b), [5, 7], [5, 7]],
   ],
+  meteor: [
+    ['同時の流星', (_p, b) => meteorSlots(b), [8, 12], [8, 12]],
+    ['筋の長さ px', (_p, b) => meteorLength(b), [96, 140], [96, 140]],
+  ],
 };
 
 const at = (presence: VisualizerPresence, step: Step) => (presence === 'plate' ? step[3] : step[2]);
@@ -160,6 +165,7 @@ const OPACITIES: Readonly<Record<VisualizerKey, (presence: VisualizerPresence, b
   snow: (p, b) => [snowLook(p, b).far, snowLook(p, b).near],
   fog: (p, b) => [fogLook(p, b).far, fogLook(p, b).near, fogLook(p, b).moon],
   moonpath: (p, b) => [moonpathLook(p, b).head, moonpathLook(p, b).foot],
+  meteor: (p, b) => [meteorLook(p, b).head, meteorLook(p, b).tail],
 };
 
 describe.each([

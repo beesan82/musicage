@@ -67,9 +67,18 @@ export const VISUALIZER_KEYS = [
   'snow',
   'fog',
   'moonpath',
+  'meteor',
 ] as const;
 
 export type VisualizerKey = (typeof VISUALIZER_KEYS)[number];
+
+/**
+ * The patterns that belong to a song's theme (design spec §9.1, build 42): only
+ * a Muse score that names the theme may ask for one (preview/museScore.ts).
+ * They are in no draw, no deck, not in the background strip and not among
+ * Decisions' candidates, so without the Muse staging the app never shows one.
+ */
+export const THEME_PATTERNS: readonly VisualizerKey[] = ['meteor'];
 
 /** Where a pattern draws: the band at the foot of the print area, or behind the type. */
 export type VisualizerPlace = 'foot' | 'back';
@@ -93,6 +102,7 @@ export const VISUALIZER_PLACE: Readonly<Record<VisualizerKey, VisualizerPlace>> 
   snow: 'back',
   fog: 'back',
   moonpath: 'back',
+  meteor: 'back',
 };
 
 /** The clock's pattern, and every song's until its own is chosen. */

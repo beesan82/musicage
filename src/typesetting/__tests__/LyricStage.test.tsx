@@ -44,6 +44,7 @@ import {
   PLAIN_BODY_FADE_MS,
   PLAIN_EXIT_MS,
 } from '../plainSheet';
+import type { LineStaging, StageMoment } from '../stageForce';
 import { surgeAccent } from '../surgeColors';
 import type { BeatSharedValues } from '../useBeatSharedValues';
 
@@ -2657,6 +2658,95 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(Back.mock.calls.at(-1)![0].link!.kimeAtMs.value).toBe(0);
     await view.rerender(at(from(3)));
     expect(Back.mock.calls.at(-1)![0].link!.kimeAtMs.value).toBe(0);
+  });
+
+  describe('build 42: the preview mode’s own strength (stageForce.ts)', () => {
+    const texts = ['夜の底で', '窓をあける', '走れ！', '灯をさがす'];
+    const moment = (over: Partial<StageMoment> = {}): StageMoment => ({
+      strong: 'keep',
+      sway: 'keep',
+      kime: false,
+      theme: 'keep',
+      ...over,
+    });
+    const stage = (index: number, extra: { moment?: StageMoment | null; staging?: LineStaging[] } = {}) => {
+      const source = synced(texts, index) as Extract<LyricStageProps['source'], { kind: 'synced' }>;
+      return inProvider(
+        <LyricStage
+          beat={beat}
+          beatValues={beatValues}
+          moment={extra.moment}
+          nowMonotonicMs={10_000}
+          source={withPattern(
+            { ...source, staging: extra.staging, scheduled: { ...source.scheduled, startedAtMs: 5000 } },
+            'ripple',
+          )}
+        />,
+      );
+    };
+    const back = () => {
+      const Back = jest.fn((_props: PatternRendererProps) => null);
+      renderers.ripple = { Component: Back, budget: renderers.bars!.budget };
+      return () => Back.mock.calls.at(-1)![0];
+    };
+
+    test('without a judgement or a score nothing differs', async () => {
+      const last = back();
+      await render(stage(0));
+      expect(last().gain).toBe(VIZ_GAIN);
+      expect(last().link!.reach.value).toBe(1);
+      expect(last().link!.kimeAtMs.value).toBe(0);
+    });
+
+    test('a moment brought out widens the reach inside its cap; one held back keeps it at 1', async () => {
+      const last = back();
+      const view = await render(stage(0, { moment: moment({ strong: 'more', theme: 'more' }) }));
+      expect(last().link!.reach.value).toBeGreaterThan(1);
+      expect(last().link!.reach.value).toBeLessThanOrEqual(REACH_MAX);
+      expect(last().gain).toBeGreaterThan(VIZ_GAIN);
+      await view.unmount();
+
+      beatValues.surge.value = 1;
+      try {
+        await render(stage(0, { moment: moment({ strong: 'less' }) }));
+        expect(last().link!.reach.value).toBe(1);
+      } finally {
+        beatValues.surge.value = 0;
+      }
+    });
+
+    test('“treat as kime” is for the next line alone, never for the one on stage', async () => {
+      const last = back();
+      const view = await render(stage(0));
+      const judged = moment({ kime: true });
+      await view.rerender(stage(0, { moment: judged }));
+      expect(last().link!.kimeAtMs.value).toBe(0);
+      await view.rerender(stage(1, { moment: judged }));
+      expect(last().link!.kimeAtMs.value).toBeGreaterThanOrEqual(5000);
+      await view.rerender(stage(3, { moment: judged }));
+      expect(last().link!.kimeAtMs.value).toBe(0);
+    });
+
+    test('held back, or put elsewhere by the score, the kime line goes unanswered', async () => {
+      const last = back();
+      const plain: LineStaging = { kime: null, close: 'keep' };
+      const view = await render(stage(0));
+      await view.rerender(stage(2));
+      expect(last().link!.kimeAtMs.value).toBeGreaterThanOrEqual(5000);
+      await view.unmount();
+
+      const held = await render(stage(0, { moment: moment({ strong: 'less' }) }));
+      await held.rerender(stage(2, { moment: moment({ strong: 'less' }) }));
+      expect(last().link!.kimeAtMs.value).toBe(0);
+      await held.unmount();
+
+      const staging: LineStaging[] = [plain, { ...plain, kime: true }, { ...plain, kime: false }, plain];
+      const scored = await render(stage(0, { staging }));
+      await scored.rerender(stage(1, { staging }));
+      expect(last().link!.kimeAtMs.value).toBeGreaterThanOrEqual(5000);
+      await scored.rerender(stage(2, { staging }));
+      expect(last().link!.kimeAtMs.value).toBe(0);
+    });
   });
 
   test('15d-3: a surge widens the back’s reach and turns the flash to the accent; at the song’s end both let go', async () => {

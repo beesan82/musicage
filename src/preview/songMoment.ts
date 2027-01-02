@@ -18,6 +18,29 @@ export function sectionAt(traits: readonly (LineTraits | null)[], index: number)
   return 0;
 }
 
+/** Where a line stands, as a Muse score counts: section 0 is the intro, the first sung one 1. */
+export interface LinePlace {
+  section: number;
+  /** In its section: 0 its first line, 1 its last (also the only one of a section). */
+  at: number;
+  /** Half the step between two lines there: how near a scene's `at` counts as this line. */
+  half: number;
+}
+
+/** The place of the line at `index` (-1 before the first); a blank line has that of the sung line before it. */
+export function linePlace(traits: readonly (LineTraits | null)[], index: number): LinePlace {
+  for (let i = Math.min(index, traits.length - 1); i >= 0; i -= 1) {
+    const line = traits[i];
+    if (!line) continue;
+    const members = traits.filter((other) => other?.section === line.section);
+    const steps = members.length - 1;
+    return steps === 0
+      ? { section: line.section + 1, at: 1, half: 0 }
+      : { section: line.section + 1, at: members.indexOf(line) / steps, half: 0.5 / steps };
+  }
+  return { section: 0, at: 0, half: 0 };
+}
+
 /** How many sections the lines have; 0 when nothing is sung. */
 export function sectionCount(traits: readonly (LineTraits | null)[]): number {
   return traits.reduce((most, item) => (item ? Math.max(most, item.section + 1) : most), 0);

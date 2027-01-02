@@ -4,10 +4,10 @@ import { lineTraitsOf } from '../direction/lineTraits';
 import type { LyricLine } from '../recognition/types';
 import type { StageSource } from '../typesetting/LyricStage';
 import type { VisualizerKey } from '../visualizer/patterns';
-import { applyMuseScore } from './applyMuseScore';
+import { applyMuseScore, lineStagings } from './applyMuseScore';
 import { sceneAt } from './museScore';
 import type { MuseScore } from './museScore';
-import { sectionAt } from './songMoment';
+import { linePlace } from './songMoment';
 
 export interface MuseStageInput {
   source: StageSource;
@@ -55,17 +55,22 @@ export function useMuseStage({ source, score, lines, fixedPattern }: MuseStageIn
     () => (applied === null || texts === null || direction === null ? null : applyMuseScore(direction, texts, applied)),
     [applied, direction, texts],
   );
+  const staging = useMemo(
+    () => (applied === null || texts === null ? null : lineStagings(texts, applied)),
+    [applied, texts],
+  );
+  // The scene follows the lines on schedule, so it changes with a line, never within one.
   const pattern =
     applied === null || traits === null || synced === null
       ? null
-      : sceneAt(applied, sectionAt(traits, synced.scheduled.index)).pattern;
+      : sceneAt(applied, linePlace(traits, synced.scheduled.index)).pattern;
 
   const stagedSource = useMemo<StageSource>(
     () =>
-      synced === null || staged === null || pattern === null
+      synced === null || staged === null || staging === null || pattern === null
         ? source
-        : { ...synced, direction: staged, pattern: fixedPattern ?? pattern },
-    [fixedPattern, pattern, source, staged, synced],
+        : { ...synced, direction: staged, pattern: fixedPattern ?? pattern, staging },
+    [fixedPattern, pattern, source, staged, staging, synced],
   );
   return { source: stagedSource, applied, pattern };
 }

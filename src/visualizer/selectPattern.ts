@@ -1,5 +1,5 @@
 import { EAR_FLOOR_DB, earLevelDb } from '../audio/earLevel';
-import { VISUALIZER_KEYS } from './patterns';
+import { THEME_PATTERNS, VISUALIZER_KEYS } from './patterns';
 import type { VisualizerKey } from './patterns';
 
 // Choosing a song's pattern (design spec §9.1 "選択規則"). Once a song is
@@ -246,8 +246,10 @@ export const PATTERN_TABLE: readonly {
   { when: () => true, candidates: FALLBACK_CANDIDATES },
 ];
 
-/** The deck's cards, and what a wildcard draws from: every pattern but the stand-in `bars`. */
-export const WILDCARD_CANDIDATES: readonly VisualizerKey[] = VISUALIZER_KEYS.filter((key) => key !== 'bars');
+/** The deck's cards, and what a wildcard draws from: every pattern but the stand-in `bars` and the theme patterns. */
+export const WILDCARD_CANDIDATES: readonly VisualizerKey[] = VISUALIZER_KEYS.filter(
+  (key) => key !== 'bars' && !THEME_PATTERNS.includes(key),
+);
 
 /** The newest patterns: first in the background strip, and early in the opening deck (patternDeck.ts). */
 export const NEWEST_PATTERNS: readonly VisualizerKey[] = ['strings', 'snow', 'fog', 'moonpath'];

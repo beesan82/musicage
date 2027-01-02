@@ -6,6 +6,7 @@ import type { MuseSong } from './musePrompt';
 import { parseReply } from './museScore';
 import type { MuseScore, ScoreFailure } from './museScore';
 import { deleteMuseScore, loadMuseScore, saveMuseScore } from './museScoreStore';
+import type { StoreFailure } from './museScoreStore';
 import type { MuseLink } from './useMuseLink';
 
 /**
@@ -21,7 +22,7 @@ export const RETRY_GAP_MS = 10_000;
 /** How many songs are remembered while the app runs. */
 const SONGS_MAX = 64;
 
-export type MuseFailure = MuseErrorCode | ScoreFailure;
+export type MuseFailure = MuseErrorCode | ScoreFailure | StoreFailure;
 /** Which staging the owner looks at. */
 export type MuseView = 'ai' | 'default';
 
@@ -113,12 +114,15 @@ export function useMuseScore({ enabled, song, untimed, link }: MuseScoreInput): 
   useEffect(() => {
     if (!enabled || !paired || songKey === null || entriesRef.current.has(songKey)) return;
     put(songKey, { phase: { kind: 'loading' } });
-    void loadMuseScore(songKey).then((score) =>
+    void loadMuseScore(songKey).then((stored) =>
       put(songKey, {
         phase:
-          score === null
+          stored.kind === 'none'
             ? { kind: 'idle' }
-            : { kind: 'ready', score, saved: true, adjusted: false, storeFailed: false },
+            : stored.kind === 'refused'
+              ? // Said, not passed over. Only the owner's press asks for a new one.
+                { kind: 'failed', reason: stored.reason, resting: false }
+              : { kind: 'ready', score: stored.score, saved: true, adjusted: false, storeFailed: false },
       }),
     );
   }, [enabled, paired, put, songKey]);

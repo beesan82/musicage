@@ -31,6 +31,8 @@ export const PATTERN_NAMES: Readonly<Record<VisualizerKey, string>> = {
   snow: '雪',
   fog: '霧',
   moonpath: '月の道',
+  // A theme pattern (patterns.ts THEME_PATTERNS): named on the stage's foot and in the log, not in the strip.
+  meteor: '流星群',
 };
 
 /**

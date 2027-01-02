@@ -133,7 +133,7 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     const entries = Object.entries(PATTERN_RENDERERS);
     // Keep the full registry in the brightness check.
     expect(entries.map(([key]) => key).sort()).toEqual(
-      ['bars', 'bars-bold', 'fog', 'landscape', 'lantern', 'moire', 'moonpath', 'rain', 'ring', 'ripple', 'shadow', 'snow', 'squeeze', 'stipple', 'strings', 'suminagashi', 'tatewaku', 'wave'],
+      ['bars', 'bars-bold', 'fog', 'landscape', 'lantern', 'meteor', 'moire', 'moonpath', 'rain', 'ring', 'ripple', 'shadow', 'snow', 'squeeze', 'stipple', 'strings', 'suminagashi', 'tatewaku', 'wave'],
     );
     for (const [key, renderer] of entries) {
       // The picture as it is, and the larger one of the setting's `bold`.
@@ -148,7 +148,7 @@ describe('the brightness discipline, checked from each renderer’s worst case',
   });
 
   test.each(SCREENS)('the patterns held to +2/255 keep it in all four pictures, flash included, on $name', ({ width, height }) => {
-    for (const key of ['moire', 'suminagashi', 'snow', 'moonpath', 'shadow', 'lantern', 'strings'] as const) {
+    for (const key of ['moire', 'suminagashi', 'snow', 'moonpath', 'shadow', 'lantern', 'strings', 'meteor'] as const) {
       const { budget, plateBudget, boldBudget, boldPlateBudget } = PATTERN_RENDERERS[key]!;
       for (const worst of [budget, plateBudget, boldBudget, boldPlateBudget]) {
         const light = lightBudgetOf(worst, width, height);
@@ -178,6 +178,7 @@ describe('the brightness discipline, checked from each renderer’s worst case',
     ['suminagashi', 'standard'], ['suminagashi', 'plate'],
     ['snow', 'standard'], ['snow', 'plate'],
     ['moonpath', 'standard'], ['moonpath', 'plate'],
+    ['meteor', 'standard'], ['meteor', 'plate'],
   ] as const)('%s keeps everything it draws below +2/255 at %s presence', (key, presence) => {
     const renderer = PATTERN_RENDERERS[key]!;
     const budget = presence === 'plate' ? renderer.plateBudget : renderer.budget;

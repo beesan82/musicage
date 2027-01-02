@@ -3,7 +3,11 @@ import { lineTraitsOf } from '../direction/lineTraits';
 import { PALETTE_FAMILIES } from '../direction/palettes';
 import type { LyricLine, Track } from '../recognition/types';
 import { PATTERN_NAMES } from '../visualizer/patternChoice';
+import { THEME_PATTERNS } from '../visualizer/patterns';
 import {
+  SCENE_CLOSES,
+  SCENE_PARTS,
+  SCENE_STRONG,
   SCENES_MAX,
   SCORE_ENTRANCES,
   SCORE_FONTS,
@@ -12,6 +16,9 @@ import {
   SCORE_PATTERNS,
   SECTIONS_MAX,
   TEXT_LIMITS,
+  THEME_FITS,
+  THEME_KINDS,
+  THEME_SOURCES,
 } from './museScore';
 import { sectionCount } from './songMoment';
 
@@ -130,8 +137,19 @@ const HOLD_NAMES: Readonly<Record<(typeof SCORE_HOLDS)[number], string>> = {
   drift: '漂う',
   breathe: '呼吸',
 };
+const STRONG_NAMES: Readonly<Record<(typeof SCENE_STRONG)[number], string>> = {
+  rule: '決め行',
+  none: 'なし',
+  first: '場面の最初の行',
+  last: '最後の行',
+};
+const CLOSE_NAMES: Readonly<Record<(typeof SCENE_CLOSES)[number], string>> = {
+  keep: 'そのまま',
+  settle: '静まる',
+  swell: '高まる',
+};
 
-const listOf = <T extends string>(keys: readonly T[], names: Readonly<Record<T, string>>) =>
+const listOf =<T extends string>(keys: readonly T[], names: Readonly<Record<T, string>>) =>
   keys.map((key) => `${key}=${names[key]}`).join(', ');
 
 const range = ([least, most]: readonly [number, number]) => `${least}〜${most}字`;
@@ -140,13 +158,18 @@ const range = ([least, most]: readonly [number, number]) => `${least}〜${most}�
 const INSTRUCTIONS = [
   '歌詞を大きく映すアプリの演出家として、下の曲だけの演出を発明し、演出スコアJSONだけを返す。前置き、説明、コードフェンスは付けない。',
   '決まり:',
-  '- concept、invention、各reasonは日本語で、この曲のどの物語・時代背景・言葉の響きから発明したかを具体的に書く。「疾走感」「爽やか」など、どの曲にも言える汎用的な意図文は不合格。',
+  '- concept、invention、各reasonは日本語で、この曲のどの言葉・物語・時代背景から発明したかを具体的に書く。「疾走感」「爽やか」など、どの曲にも言える文は不合格。',
   '- 歌詞は引用しない。知らないことは事実として書かない。',
-  `- scenesは1〜${SCENES_MAX}個、sectionは1から始めて昇順。次のsceneの手前まで続く。sectionCountを超えない。`,
+  '- themeは曲名などから推定した題材。fromは根拠にした情報。はっきりしなければnone。none以外は、そのthemeの背景を必ず1場面以上で使う。',
+  `- scenesは曲の時間順に1〜${SCENES_MAX}個。sectionは0=イントロ、1から区間番号(sectionCountまで)。atは区間内の位置0〜1(0=最初の行、1=最後の行、イントロは0)。最初はsection 0か1でat 0。次のsceneの手前まで続く。`,
+  `- strong(強い動き): ${listOf(SCENE_STRONG, STRONG_NAMES)}。close(締め方): ${listOf(SCENE_CLOSES, CLOSE_NAMES)}`,
   `- キーは形のとおりで、増減しない。fontは曲全体で${SCORE_FONTS_MAX}種まで。`,
   '- paletteはfamilyか、background・ink・accentの3色(#RRGGBB)。背景はほぼ黒、inkは明るく。',
   '形:',
-  `{"system":"演出名 ${range(TEXT_LIMITS.system)}","concept":"${range(TEXT_LIMITS.concept)}","invention":"${range(TEXT_LIMITS.invention)}","palette":{"family":"ai"},"scenes":[{"section":1,"pattern":"rain","font":"mincho","entrance":"fade","hold":"still","reason":"${range(TEXT_LIMITS.reason)}"}]}`,
+  `{"system":"演出名 ${range(TEXT_LIMITS.system)}","concept":"${range(TEXT_LIMITS.concept)}","invention":"${range(TEXT_LIMITS.invention)}","theme":{"kind":"rain","from":["title"],"reason":"${range(TEXT_LIMITS.reason)}"},"palette":{"family":"ai"},"scenes":[{"section":1,"at":0,"part":"verse","pattern":"rain","font":"mincho","entrance":"fade","hold":"still","strong":"rule","close":"keep","reason":"${range(TEXT_LIMITS.reason)}"}]}`,
+  `theme=背景: ${THEME_KINDS.map((kind) => `${kind}=${kind === 'none' ? `${THEME_PATTERNS.join('/')}以外` : THEME_FITS[kind].join('/')}`).join(', ')}`,
+  `from: ${THEME_SOURCES.join(', ')}`,
+  `part: ${SCENE_PARTS.join(', ')}`,
   `family: ${PALETTE_FAMILIES.map(({ key, name }) => `${key}=${name}`).join(', ')}`,
   `pattern(背景): ${listOf(SCORE_PATTERNS, PATTERN_NAMES)}`,
   `font: ${listOf(SCORE_FONTS, FONT_NAMES)}`,

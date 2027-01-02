@@ -32,6 +32,7 @@ import { fogAt, fogField, fogLayers } from '../fog';
 import { FogPattern } from '../FogPattern';
 import { snowAt, snowFlakes } from '../snow';
 import { SnowPattern } from '../SnowPattern';
+import { MeteorPattern } from '../MeteorPattern';
 import { MoirePattern } from '../MoirePattern';
 import { MoonpathPattern } from '../MoonpathPattern';
 import { SqueezePattern } from '../SqueezePattern';
@@ -166,6 +167,7 @@ describe('the 15b renderers under the Skia mock', () => {
     ['snow', SnowPattern],
     ['rain', RainPattern],
     ['fog', FogPattern],
+    ['meteor', MeteorPattern],
   ] as const)('`%s` is not cut off at the print area: nothing clips it inside the screen', async (name, Pattern) => {
     for (const reducedMotion of [false, true]) {
       const view = await renderPattern(Pattern, { reducedMotion });

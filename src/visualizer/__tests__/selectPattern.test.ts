@@ -12,6 +12,7 @@ import {
   PATTERN_TABLE,
   patternCandidates,
   quantize,
+  WILDCARD_CANDIDATES,
 } from '../selectPattern';
 import type { AcousticClass, AcousticSummary, PatternSample } from '../selectPattern';
 
@@ -161,7 +162,8 @@ describe('every row and every pattern is reachable from realistic summaries (des
     expect(chosen.has('snow')).toBe(true);
     expect(chosen.has('fog')).toBe(true);
     expect(chosen.has('moonpath')).toBe(true);
-    expect([...chosen].sort()).toEqual(VISUALIZER_KEYS.filter((k) => k !== 'bars').sort());
+    // Nor a theme pattern: those come only with a Muse score's theme.
+    expect([...chosen].sort()).toEqual([...WILDCARD_CANDIDATES].sort());
   });
 
   test('the classes do not all fall one way: each class value is reached', () => {
@@ -220,7 +222,7 @@ describe('every possible combination of classes (rules v4, the bias fix of 2026-
     for (const c of POSSIBLE) {
       for (const key of patternCandidates(c)) reachedBy.set(key, [...(reachedBy.get(key) ?? []), c]);
     }
-    for (const key of VISUALIZER_KEYS.filter((k) => k !== 'bars')) {
+    for (const key of WILDCARD_CANDIDATES) {
       expect([key, (reachedBy.get(key) ?? []).length > 0]).toEqual([key, true]);
     }
     expect(reachedBy.has('bars')).toBe(false);
@@ -270,7 +272,7 @@ describe('what the rows ask for (rules v8: the owner saw none of the four new on
   test('over all 108 combinations every pattern has 5% or more, the older ones too (2026-12-24)', () => {
     // Before, `rain` had 0.6% and `lantern` 0.3%: one narrow row each.
     const share = shares(ALL);
-    for (const key of VISUALIZER_KEYS.filter((k) => k !== 'bars')) {
+    for (const key of WILDCARD_CANDIDATES) {
       expect([key, (share.get(key) ?? 0) >= 0.05]).toEqual([key, true]);
     }
     expect(share.get('snow')).toBeCloseTo((16 / 3 + 2 / 4) / 108, 9);

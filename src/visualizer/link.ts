@@ -62,6 +62,19 @@ export function surgeReach(surge: number, link: number): number {
   return 1 + SURGE_REACH_MAX * clamp01(surge) * clamp01(link);
 }
 
+/**
+ * The reach held between `min` and `max` (typesetting/stageForce.ts), as far as
+ * the ties hold: at the song's end `min` lets go with them. Never outside
+ * 1 … REACH_MAX.
+ */
+export function heldReach(reach: number, min: number, max: number, link: number): number {
+  'worklet';
+  const least = 1 + (min - 1) * clamp01(link);
+  const raised = reach > least ? reach : least;
+  const held = raised < max ? raised : max;
+  return held < 1 ? 1 : held > REACH_MAX ? REACH_MAX : held;
+}
+
 /** A reach as a pattern takes it: within 1 … REACH_MAX; anything broken is 1. */
 export function reachOf(reach: number | undefined): number {
   'worklet';

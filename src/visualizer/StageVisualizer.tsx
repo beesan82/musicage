@@ -8,13 +8,15 @@ import { DEFAULT_INTENSITY } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
 import type { Uv } from '../textures/surfaceModel';
 import type { PrintArea } from '../typesetting/layout';
+import { NO_FORCE } from '../typesetting/stageForce';
+import type { StageForce } from '../typesetting/stageForce';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
 import { LINE_CUTOUT_EDGE } from './cutout';
 import type { CutoutEdge, CutoutHole } from './cutout';
 import type { VisualizerBudget, VisualizerPresence } from './discipline';
 import { follow } from './follow';
 import { LineCutout } from './LineCutout';
-import { flashAccentShare, HANDOVER_WAIT_MAX_MS, handoverDue, linkStrength, surgeReach } from './link';
+import { flashAccentShare, HANDOVER_WAIT_MAX_MS, handoverDue, heldReach, linkStrength, surgeReach } from './link';
 import type { PendingHandover } from './link';
 import { usePatternState } from './patternState';
 import {
@@ -33,6 +35,8 @@ import type { UnderlayPlan } from './underlay';
 
 /** Slack on the timer that drops the outgoing pattern after its crossfade, ms. */
 const CROSSFADE_SLACK_MS = 80;
+/** How slowly the moment's dimming comes and goes, ms: never a flicker. */
+const DIM_TAU_MS = 900;
 const NO_HOLES: readonly CutoutHole[] = [];
 
 export interface StageVisualizerProps {
@@ -86,6 +90,12 @@ export interface StageVisualizerProps {
    * its larger picture (`bold`), and no back pattern at all (`subtle`).
    */
   intensity?: Intensity;
+  /**
+   * How hard the song's pattern answers at this moment (stageForce.ts, the
+   * preview mode): factors inside the pattern's own caps. The underlay, which
+   * no preview voice speaks for, keeps its own.
+   */
+  force?: StageForce;
 }
 
 /** A pattern's worst case as the stage draws it. */
@@ -196,6 +206,7 @@ export function StageVisualizer({
   kimeAtMs = null,
   endingFromMs = null,
   intensity = DEFAULT_INTENSITY,
+  force = NO_FORCE,
 }: StageVisualizerProps) {
   // The song's pattern takes the stage on a line change (link.ts, 15d-3): one
   // that arrives while a line is on the synced stage is held back until the
@@ -308,7 +319,29 @@ export function StageVisualizer({
     () => (endingFromMs === null ? 1 : linkStrength(linkClock.value, endingFromMs)),
     [endingFromMs],
   );
-  const reach = useDerivedValue(() => surgeReach(beat.surge.value, linkHold.value), [beat]);
+  const { reachMin, reachMax, dim: dimTo } = force;
+  const reach = useDerivedValue(
+    () => heldReach(surgeReach(beat.surge.value, linkHold.value), reachMin, reachMax, linkHold.value),
+    [beat, reachMin, reachMax],
+  );
+  // The moment's dimming. The follower runs from the first time it is asked
+  // for; until then (and always without the preview mode) it is off.
+  const dim = useSharedValue(1);
+  const dimmedRef = useRef(false);
+  if (dimTo !== 1) dimmedRef.current = true;
+  const dims = dimmedRef.current;
+  const onDimFrame = useCallback(
+    (info: FrameInfo) => {
+      'worklet';
+      if (dim.value === dimTo) return;
+      dim.value = follow(dim.value, dimTo, info.timeSincePreviousFrame ?? 0, DIM_TAU_MS);
+    },
+    [dim, dimTo],
+  );
+  const dimFrame = useFrameCallback(onDimFrame, dims);
+  useEffect(() => {
+    dimFrame.setActive(dims);
+  }, [dimFrame, dims]);
   // The flash's colour: between the ink and the accent by the surge (the
   // accent itself at a full one); only the colour, never the opacity.
   const flashColor = useDerivedValue(() => {
@@ -334,7 +367,7 @@ export function StageVisualizer({
   // (`still`, above).
   const fadeClock = sinceMs === null ? still : time;
   const incoming = useDerivedValue(
-    () => (sinceMs === null ? 1 : crossfadeIn(fadeClock.value - sinceMs)) * scale,
+    () => (sinceMs === null ? 1 : crossfadeIn(fadeClock.value - sinceMs)) * scale * dim.value,
     [sinceMs, scale],
   );
   const outgoing = useDerivedValue(
@@ -423,7 +456,7 @@ export function StageVisualizer({
           time={time}
           testID={`cutout-${testIDPrefix}`}
         >
-          <Shown {...common} opacityScale={scale} testIDPrefix={testIDPrefix} />
+          <Shown {...common} gain={plan.gain * force.back} opacityScale={scale} testIDPrefix={testIDPrefix} />
         </LineCutout>
       </Group>
     </>

@@ -5,7 +5,14 @@ import type { BeatState } from '../../beat/types';
 import { FIXTURE_DIRECTION } from '../../dev/fixture/fixtureSong';
 import type { StageSource } from '../../typesetting/LyricStage';
 import type { PatternReading } from '../../visualizer/patternReading';
-import { ASK_MAX_GAP_MS, ASKS_PER_SONG_MAX, BACKOFF_BASE_MS } from '../decisionSchedule';
+import {
+  ASK_MAX_GAP_MS,
+  ASKS_PER_SONG_MAX,
+  BACKOFF_BASE_MS,
+  CALLS_PER_SONG_MAX,
+  MOMENT_BLIND_GAP_MS,
+  MOMENT_HOLD_MS,
+} from '../decisionSchedule';
 import { DECISION_TIMEOUT_MS } from '../decisionsClient';
 import { usePreviewDecisions } from '../usePreviewDecisions';
 import type { PreviewDecisionsInput } from '../usePreviewDecisions';
@@ -45,9 +52,20 @@ const source: StageSource = {
   reason: 'lyrics_unavailable',
 };
 
+const LINES = ['架空の夜の底で', '架空の灯を数える', '架空の朝へ走れ'].map((text, i) => ({ text, startMs: i * 80_000 }));
+const synced: StageSource = {
+  kind: 'synced',
+  lines: LINES,
+  direction: FIXTURE_DIRECTION,
+  scheduled: { index: 0, isEmpty: false, startedAtMs: 0 },
+  track: { title: '架空の歌', artist: '架空の人' },
+};
+
+const AI = { pattern: 'rain', themed: true } as const;
+
 interface Body {
   input: string;
-  questions: { background: { criteria: Record<string, string> } };
+  questions: Record<string, { criteria: Record<string, string> }>;
 }
 
 describe('usePreviewDecisions', () => {
@@ -68,21 +86,34 @@ describe('usePreviewDecisions', () => {
   };
 
   const bodyOf = (call: number) => JSON.parse((fetchMock.mock.calls[call]![1] as { body: string }).body) as Body;
-  const optionsOf = (call: number) => Object.keys(bodyOf(call).questions.background.criteria);
+  const questionsOf = (call: number) => Object.keys(bodyOf(call).questions);
+  const calls = () => fetchMock.mock.calls.map((_, call) => call);
+  /** The calls that asked about the background, in order. */
+  const backgrounds = () => calls().filter((call) => questionsOf(call).includes('background'));
+  const optionsOf = (call: number) => Object.keys(bodyOf(call).questions.background!.criteria);
+  const firstOptions = (init: { body: string }) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      answers: Object.fromEntries(
+        Object.entries((JSON.parse(init.body) as Body).questions).map(([question, { criteria }]) => [
+          question,
+          { choice: Object.keys(criteria)[0], confidence: 0.8 },
+        ]),
+      ),
+    }),
+  });
   /** Answers every question with its first option. */
   const answerFirst = () =>
-    fetchMock.mockImplementation(async (_url: string, init: { body: string }) => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        answers: {
-          background: {
-            choice: Object.keys((JSON.parse(init.body) as Body).questions.background.criteria)[0],
-            confidence: 0.8,
-          },
-        },
-      }),
-    }));
+    fetchMock.mockImplementation(async (_url: string, init: { body: string }) => firstOptions(init));
+  /** The same, but a call for the background beside other questions is an error. */
+  const refuseTogether = () =>
+    fetchMock.mockImplementation(async (_url: string, init: { body: string }) => {
+      const asked = Object.keys((JSON.parse(init.body) as Body).questions);
+      return asked.length > 1 && asked.includes('background')
+        ? { ok: false, status: 502, json: async () => ({}) }
+        : firstOptions(init);
+    });
   const failWith = (status: number) =>
     fetchMock.mockResolvedValue({ ok: false, status, json: async () => ({}) });
   const pass = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
@@ -108,7 +139,12 @@ describe('usePreviewDecisions', () => {
     answerFirst();
     const { result, rerender } = await setup({ reading: null });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(result.current).toEqual({ pattern: null, status: { kind: 'hearing' } });
+    expect(result.current).toEqual({
+      pattern: null,
+      moment: null,
+      status: { kind: 'hearing' },
+      momentStatus: { kind: 'none' },
+    });
 
     await rerender(base);
     await pass(1_000);
@@ -123,42 +159,51 @@ describe('usePreviewDecisions', () => {
     const { result, rerender } = await setup();
     const first = result.current.pattern;
     await pass(ASK_MAX_GAP_MS - 2_000);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(backgrounds()).toHaveLength(1);
     await pass(4_000);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(optionsOf(1)).not.toContain(first);
+    expect(backgrounds()).toHaveLength(2);
+    expect(optionsOf(backgrounds()[1]!)).not.toContain(first);
 
     await pass(ASK_MAX_GAP_MS * 10);
-    expect(fetchMock).toHaveBeenCalledTimes(ASKS_PER_SONG_MAX);
+    expect(backgrounds()).toHaveLength(ASKS_PER_SONG_MAX);
+    expect(fetchMock).toHaveBeenCalledTimes(CALLS_PER_SONG_MAX);
 
     await rerender({ ...base, songKey: 'song-2' });
     await pass(1_000);
-    expect(fetchMock).toHaveBeenCalledTimes(ASKS_PER_SONG_MAX + 1);
+    expect(fetchMock).toHaveBeenCalledTimes(CALLS_PER_SONG_MAX + 1);
   });
 
-  test('a failure gives the stage back to the device’s draw and waits', async () => {
-    answerFirst();
-    const { result } = await setup();
-    expect(result.current.pattern).not.toBeNull();
-
+  test('a bridge that fails at the first question leaves the stage to the device, and is left alone a while', async () => {
     failWith(502);
-    await pass(ASK_MAX_GAP_MS + 1_000);
-    expect(result.current).toEqual({ pattern: null, status: { kind: 'failed', reason: 'upstream' } });
-    const calls = fetchMock.mock.calls.length;
+    const { result } = await setup();
+    const failed = { kind: 'failed', reason: 'upstream' };
+    expect(result.current).toEqual({ pattern: null, moment: null, status: failed, momentStatus: failed });
     await pass(BACKOFF_BASE_MS - 2_000);
-    expect(fetchMock).toHaveBeenCalledTimes(calls);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 
-    answerFirst();
-    await pass(ASK_MAX_GAP_MS);
-    expect(result.current.pattern).not.toBeNull();
+  test('where several questions in one call are refused, the background is asked about alone', async () => {
+    refuseTogether();
+    const { result, rerender } = await setup();
+    expect(result.current.pattern).toBeNull();
+    await pass(ASK_MAX_GAP_MS + 1_000);
+    expect(calls().map(questionsOf)).toEqual([['background', 'motion', 'sway'], ['background']]);
+    expect(result.current.pattern).toBe(optionsOf(1)[0]);
+    expect(result.current.moment).toBeNull();
+
+    // Each song tries once more.
+    await rerender({ ...base, songKey: 'song-2' });
+    await pass(1_000);
+    expect(questionsOf(2)).toEqual(['background', 'motion', 'sway']);
   });
 
   test('a silent bridge is given up on', async () => {
     fetchMock.mockImplementation(() => new Promise(() => undefined));
     const { result } = await setup();
-    expect(result.current).toEqual({ pattern: null, status: { kind: 'asking' } });
+    expect(result.current).toMatchObject({ pattern: null, moment: null, status: { kind: 'asking' } });
     await pass(DECISION_TIMEOUT_MS);
-    expect(result.current).toEqual({ pattern: null, status: { kind: 'failed', reason: 'timeout' } });
+    const failed = { kind: 'failed', reason: 'timeout' };
+    expect(result.current).toEqual({ pattern: null, moment: null, status: failed, momentStatus: failed });
   });
 
   test('a refused token is not tried again, a new one at once', async () => {
@@ -187,7 +232,7 @@ describe('usePreviewDecisions', () => {
     const { result } = await setup(over);
     await pass(ASK_MAX_GAP_MS);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(result.current.pattern).toBeNull();
+    expect(result.current).toMatchObject({ pattern: null, moment: null, momentStatus: { kind: 'none' } });
     expect(result.current.status.kind).toBe(kind);
   });
 
@@ -199,28 +244,92 @@ describe('usePreviewDecisions', () => {
     await rerender({ ...base, fixedPattern: 'snow' });
     respond({ ok: true, status: 200, json: async () => ({ answers: { background: { choice, confidence: 1 } } }) });
     await pass(1_000);
-    expect(result.current).toEqual({ pattern: null, status: { kind: 'fixed', key: 'snow' } });
+    expect(result.current).toMatchObject({ pattern: null, moment: null, status: { kind: 'fixed', key: 'snow' } });
   });
 
-  test('paused under a Muse staging: nothing is asked, and the last choice comes back after it', async () => {
+  test('under a Muse staging the moment alone is judged, and the last background comes back after it', async () => {
     answerFirst();
-    const { result, rerender } = await setup({ paused: true });
-    await pass(ASK_MAX_GAP_MS * 2);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(result.current).toEqual({ pattern: null, status: { kind: 'paused' } });
+    const { result, rerender } = await setup({ muse: AI });
+    expect(questionsOf(0)).toEqual(['motion', 'sway', 'theme']);
+    expect(bodyOf(0).input).toContain('current=rain');
+    expect(result.current).toMatchObject({
+      pattern: null,
+      moment: { strong: 'more', sway: 'more', kime: false, theme: 'more' },
+      status: { kind: 'moment_only' },
+      momentStatus: { kind: 'decided' },
+    });
 
-    await rerender({ ...base, paused: false });
+    await rerender(base);
     await pass(1_000);
+    expect(backgrounds()).toEqual([1]);
     const chosen = result.current.pattern;
-    expect(chosen).toBe(optionsOf(0)[0]);
-    await rerender({ ...base, paused: true });
+    expect(chosen).toBe(optionsOf(1)[0]);
+    await rerender({ ...base, muse: AI });
     expect(result.current.pattern).toBeNull();
-    await rerender({ ...base, paused: false });
+    await rerender(base);
     expect(result.current.pattern).toBe(chosen);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(backgrounds()).toHaveLength(1);
 
-    await rerender({ ...base, paused: true, fixedPattern: 'snow' });
+    await rerender({ ...base, muse: AI, fixedPattern: 'snow' });
     expect(result.current.status).toEqual({ kind: 'fixed', key: 'snow' });
+  });
+
+  test('under a Muse staging: the same limit for the song, no theme question without a theme, nothing without a token', async () => {
+    answerFirst();
+    await setup({ muse: { ...AI, themed: false } });
+    await pass(ASK_MAX_GAP_MS * 10);
+    expect(fetchMock).toHaveBeenCalledTimes(CALLS_PER_SONG_MAX);
+    for (const call of calls()) expect(questionsOf(call)).toEqual(['motion', 'sway']);
+
+    fetchMock.mockClear();
+    const { result } = await setup({ muse: AI, token: '' });
+    await pass(ASK_MAX_GAP_MS);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.current.status).toEqual({ kind: 'paused' });
+  });
+
+  test('a song with synced lyrics is asked about its next line, in numbers only', async () => {
+    answerFirst();
+    const { result } = await setup({ source: synced });
+    expect(questionsOf(0)).toEqual(['background', 'motion', 'sway', 'kime']);
+    expect(result.current.moment).toMatchObject({ kime: true, theme: 'keep' });
+    await pass(ASK_MAX_GAP_MS);
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    for (const call of calls()) expect(JSON.stringify(bodyOf(call))).not.toContain('架空');
+  });
+
+  test('a judgement of the moment that fails leaves the background, and the strength to the device', async () => {
+    answerFirst();
+    const { result } = await setup();
+    const { pattern } = result.current;
+    expect(result.current.moment).not.toBeNull();
+
+    failWith(502);
+    await pass(MOMENT_BLIND_GAP_MS + 1_000);
+    expect(questionsOf(1)).toEqual(['motion', 'sway']);
+    expect(result.current).toMatchObject({
+      pattern,
+      moment: null,
+      status: { kind: 'decided' },
+      momentStatus: { kind: 'failed', reason: 'upstream' },
+    });
+
+    answerFirst();
+    await pass(BACKOFF_BASE_MS + 1_000);
+    expect(result.current.moment).not.toBeNull();
+    expect(result.current.pattern).toBe(pattern);
+  });
+
+  test('a judgement runs out when no new one comes; the background stays', async () => {
+    answerFirst();
+    const { result, rerender } = await setup();
+    const { pattern } = result.current;
+    await rerender({ ...base, beat: { ...beat, silence: true } });
+    await pass(MOMENT_HOLD_MS - 2_000);
+    expect(result.current.moment).not.toBeNull();
+    await pass(4_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current).toMatchObject({ pattern, moment: null, momentStatus: { kind: 'none' } });
   });
 
   test('the mode off and on again shows the song’s choice without another question', async () => {
@@ -228,7 +337,12 @@ describe('usePreviewDecisions', () => {
     const { result, rerender } = await setup();
     const { pattern } = result.current;
     await rerender({ ...base, enabled: false });
-    expect(result.current).toEqual({ pattern: null, status: { kind: 'off' } });
+    expect(result.current).toEqual({
+      pattern: null,
+      moment: null,
+      status: { kind: 'off' },
+      momentStatus: { kind: 'none' },
+    });
     await rerender(base);
     await pass(1_000);
     expect(result.current.pattern).toBe(pattern);

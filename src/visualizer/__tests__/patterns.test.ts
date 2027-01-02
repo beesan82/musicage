@@ -8,6 +8,7 @@ import {
   PATTERN_CROSSFADE_MS,
   planStageVisualizer,
   stagePatternKey,
+  THEME_PATTERNS,
   VISUALIZER_KEYS,
   VISUALIZER_PLACE,
 } from '../patterns';
@@ -18,9 +19,10 @@ const STAGES: VisualizerStage[] = ['clock', 'nameplate', 'sheet', 'synced', 'int
 const all = () => true;
 
 describe('the patterns of the first set (design spec §9.1)', () => {
-  test('eighteen keys, `bars` first; foot and back as the spec’s table', () => {
+  test('nineteen keys, `bars` first; foot and back as the spec’s table', () => {
     // Rewritten for build 15b step 2: `tatewaku` stands where `curtain` stood (design spec §9.1).
-    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath']);
+    expect(VISUALIZER_KEYS).toEqual(['bars', 'bars-bold', 'wave', 'ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath', 'meteor']);
+    expect(THEME_PATTERNS).toEqual(['meteor']);
     expect(DEFAULT_PATTERN).toBe('bars');
     const foot = VISUALIZER_KEYS.filter((k) => VISUALIZER_PLACE[k] === 'foot');
     expect(foot).toEqual(['bars', 'bars-bold', 'wave']);
@@ -233,7 +235,7 @@ describe('the synced song between its lines (§9.4 decision 5, 2026-12-03)', () 
     expect(interludeShowsClock('bars', all)).toBe(true);
     expect(interludeShowsClock('bars-bold', all)).toBe(true);
     expect(interludeShowsClock('wave', all)).toBe(true);
-    for (const key of ['ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath'] as const) {
+    for (const key of ['ripple', 'rain', 'lantern', 'stipple', 'squeeze', 'tatewaku', 'ring', 'landscape', 'moire', 'suminagashi', 'shadow', 'strings', 'snow', 'fog', 'moonpath', 'meteor'] as const) {
       expect(interludeShowsClock(key, all)).toBe(false);
     }
     // A back pattern not drawn yet is drawn as `bars`, a foot pattern: the clock shows.

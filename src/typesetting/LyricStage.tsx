@@ -87,6 +87,8 @@ import {
   plainBodyOpacity,
 } from './plainSheet';
 import type { PlainRun, PlainSheet } from './plainSheet';
+import { kimeSway, lineKime, stageForceOf } from './stageForce';
+import type { LineStaging, StageMoment } from './stageForce';
 import { accentBody, contextInk, inkBody, surgeAccent, surgeInk } from './surgeColors';
 import type { BeatSharedValues } from './useBeatSharedValues';
 import { useSwayField, useSwayFrames } from './useTypeSway';
@@ -121,6 +123,12 @@ export type StageSource =
        * build 15b).
        */
       interlude?: boolean;
+      /**
+       * What a Muse score asks of each line besides its direction (design spec
+       * §12, build 42): where the strong motion goes and how the scene closes.
+       * Absent without a score: the rules alone.
+       */
+      staging?: readonly LineStaging[];
     }
   | {
       /**
@@ -171,6 +179,12 @@ export interface LyricStageProps {
   fixedPattern?: VisualizerKey | null;
   /** Told the pattern really on stage, for the mark in the background strip. */
   onPatternShown?: (key: VisualizerKey | null) => void;
+  /**
+   * Decisions' judgement of the moment (design spec §11, build 42); null or
+   * absent leaves the stage as it is. A new object is a new judgement: its
+   * `kime` counts for one line, the next to come on.
+   */
+  moment?: StageMoment | null;
 }
 
 type StageFonts = (key: FontKey, weight: FontWeight, sizePx: number) => SkFont;
@@ -496,6 +510,7 @@ export function LyricStage({
   intensity,
   fixedPattern,
   onPatternShown,
+  moment = null,
 }: LyricStageProps) {
   const fonts = useStageFonts();
   const insets = useSafeAreaInsets();
@@ -790,16 +805,41 @@ export function LyricStage({
         : swayLines(lines.map((l) => l.text), songDirection.lines, strength, songDirection.repeatMode),
     [lines, songDirection, strength],
   );
-  const lineSwayRef = useRef<{ lines: readonly LyricLine[] | null; index: number; sway: LineSway; strength: Intensity }>({
+  // Whether it has the strong motion is latched with it too (stageForce.ts):
+  // the moment's "treat as kime" is spent on the first line to come on after
+  // it, so the line on stage is never promoted halfway.
+  const staging = source.kind === 'synced' ? (source.staging?.[lineIndex] ?? null) : null;
+  const lineSwayRef = useRef<{
+    lines: readonly LyricLine[] | null;
+    index: number;
+    sway: LineSway;
+    strength: Intensity;
+    kime: boolean | null;
+  }>({
     lines: null,
     index: Number.NaN,
     sway: 'none',
     strength,
+    kime: null,
   });
+  const spentMomentRef = useRef<StageMoment | null>(null);
   if (lineSwayRef.current.index !== lineIndex || lineSwayRef.current.lines !== lines) {
-    lineSwayRef.current = { lines, index: lineIndex, sway: lineSways?.[lineIndex] ?? 'none', strength };
+    const promoted = moment !== null && moment.kime && spentMomentRef.current !== moment && !lineIsEmpty;
+    if (promoted) spentMomentRef.current = moment;
+    const kime = lineKime(moment, promoted, staging);
+    lineSwayRef.current = {
+      lines,
+      index: lineIndex,
+      sway: kimeSway(lineSways?.[lineIndex] ?? 'none', kime, strength !== 'subtle'),
+      strength,
+      kime,
+    };
   }
   const chosenSway = lineSwayRef.current.sway;
+  const chosenKime = lineSwayRef.current.kime;
+  // How hard the stage answers now: followed at once, its parts smooth themselves.
+  const sceneClose = staging?.close ?? 'keep';
+  const force = useMemo(() => stageForceOf(moment, sceneClose), [moment, sceneClose]);
   const isPlate = nameplate !== null;
   const swayStrength = isPlate || sheet !== null ? strength : lineSwayRef.current.strength;
   const swayKind: SwayKind | null =
@@ -990,7 +1030,7 @@ export function LyricStage({
   const anySways =
     !reducedMotion &&
     (sceneSway !== null || bodySway !== null || leavingSway !== null || (exiting !== null && exiting.sway !== null));
-  useSwayFrames(swayField, beatValues, strength, anySways);
+  useSwayFrames(swayField, beatValues, strength, anySways, force.sway);
   const lastBodyRef = useRef<ShownBody | null>(null);
   useEffect(() => {
     const prev = lastBodyRef.current;
@@ -1312,15 +1352,19 @@ export function LyricStage({
   // The type and the back, tied (build 15d-3, visualizer link.ts). The kime
   // lines the back answers come from the lyrics' text and order only
   // (direction kime.ts); the answer is due when the line lands (its entrance
-  // is over), read once per line like the cut-out's hole. The song's end is
-  // when the line after the last sung one begins.
+  // is over), read once per line like the cut-out's hole. In the preview mode
+  // the score or the moment may say otherwise for a line (`chosenKime`). The
+  // song's end is when the line after the last sung one begins.
   const repeatMode = songDirection?.repeatMode;
   const backAnswers = useMemo(
     () => (lines === null ? null : backAnswerLines(lines.map((l) => l.text), repeatMode)),
     [lines, repeatMode],
   );
   const kimeKey =
-    vizStage === 'synced' && scene !== null && scene.key.startsWith('line:') && backAnswers?.[lineIndex] === true
+    vizStage === 'synced' &&
+    scene !== null &&
+    scene.key.startsWith('line:') &&
+    (chosenKime ?? backAnswers?.[lineIndex] === true)
       ? scene.key
       : null;
   const vizKimeAtMs = useMemo(
@@ -1538,6 +1582,7 @@ export function LyricStage({
               time={time}
               reducedMotion={reducedMotion}
               intensity={intensity}
+              force={force}
               testIDPrefix={VIZ_TEST_ID_PREFIX[vizStage]}
             />
           ) : null}

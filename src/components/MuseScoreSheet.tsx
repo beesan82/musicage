@@ -1,10 +1,10 @@
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { sceneMotion, sceneTitle, themeTitle } from '../preview/museCopy';
 import type { MuseScore } from '../preview/museScore';
 import { chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
 import { RADIUS, SPACE, TYPE } from '../theme/tokens';
-import { PATTERN_NAMES } from '../visualizer/patternChoice';
 import { ChromeButton } from './ChromeButton';
 
 export interface MuseScoreSheetProps {
@@ -17,8 +17,9 @@ export interface MuseScoreSheetProps {
 }
 
 /**
- * The staging log (design spec §12): what Muse invented and from what. At most
- * SCENES_MAX short scenes, so it stays near one screen.
+ * The staging log (design spec §12): what Muse invented and from what, the
+ * theme it read and which facts it read it from, and every scene with its own
+ * reason. At most SCENES_MAX short scenes; the rest scrolls.
  */
 export function MuseScoreSheet({ visible, score, adjusted, onClose, theme }: MuseScoreSheetProps) {
   const title = [styles.title, chromeFont(theme, 'bold'), { color: theme.ink }];
@@ -51,12 +52,23 @@ export function MuseScoreSheet({ visible, score, adjusted, onClose, theme }: Mus
                 色は、明るさと読みやすさの決まりに合わせて調整しました。
               </Text>
             ) : null}
-            {score.scenes.map(({ section, pattern, reason }) => (
-              <View key={section} style={styles.section} testID={`muse-log-scene-${section}`}>
-                <Text style={title}>{`区間${section}から: ${PATTERN_NAMES[pattern]}`}</Text>
-                <Text style={note}>{reason}</Text>
+            {score.theme === null ? null : (
+              <View style={styles.section} testID="muse-log-theme">
+                <Text style={title}>{themeTitle(score.theme)}</Text>
+                <Text style={note}>{score.theme.reason}</Text>
               </View>
-            ))}
+            )}
+            {score.scenes.map((scene) => {
+              const place = scene.at === 0 ? `${scene.section}` : `${scene.section}-${scene.at}`;
+              const motion = sceneMotion(scene);
+              return (
+                <View key={place} style={styles.section} testID={`muse-log-scene-${place}`}>
+                  <Text style={title}>{sceneTitle(scene)}</Text>
+                  {motion === null ? null : <Text style={note}>{motion}</Text>}
+                  <Text style={note}>{scene.reason}</Text>
+                </View>
+              );
+            })}
           </ScrollView>
           <ChromeButton label="閉じる" onPress={onClose} testID="muse-log-close" theme={theme} />
         </View>

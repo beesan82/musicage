@@ -1,8 +1,16 @@
 import { MUSE_MAX_INPUT_BYTES, utf8Length } from '../../../modules/expo-musicage-muse/src';
 import { buildMusePrompt, songBrief, toldSections } from '../musePrompt';
 import type { MuseSong, SongBrief } from '../musePrompt';
-import { SECTIONS_MAX } from '../museScore';
-import { LINES, SONG } from './museFixture';
+import {
+  parseReply,
+  SCENE_CLOSES,
+  SCENE_PARTS,
+  SCENE_STRONG,
+  SECTIONS_MAX,
+  THEME_FITS,
+  THEME_SOURCES,
+} from '../museScore';
+import { LINES, SCORE, SONG } from './museFixture';
 
 const briefIn = (prompt: string) => JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)) as SongBrief;
 
@@ -39,6 +47,36 @@ describe('what goes to Muse', () => {
   test('asks for JSON alone, with a ground for every scene, and says that generic words fail', () => {
     const prompt = buildMusePrompt(SONG);
     for (const words of ['JSONだけ', '各reason', '不合格', '引用しない']) expect(prompt).toContain(words);
+  });
+
+  test('tells every theme, its backgrounds, and the words of the time axis; the example it shows passes the form', () => {
+    const prompt = buildMusePrompt(SONG);
+    for (const [kind, patterns] of Object.entries(THEME_FITS)) expect(prompt).toContain(`${kind}=${patterns.join('/')}`);
+    for (const word of [...THEME_SOURCES, ...SCENE_PARTS, ...SCENE_STRONG, ...SCENE_CLOSES, '"at":0', 'イントロ']) {
+      expect(prompt).toContain(word);
+    }
+    const form = JSON.parse(prompt.split('\n').find((line) => line.startsWith('{"system"'))!) as typeof SCORE;
+    const filled = {
+      ...form,
+      system: SCORE.system,
+      concept: SCORE.concept,
+      invention: SCORE.invention,
+      theme: { ...form.theme, reason: SCORE.theme!.reason },
+      scenes: form.scenes.map((scene) => ({ ...scene, reason: SCORE.scenes[0]!.reason })),
+    };
+    expect(parseReply(JSON.stringify(filled), 3)).toMatchObject({ ok: true });
+  });
+
+  test('a song of the most sections with names of twenty characters keeps them all', () => {
+    const lines = Array.from({ length: SECTIONS_MAX * 5 }, (_, i) => ({
+      startMs: i * 3_000,
+      text: i % 5 === 4 ? '' : `架空の行その${i}`,
+    }));
+    const name = '架'.repeat(20);
+    const prompt = buildMusePrompt({ key: 'k', track: { title: name, artist: name, album: name, durationMs: 300_000 }, lines });
+    expect(utf8Length(prompt)).toBeLessThanOrEqual(MUSE_MAX_INPUT_BYTES);
+    expect(briefIn(prompt)).toMatchObject({ title: name, artist: name, album: name });
+    expect(briefIn(prompt).sections).toHaveLength(SECTIONS_MAX);
   });
 
   test('a name cannot open a line of its own', () => {

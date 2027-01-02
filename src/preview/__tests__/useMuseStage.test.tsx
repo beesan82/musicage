@@ -2,6 +2,7 @@ import { renderHook } from '@testing-library/react-native';
 
 import { directSongByRules } from '../../direction/ruleBasedDirector';
 import type { StageSource } from '../../typesetting/LyricStage';
+import type { MuseScore, ScoreScene } from '../museScore';
 import { useMuseStage } from '../useMuseStage';
 import type { MuseStageInput } from '../useMuseStage';
 import { LINES, SCORE } from './museFixture';
@@ -38,6 +39,29 @@ test('each section has its scene’s background, and a blank line the one before
     seen.push(patternOf(result.current.source));
   }
   expect(seen).toEqual(['fog', 'fog', 'fog', 'rain', 'rain', 'rain', 'rain', 'rain']);
+});
+
+test('a scene inside a section, and one for the intro, take their own lines; what they ask of a line goes along', async () => {
+  const [fog, rain] = SCORE.scenes as [ScoreScene, ScoreScene];
+  const score: MuseScore = {
+    ...SCORE,
+    scenes: [
+      { ...fog, section: 0, part: 'intro', pattern: 'lantern' },
+      fog,
+      { ...rain, section: 1, at: 1, strong: 'last', close: 'settle' },
+    ],
+  };
+  const intro: Synced = { ...at(0), scheduled: { index: -1, isEmpty: true, startedAtMs: 0 } };
+  const { result, rerender } = await setup({ source: intro, score });
+  expect(result.current.pattern).toBe('lantern');
+  await rerender(input({ source: at(0), score }));
+  expect(result.current.pattern).toBe('fog');
+  await rerender(input({ source: at(1), score }));
+  expect(result.current.pattern).toBe('rain');
+  const { source } = result.current;
+  const staging = source.kind === 'synced' ? source.staging : undefined;
+  expect(staging?.[0]).toEqual({ kime: null, close: 'keep' });
+  expect(staging?.[7]).toEqual({ kime: true, close: 'settle' });
 });
 
 test('a score that arrives mid-line takes the next line; so does the switch back', async () => {

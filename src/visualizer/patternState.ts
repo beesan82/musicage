@@ -17,6 +17,7 @@ import { useSharedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
 import { FOG_DENSITY_MIN } from './patterns/fog';
+import { meteorEmpty } from './patterns/meteor';
 import type { MoonpathValues } from './patterns/moonpath';
 import { waveEmptyHistory } from './patterns/wave';
 import { RIPPLE_MAX_RINGS } from './patterns/ripple';
@@ -125,6 +126,15 @@ export interface PatternState {
   fog: { pace: SharedValue<number>; drift: SharedValue<number>; density: SharedValue<number> };
   /** One shared value for each number of the moon path (moonpath.ts MoonpathValues). */
   moonpath: { [K in keyof MoonpathValues]: SharedValue<number> };
+  /** The shower's clock, the streaks owed, the number of the next and the table of flights (meteor.ts). */
+  meteor: {
+    clock: SharedValue<number>;
+    due: SharedValue<number>;
+    count: SharedValue<number>;
+    /** Written once per streak that sets out. */
+    flights: SharedValue<number[]>;
+    kimeSeenAtMs: SharedValue<number>;
+  };
 }
 
 /** An empty ring table. */
@@ -203,6 +213,11 @@ export function usePatternState(): PatternState {
   const moonLift = useSharedValue(0);
   const moonSwell = useSharedValue(0);
   const moonOnset = useSharedValue(0);
+  const meteorClock = useSharedValue(0);
+  const meteorDue = useSharedValue(0);
+  const meteorCount = useSharedValue(0);
+  const meteorFlights = useSharedValue<number[]>(meteorEmpty());
+  const meteorKime = useSharedValue(0);
   return useMemo(
     () => ({
       wave: {
@@ -282,6 +297,13 @@ export function usePatternState(): PatternState {
       snow: { pace: snowPace, fall: snowFall },
       fog: { pace: fogPace, drift: fogDrift, density: fogDensity },
       moonpath: { pace: moonPace, flow: moonFlow, lift: moonLift, swell: moonSwell, onsetSeenAtMs: moonOnset },
+      meteor: {
+        clock: meteorClock,
+        due: meteorDue,
+        count: meteorCount,
+        flights: meteorFlights,
+        kimeSeenAtMs: meteorKime,
+      },
     }),
     [
       dotFlash,
@@ -301,6 +323,7 @@ export function usePatternState(): PatternState {
       fogDrift,
       fogDensity,
       moonPace, moonFlow, moonLift, moonSwell, moonOnset,
+      meteorClock, meteorDue, meteorCount, meteorFlights, meteorKime,
       landKime,
       lanternClock,
       lanternEnvelope,

@@ -1,29 +1,28 @@
 import { buildDecisionRequest } from '../decisionRequest';
+import type { PreviewFeatures } from '../decisionRequest';
 import type { VisualizerKey } from '../../visualizer/patterns';
 import { DECISION_TIMEOUT_MS, DECISIONS_URL, decide } from '../decisionsClient';
 
 const TOKEN = 'fake-token';
 const candidates: VisualizerKey[] = ['snow', 'fog'];
-const request = buildDecisionRequest(
-  {
-    summary: {
-      bpm: 100,
-      bpmSpread: 0.01,
-      tempoCoverage: 1,
-      confidence: 0.7,
-      energy: 0.5,
-      low: 0.5,
-      mid: 0.5,
-      high: 0.4,
-    },
-    moment: { position: null, section: null, sections: null, lineLength: null, lineRepeated: null },
-    energyChangeDb: null,
-    current: 'wave',
-    recent: [],
-    intensity: 'normal',
+const FEATURES: PreviewFeatures = {
+  summary: {
+    bpm: 100,
+    bpmSpread: 0.01,
+    tempoCoverage: 1,
+    confidence: 0.7,
+    energy: 0.5,
+    low: 0.5,
+    mid: 0.5,
+    high: 0.4,
   },
-  candidates,
-);
+  moment: { position: null, section: null, sections: null, lineLength: null, lineRepeated: null },
+  energyChangeDb: null,
+  current: 'wave',
+  recent: [],
+  intensity: 'normal',
+};
+const request = buildDecisionRequest(FEATURES, candidates);
 
 const reply = (status: number, payload: unknown = {}) =>
   jest.fn().mockResolvedValue({ ok: status === 200, status, json: async () => payload });
@@ -33,7 +32,7 @@ const answer = (choice: unknown, confidence: unknown) => ({
   elapsed_ms: 279,
 });
 const ask = (fetchImpl: jest.Mock, signal?: AbortSignal) =>
-  decide(request, candidates, TOKEN, { fetchImpl: fetchImpl as unknown as typeof fetch, signal });
+  decide(request, TOKEN, { fetchImpl: fetchImpl as unknown as typeof fetch, signal });
 
 describe('the Decisions client', () => {
   beforeEach(() => jest.useFakeTimers());
@@ -43,8 +42,7 @@ describe('the Decisions client', () => {
     const fetchImpl = reply(200, answer('snow', 0.82));
     expect(await ask(fetchImpl)).toEqual({
       ok: true,
-      key: 'snow',
-      confidence: 0.82,
+      answers: { background: { choice: 'snow', confidence: 0.82 } },
       elapsedMs: expect.any(Number),
     });
     const [url, init] = fetchImpl.mock.calls[0] as [string, { headers: Record<string, string>; body: string }];
@@ -73,6 +71,28 @@ describe('the Decisions client', () => {
     ['a confidence out of range', answer('snow', 1.2)],
   ])('malformed: %s', async (_name, payload) => {
     expect(await ask(reply(200, payload))).toEqual({ ok: false, reason: 'malformed' });
+  });
+
+  describe('several questions in one call', () => {
+    const both = buildDecisionRequest(FEATURES, candidates, ['motion', 'sway']);
+    const moments = buildDecisionRequest(FEATURES, null, ['motion', 'sway']);
+    const send = (asked: typeof both, answers: unknown) =>
+      decide(asked, TOKEN, { fetchImpl: reply(200, { answers }) as unknown as typeof fetch });
+    const snow = { choice: 'snow', confidence: 0.8 };
+    const push = { choice: 'push', confidence: 0.6 };
+
+    test('one that got no valid answer is missing, and what was not asked is dropped', async () => {
+      const sent = { background: snow, motion: push, sway: { choice: 'push', confidence: 0.9 }, kime: { choice: 'yes', confidence: 1 } };
+      expect(await send(both, sent)).toMatchObject({ ok: true, answers: { background: snow, motion: push } });
+      const outcome = await send(both, sent);
+      expect(outcome.ok && Object.keys(outcome.answers)).toEqual(['background', 'motion']);
+    });
+
+    test('without the background’s answer, or any at all, it is malformed', async () => {
+      expect(await send(both, { motion: push })).toEqual({ ok: false, reason: 'malformed' });
+      expect(await send(moments, { motion: push })).toMatchObject({ ok: true, answers: { motion: push } });
+      expect(await send(moments, {})).toEqual({ ok: false, reason: 'malformed' });
+    });
   });
 
   test('a body that is not JSON is malformed, a failed fetch is the network', async () => {

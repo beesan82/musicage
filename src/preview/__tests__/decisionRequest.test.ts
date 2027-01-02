@@ -5,9 +5,18 @@ import type { VisualizerKey } from '../../visualizer/patterns';
 import { isDrawable } from '../../visualizer/registry';
 import { patternCandidates, quantize, WILDCARD_CANDIDATES } from '../../visualizer/selectPattern';
 import type { AcousticSummary } from '../../visualizer/selectPattern';
-import { buildDecisionRequest, CANDIDATES_MAX, featureInput, pickCandidates } from '../decisionRequest';
-import type { PreviewFeatures } from '../decisionRequest';
+import {
+  buildDecisionRequest,
+  CANDIDATES_MAX,
+  featureInput,
+  MOMENT_QUESTIONS,
+  momentOf,
+  pickCandidates,
+} from '../decisionRequest';
+import type { MomentQuestion, PreviewFeatures } from '../decisionRequest';
 import { NO_MOMENT, songMoment } from '../songMoment';
+
+const MOMENTS = Object.keys(MOMENT_QUESTIONS) as MomentQuestion[];
 
 const summary: AcousticSummary = {
   bpm: 124,
@@ -58,7 +67,7 @@ describe('the request carries features of the sound only', () => {
     expect(moment).toMatchObject({ lineLength: 7, lineRepeated: true });
     expect(moment.position).toBeCloseTo(2 / 3);
 
-    const body = JSON.stringify(buildDecisionRequest({ ...features, moment }, ['snow', 'fog']));
+    const body = JSON.stringify(buildDecisionRequest({ ...features, moment }, ['snow', 'fog'], MOMENTS));
     for (const text of texts.filter((t) => t !== '')) expect(body).not.toContain(text);
     expect(body).not.toContain('架空');
   });
@@ -79,14 +88,62 @@ describe('the request carries features of the sound only', () => {
     expect(body).not.toContain(LEAK);
   });
 
-  test('within the bridge’s limits', () => {
-    const request = buildDecisionRequest(features, pickCandidates(summary, [], null));
+  test('within the bridge’s limits, with every question in the one call', () => {
+    const request = buildDecisionRequest(features, pickCandidates(summary, [], null), MOMENTS);
     expect(request.input.length).toBeLessThanOrEqual(2000);
-    const questions = Object.values(request.questions);
-    expect(questions).toHaveLength(1);
-    expect(questions[0]!.type).toBe('choice');
-    expect(questions[0]!.instructions.length).toBeLessThanOrEqual(500);
-    for (const text of Object.values(questions[0]!.criteria)) expect(text.length).toBeLessThanOrEqual(200);
+    expect(Object.keys(request.questions)).toEqual(['background', ...MOMENTS]);
+    for (const { type, instructions, criteria } of Object.values(request.questions)) {
+      expect(type).toBe('choice');
+      expect(instructions.length).toBeLessThanOrEqual(500);
+      const options = Object.values(criteria);
+      expect(options.length).toBeGreaterThanOrEqual(2);
+      expect(options.length).toBeLessThanOrEqual(CANDIDATES_MAX);
+      for (const text of options) expect(text.length).toBeLessThanOrEqual(200);
+    }
+  });
+});
+
+describe('the questions of the moment', () => {
+  test('are fixed texts: the song changes the input and nothing else', () => {
+    const other: PreviewFeatures = { ...features, moment: NO_MOMENT, current: 'meteor', recent: [], intensity: 'bold' };
+    expect(buildDecisionRequest(other, null, MOMENTS).questions).toEqual(
+      buildDecisionRequest(features, null, MOMENTS).questions,
+    );
+  });
+
+  test('a string forced into any field does not get through beside them either', () => {
+    const LEAK = '架空の曲名と歌詞';
+    const forced = {
+      ...features,
+      moment: Object.fromEntries(Object.keys(NO_MOMENT).map((key) => [key, LEAK])),
+      current: LEAK,
+      recent: [LEAK],
+      theme: LEAK,
+      title: LEAK,
+    } as unknown as PreviewFeatures;
+    expect(JSON.stringify(buildDecisionRequest(forced, null, MOMENTS))).not.toContain(LEAK);
+  });
+
+  test('without the background, only what is asked about', () => {
+    expect(Object.keys(buildDecisionRequest(features, null, ['motion', 'sway']).questions)).toEqual(['motion', 'sway']);
+  });
+
+  test('the answers become the stage’s moment; a missing one changes nothing', () => {
+    expect(
+      momentOf({
+        motion: { choice: 'push' },
+        sway: { choice: 'less' },
+        kime: { choice: 'yes' },
+        theme: { choice: 'more' },
+      }),
+    ).toEqual({ strong: 'more', sway: 'less', kime: true, theme: 'more' });
+    expect(momentOf({ motion: { choice: 'hold' }, kime: { choice: 'no' } })).toEqual({
+      strong: 'less',
+      sway: 'keep',
+      kime: false,
+      theme: 'keep',
+    });
+    expect(momentOf({})).toEqual({ strong: 'keep', sway: 'keep', kime: false, theme: 'keep' });
   });
 });
 

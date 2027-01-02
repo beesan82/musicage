@@ -20,16 +20,30 @@ function scoreFile(songKey: string): File {
   return new File(Paths.document, `musicage-muse-score-${songKey}.json`);
 }
 
-/** The kept score; null without one, or when it no longer passes the check. */
-export async function loadMuseScore(songKey: string): Promise<MuseScore | null> {
+/** Why a kept score is not used. */
+export type StoreFailure =
+  /** The file cannot be read, or holds no JSON. */
+  | 'stored_unreadable'
+  /** It does not pass the check (museScore.ts). */
+  | 'stored_invalid';
+
+export type StoredScore =
+  | { kind: 'none' }
+  | { kind: 'ok'; score: MuseScore }
+  | { kind: 'refused'; reason: StoreFailure };
+
+/** The kept score, also one of the early form. One that cannot be used says why, and does not pass for none. */
+export async function loadMuseScore(songKey: string): Promise<StoredScore> {
+  let value: unknown;
   try {
     const file = scoreFile(songKey);
-    if (!file.exists) return null;
-    const outcome = readScore(JSON.parse(await file.text()));
-    return outcome.ok ? outcome.score : null;
+    if (!file.exists) return { kind: 'none' };
+    value = JSON.parse(await file.text());
   } catch {
-    return null;
+    return { kind: 'refused', reason: 'stored_unreadable' };
   }
+  const outcome = readScore(value);
+  return outcome.ok ? { kind: 'ok', score: outcome.score } : { kind: 'refused', reason: 'stored_invalid' };
 }
 
 export async function saveMuseScore(songKey: string, score: MuseScore): Promise<boolean> {

@@ -40,14 +40,22 @@ export function useSwayField(): SwayField {
  * Moves the field, by one frame callback on the UI thread. React never renders
  * for it. At rest (no sound, the last wave run out) the field is not written,
  * and the callback runs only while `active`: while some block on stage sways
- * (none does on the clock, nor under reduced motion).
+ * (none does on the clock, nor under reduced motion). `force` is the moment's
+ * own factor (stageForce.ts), on top of the setting's; the level follows it
+ * smoothly like any change of the sound.
  */
-export function useSwayFrames(field: SwayField, beat: BeatSharedValues, intensity: Intensity, active: boolean): void {
+export function useSwayFrames(
+  field: SwayField,
+  beat: BeatSharedValues,
+  intensity: Intensity,
+  active: boolean,
+  force: number = 1,
+): void {
   const { clock, level, waves } = field;
   const onsetSeenAtMs = useSharedValue(0);
   const lastWaveAtMs = useSharedValue(0);
   const { energy, low, silence, confidence, lastOnsetAtMs } = beat;
-  const gain = VIZ_GAIN * INTENSITY_GAIN[intensity];
+  const gain = VIZ_GAIN * INTENSITY_GAIN[intensity] * force;
   const onFrame = useCallback(
     (info: FrameInfo) => {
       'worklet';

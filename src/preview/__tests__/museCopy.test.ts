@@ -1,5 +1,6 @@
-import { museLines } from '../museCopy';
+import { museLines, sceneMotion, sceneTitle, themeTitle } from '../museCopy';
 import type { MuseBackground } from '../museCopy';
+import type { ScoreScene } from '../museScore';
 import type { MuseState } from '../useMuseScore';
 import { SCORE } from './museFixture';
 
@@ -28,7 +29,26 @@ describe('which staging is on', () => {
     expect(museLines({ kind: 'failed', reason: 'timeout', retry: 'ready' }, 'ai', null)).toEqual([
       '既定の演出（AI案なし・時間切れ）',
     ]);
+    expect(museLines({ kind: 'failed', reason: 'stored_invalid', retry: 'ready' }, 'ai', null)).toEqual([
+      '既定の演出（AI案なし・保存した案が今の決まりに合いません）',
+    ]);
+    expect(museLines({ kind: 'failed', reason: 'off_theme', retry: 'ready' }, 'ai', null)).toEqual([
+      '既定の演出（AI案なし・テーマに合う背景がない案のため不採用）',
+    ]);
     expect(museLines({ kind: 'unpaired' }, 'ai', null)).toEqual(['既定の演出（Museと未ペアリング）']);
+  });
+
+  test('the log: the theme with what it was read from, and each scene’s place, part and motions', () => {
+    expect(themeTitle(SCORE.theme!)).toBe('テーマ: 雨（曲名・アルバム名から判断）');
+    const [fogScene] = SCORE.scenes as [ScoreScene];
+    expect(sceneTitle(fogScene)).toBe('区間1（Aメロ）から: 霧');
+    expect(sceneTitle({ ...fogScene, section: 0, part: 'intro' })).toBe('イントロから: 霧');
+    expect(sceneTitle({ ...fogScene, at: 0.5, part: 'quiet' })).toBe('区間1の50%（落ちサビ）から: 霧');
+    expect(sceneTitle({ ...fogScene, at: 1, part: 'last' })).toBe('区間1の最後の行（終わり）から: 霧');
+    // A score of the early form knows no part.
+    expect(sceneTitle({ ...fogScene, part: null })).toBe('区間1から: 霧');
+    expect(sceneMotion(fogScene)).toBeNull();
+    expect(sceneMotion({ ...fogScene, strong: 'last', close: 'swell' })).toBe('強い動きは最後の行・高まって終わる');
   });
 
   test('nothing while the mode is off', () => {

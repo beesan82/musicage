@@ -1,5 +1,6 @@
 import { INTENSITY_OPTIONS } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
+import type { StageMoment, Step } from '../typesetting/stageForce';
 import { VISUALIZER_KEYS } from '../visualizer/patterns';
 import type { VisualizerKey } from '../visualizer/patterns';
 import { levelDb, patternCandidates, quantize, WILDCARD_CANDIDATES } from '../visualizer/selectPattern';
@@ -69,12 +70,61 @@ const PATTERN_TRAITS: Readonly<Record<VisualizerKey, string>> = {
   snow: '静かに降る雪。遅い曲や静かな場面に合う',
   fog: '流れる霧と月。静かで輪郭の曖昧な音に合う',
   moonpath: '水面に伸びる月の光。低音のある中速以下に合う',
+  // On no list of candidates (selectPattern.ts): only a Muse score's theme brings it.
+  meteor: '斜めに流れる光の筋。盛り上がりで数が増える',
 };
 
 const INSTRUCTIONS =
   '音楽に合わせて動く背景を1つ選ぶ。入力は音の特徴だけで、tempo はテンポ、energy は音量、balance は帯域の偏り、' +
   'stability は拍の安定度、position は曲の経過割合を表す。特徴に最も合う背景を選ぶ。recent にある背景より、' +
   '場面の変化が伝わるものを優先する。';
+
+/**
+ * The judgement of the moment (build 42): questions of their own, beside the
+ * background's in the same call, so the twelve options of a choice are never
+ * shared out. They are the same texts for every song, and `theme` does not say
+ * which theme it is: that one is known is Muse's affair (design spec §12).
+ */
+export const MOMENT_QUESTIONS = {
+  motion: {
+    instructions:
+      '曲のこの瞬間に、画面の強い動きを出すか抑えるかを選ぶ。energy は音量、energy_change_db は前回からの音量の変化、' +
+      'position は曲の経過割合を表す。',
+    criteria: {
+      push: '音量が上がった、または盛り上がっている。強い動きを出す',
+      keep: '変化が小さい。今のまま',
+      hold: '静か、または音量が下がった。強い動きを抑える',
+    },
+  },
+  sway: {
+    instructions:
+      '音の波紋で文字が揺れる強さを選ぶ。low_dbfs は低音の音量、beat_confidence と stability は拍のはっきりさを表す。',
+    criteria: {
+      more: '低音と拍がはっきりしている。揺れを強める',
+      keep: 'どちらとも言えない。今のまま',
+      less: '静か、または拍が曖昧。揺れを弱める',
+    },
+  },
+  kime: {
+    instructions:
+      '次の1行を、特に強く見せる決め行として扱うかを選ぶ。line_repeated は繰り返しの行かどうかを表す。多用しない。',
+    criteria: {
+      yes: '音量が上がり、曲の山に来ている。次の行を決め行にする',
+      no: '曲の山ではない。普通の行のままにする',
+    },
+  },
+  theme: {
+    instructions:
+      '今の背景は曲のテーマに合わせたもの。その動きの強さを選ぶ。energy は音量、energy_change_db は前回からの音量の変化を表す。',
+    criteria: {
+      more: '盛り上がっている。背景の動きを増やす',
+      keep: '変化が小さい。今のまま',
+      less: '静かな場面。背景の動きを弱める',
+    },
+  },
+} as const satisfies Record<string, { instructions: string; criteria: Record<string, string> }>;
+
+export type MomentQuestion = keyof typeof MOMENT_QUESTIONS;
 
 const TEMPOS: readonly AcousticClass['tempo'][] = ['slow', 'mid', 'fast', 'unknown'];
 const ENERGIES: readonly AcousticClass['energy'][] = ['low', 'mid', 'high'];
@@ -161,18 +211,37 @@ export function pickCandidates(
   return shuffled([...seated, ...others].slice(0, CANDIDATES_MAX), random);
 }
 
-/** The request body. */
+/** The request body: the background's question (null leaves it out) and those of the moment, in one call. */
 export function buildDecisionRequest(
   features: PreviewFeatures,
-  candidates: readonly VisualizerKey[],
+  candidates: readonly VisualizerKey[] | null,
+  moments: readonly MomentQuestion[] = [],
 ): DecisionRequest {
-  const criteria: Record<string, string> = {};
-  for (const key of candidates) {
-    const text = PATTERN_TRAITS[key];
-    if (text !== undefined) criteria[key] = text;
+  const questions: DecisionRequest['questions'] = {};
+  if (candidates !== null) {
+    const criteria: Record<string, string> = {};
+    for (const key of candidates) {
+      const text = PATTERN_TRAITS[key];
+      if (text !== undefined) criteria[key] = text;
+    }
+    questions[QUESTION_KEY] = { type: 'choice', instructions: INSTRUCTIONS, criteria };
   }
+  for (const key of moments) {
+    const { instructions, criteria } = MOMENT_QUESTIONS[key];
+    questions[key] = { type: 'choice', instructions, criteria: { ...criteria } };
+  }
+  return { input: featureInput(features), questions };
+}
+
+const MOTION_STEP: Readonly<Record<string, Step>> = { push: 'more', hold: 'less' };
+const stepOf = (choice: string | undefined): Step => (choice === 'more' || choice === 'less' ? choice : 'keep');
+
+/** The stage's moment from the answers; a question that got none changes nothing. */
+export function momentOf(answers: Readonly<Record<string, { choice: string } | undefined>>): StageMoment {
   return {
-    input: featureInput(features),
-    questions: { [QUESTION_KEY]: { type: 'choice', instructions: INSTRUCTIONS, criteria } },
+    strong: MOTION_STEP[answers.motion?.choice ?? ''] ?? 'keep',
+    sway: stepOf(answers.sway?.choice),
+    kime: answers.kime?.choice === 'yes',
+    theme: stepOf(answers.theme?.choice),
   };
 }

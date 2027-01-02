@@ -1,6 +1,7 @@
 import type { MuseStatus } from '../../modules/expo-musicage-muse/src';
 import { PATTERN_NAMES } from '../visualizer/patternChoice';
 import type { VisualizerKey } from '../visualizer/patterns';
+import type { ScenePart, ScoreScene, ScoreTheme, ThemeKind, ThemeSource } from './museScore';
 import type { MuseFailure, MuseState, MuseView } from './useMuseScore';
 
 const FAILURE_COPY: Readonly<Record<MuseFailure, string>> = {
@@ -19,6 +20,9 @@ const FAILURE_COPY: Readonly<Record<MuseFailure, string>> = {
   not_json: '返答を読めません',
   invalid: '返答が決まった形と違います',
   generic: 'どの曲にも言える案のため不採用',
+  off_theme: 'テーマに合う背景がない案のため不採用',
+  stored_unreadable: '保存した案のファイルを読めません',
+  stored_invalid: '保存した案が今の決まりに合いません',
 };
 
 /** What the background on stage is, under a score. */
@@ -77,6 +81,55 @@ export function museLines(state: MuseState, view: MuseView, background: MuseBack
         : [`AI案「${state.score.system}」${state.saved ? '（保存済み）' : ''}`, backgroundLine(background)];
     }
   }
+}
+
+const THEME_NAMES: Readonly<Record<ThemeKind, string>> = {
+  snow: '雪',
+  star: '星',
+  sea: '海',
+  night: '夜',
+  rain: '雨',
+  flower: '花',
+  none: '決めていません',
+};
+const SOURCE_NAMES: Readonly<Record<ThemeSource, string>> = {
+  title: '曲名',
+  artist: 'アーティスト名',
+  album: 'アルバム名',
+  structure: '曲の構成',
+};
+const PART_NAMES: Readonly<Record<ScenePart, string>> = {
+  intro: 'イントロ',
+  verse: 'Aメロ',
+  chorus: 'サビ',
+  quiet: '落ちサビ',
+  bridge: 'つなぎ',
+  last: '終わり',
+};
+
+/** The log's head for the theme: what it is, and which facts Muse read it from. */
+export function themeTitle({ kind, from }: ScoreTheme): string {
+  return `テーマ: ${THEME_NAMES[kind]}（${from.map((source) => SOURCE_NAMES[source]).join('・')}から判断）`;
+}
+
+/** The log's head for a scene: where it begins, what it is there, its background. */
+export function sceneTitle({ section, at, part, pattern }: ScoreScene): string {
+  const place =
+    section === 0 ? 'イントロ' : at === 0 ? `区間${section}` : at === 1 ? `区間${section}の最後の行` : `区間${section}の${Math.round(at * 100)}%`;
+  const role = part === null || (section === 0 && part === 'intro') ? '' : `（${PART_NAMES[part]}）`;
+  return `${place}${role}から: ${PATTERN_NAMES[pattern]}`;
+}
+
+/** Where the scene's strong motion goes and how it closes; null when it leaves both to the rules. */
+export function sceneMotion({ strong, close }: ScoreScene): string | null {
+  const parts = [
+    ...(strong === 'none' ? ['強い動きなし'] : []),
+    ...(strong === 'first' ? ['強い動きは最初の行'] : []),
+    ...(strong === 'last' ? ['強い動きは最後の行'] : []),
+    ...(close === 'settle' ? ['静まって終わる'] : []),
+    ...(close === 'swell' ? ['高まって終わる'] : []),
+  ];
+  return parts.length === 0 ? null : parts.join('・');
 }
 
 /** The pairing's state for the settings sheet. */

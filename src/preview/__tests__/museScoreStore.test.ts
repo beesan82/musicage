@@ -29,7 +29,7 @@ jest.mock('expo-file-system', () => ({
 }));
 
 import { deleteMuseScore, loadMuseScore, saveMuseScore, songKeyOf } from '../museScoreStore';
-import { LINES, SCORE, SONG } from './museFixture';
+import { EARLY_READ, EARLY_SCORE, LINES, SCORE, SONG } from './museFixture';
 
 const KEY = songKeyOf(SONG.track);
 
@@ -45,9 +45,9 @@ test('the key is a hash of the normalized names', () => {
 });
 
 test('a score is kept, read back and deleted; its file names neither the song nor its lyrics', async () => {
-  expect(await loadMuseScore(KEY)).toBeNull();
+  expect(await loadMuseScore(KEY)).toEqual({ kind: 'none' });
   expect(await saveMuseScore(KEY, SCORE)).toBe(true);
-  expect(await loadMuseScore(KEY)).toEqual(SCORE);
+  expect(await loadMuseScore(KEY)).toEqual({ kind: 'ok', score: SCORE });
 
   const [[path, content]] = [...mockFiles] as [[string, string]];
   for (const secret of [SONG.track.title, SONG.track.artist, ...LINES.map(({ text }) => text).filter((t) => t !== '')]) {
@@ -59,13 +59,26 @@ test('a score is kept, read back and deleted; its file names neither the song no
   expect(await deleteMuseScore(KEY)).toBe(true);
 });
 
-test('a file that no longer passes the check is no score', async () => {
+test('a file that cannot be used says why', async () => {
   await saveMuseScore(KEY, SCORE);
   const [path] = [...mockFiles.keys()] as [string];
-  for (const content of ['{not json', '{}', JSON.stringify({ ...SCORE, extra: 1 })]) {
+  for (const [content, reason] of [
+    ['{not json', 'stored_unreadable'],
+    ['{}', 'stored_invalid'],
+    [JSON.stringify({ ...SCORE, extra: 1 }), 'stored_invalid'],
+  ] as const) {
     mockFiles.set(path, content);
-    expect(await loadMuseScore(KEY)).toBeNull();
+    expect(await loadMuseScore(KEY)).toEqual({ kind: 'refused', reason });
   }
+});
+
+test('a score kept before build 42 is still read, and read again once it is kept anew', async () => {
+  await saveMuseScore(KEY, SCORE);
+  const [path] = [...mockFiles.keys()] as [string];
+  mockFiles.set(path, JSON.stringify(EARLY_SCORE));
+  expect(await loadMuseScore(KEY)).toEqual({ kind: 'ok', score: EARLY_READ });
+  await saveMuseScore(KEY, EARLY_READ);
+  expect(await loadMuseScore(KEY)).toEqual({ kind: 'ok', score: EARLY_READ });
 });
 
 test('a device that will not write says so', async () => {

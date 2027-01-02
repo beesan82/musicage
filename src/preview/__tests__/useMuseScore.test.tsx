@@ -52,7 +52,7 @@ describe('useMuseScore', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     asked = [];
-    load.mockReset().mockResolvedValue(null);
+    load.mockReset().mockResolvedValue({ kind: 'none' });
     save.mockReset().mockResolvedValue(true);
     remove.mockReset().mockResolvedValue(true);
   });
@@ -127,7 +127,7 @@ describe('useMuseScore', () => {
     expect(first.result.current.state).toMatchObject({ saved: true, storeFailed: false });
     await first.unmount();
 
-    load.mockResolvedValue(SCORE);
+    load.mockResolvedValue({ kind: 'ok', score: SCORE });
     const { result } = await setup();
     expect(result.current.state).toMatchObject({ kind: 'ready', score: SCORE, saved: true });
     expect(asked).toHaveLength(1);
@@ -139,6 +139,17 @@ describe('useMuseScore', () => {
     save.mockResolvedValue(false);
     await act(async () => result.current.toggleSaved());
     expect(result.current.state).toMatchObject({ saved: false, storeFailed: true });
+  });
+
+  test('a kept score that cannot be used says why, and a new one is asked for only on a press', async () => {
+    load.mockResolvedValue({ kind: 'refused', reason: 'stored_invalid' });
+    const { result } = await setup();
+    await pass(60_000);
+    expect(result.current.state).toEqual({ kind: 'failed', reason: 'stored_invalid', retry: 'ready' });
+    expect(asked).toHaveLength(0);
+    await act(async () => result.current.retry());
+    await answer(0, GOOD);
+    expect(result.current.state).toMatchObject({ kind: 'ready', score: SCORE, saved: false });
   });
 
   test('the switch goes between the two, and another song starts on its own score', async () => {

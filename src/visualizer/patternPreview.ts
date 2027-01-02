@@ -55,7 +55,8 @@ const ray = (
   });
 };
 
-export const PATTERN_PREVIEWS: Readonly<Record<Exclude<PatternChoice, 'bars'>, readonly PreviewShape[]>> = {
+/** `meteor` is never in the strip (patterns.ts THEME_PATTERNS). */
+export const PATTERN_PREVIEWS: Readonly<Record<Exclude<PatternChoice, 'bars' | 'meteor'>, readonly PreviewShape[]>> = {
   // The draw: one of several, so three different signs side by side.
   auto: [
     ...[8, 14, 10].map((height, i) => box(8 + i * 4, 25 - height, 2, height)),

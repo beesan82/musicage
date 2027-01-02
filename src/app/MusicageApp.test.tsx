@@ -1253,12 +1253,16 @@ describe('MusicageApp', () => {
         expect(send).toHaveBeenCalledTimes(1);
       });
 
-      it('Decisions is stopped while the score is on, and the stage says so', async () => {
+      it.each([
+        ['with a token it judges the moment only', 'fake-token', '強弱: 端末内（Decisionsの判断待ち・背景はAI案）'],
+        ['without one it is stopped', '', 'Decisions: 停止中（トークン未入力・背景はAI案）'],
+      ])('Decisions leaves the background to the score, and the stage says so: %s', async (_name, bridgeToken, line) => {
         const send = jest.fn(async () => ({ ok: true, text: JSON.stringify(SCORE) }) as const);
-        const screen = await renderMuse(send, { previewMode: true, bridgeToken: 'fake-token' });
+        const screen = await renderMuse(send, { previewMode: true, bridgeToken });
         await waitFor(() => expect(screen.getByTestId('muse-toggle')).toBeTruthy());
         await nextLine(1);
-        expect(screen.getByText('Decisions: 停止中（AI案が背景を決めています）')).toBeTruthy();
+        expect(screen.getByText(line)).toBeTruthy();
+        expect(lastStageProps().moment).toBeNull();
       });
 
       it('the log shows what was invented and from what', async () => {
@@ -1269,9 +1273,12 @@ describe('MusicageApp', () => {
         await showControls(screen);
         await fireEvent.press(screen.getByTestId('muse-log-open'));
         const log = within(screen.getByTestId('muse-log'));
-        for (const text of [SCORE.system, SCORE.concept, SCORE.invention, ...SCORE.scenes.map(({ reason }) => reason)]) {
+        const reasons = [SCORE.theme!.reason, ...SCORE.scenes.map(({ reason }) => reason)];
+        for (const text of [SCORE.system, SCORE.concept, SCORE.invention, ...reasons]) {
           expect(log.getByText(text)).toBeTruthy();
         }
+        expect(log.getByText('テーマ: 雨（曲名・アルバム名から判断）')).toBeTruthy();
+        expect(log.getByText('区間2（サビ）から: 雨')).toBeTruthy();
         await fireEvent.press(screen.getByTestId('muse-log-close'));
         expect(screen.queryByTestId('muse-log')).toBeNull();
       });

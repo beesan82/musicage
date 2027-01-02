@@ -50,7 +50,7 @@ export function PreviewSettings({ enabled, hasToken, onToggle, onSaveToken, them
         />
       </Pressable>
       <Text style={noteStyle}>
-        曲の途中の背景をAIが選びます。送るのは音の特徴だけで、曲名や歌詞は送りません。
+        曲の途中の背景と、動きや揺れの強弱をAIが選びます。送るのは音の特徴だけで、曲名や歌詞は送りません。
       </Text>
       <View style={styles.row}>
         <TextInput
