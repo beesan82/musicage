@@ -111,7 +111,7 @@ export const SIZE_RATIO: Record<Size, number> = { xs: 0.045, s: 0.06, m: 0.08, l
 export const ROTATED_IN_VERTICAL = /[A-Za-z0-9ー（）「」『』【】()\[\]<>〈〉…‐–—]/;
 export const SHIFTED_IN_VERTICAL = /[、。，．]/;
 
-const MARGIN = 24;
+export const MARGIN = 24;
 
 // Reserved bands (y down). The stage is drawn full-screen behind MusicageApp's
 // chrome, which drifts with it (both are inside the burn-in drift view), so

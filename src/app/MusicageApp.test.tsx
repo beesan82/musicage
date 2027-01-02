@@ -75,13 +75,15 @@ const METRICS = {
   insets: { top: 47, left: 0, right: 0, bottom: 34 },
 };
 
-const app = (props: { controlsHoldMs?: number } = {}): ReactElement => (
+type AppProps = { controlsHoldMs?: number; reducedMotion?: boolean };
+
+const app = (props: AppProps = {}): ReactElement => (
   <SafeAreaProvider initialMetrics={METRICS}>
     <MusicageApp reducedMotion {...props} />
   </SafeAreaProvider>
 );
 
-const renderApp = (props: { controlsHoldMs?: number } = {}) => render(app(props));
+const renderApp = (props: AppProps = {}) => render(app(props));
 
 /**
  * The controls are hidden at rest (design spec §10.2): a tap on the stage
@@ -626,14 +628,29 @@ describe('MusicageApp', () => {
     expect(screen.getByTestId('background-shown-bars-bold')).toBeTruthy();
   });
 
-  it('says that the clock keeps its own background while one is fixed', async () => {
+  // Rewritten 2027-01-02: a back pattern now lies under the clock's own row, so
+  // only a fixed foot pattern is out of view there. Rendered with motion, as
+  // App.tsx does: under reduced motion no stage has an underlay.
+  it('shows a fixed back pattern under the clock, and says that a fixed foot pattern does not show there', async () => {
+    const moving: AppProps = { reducedMotion: false };
     mockApp({ settings: createSettings(true, true, 'snow') });
-    const screen = await renderApp();
+    const screen = await renderApp(moving);
     await showControls(screen);
-    expect(screen.getByText('時計と歌詞カードの画面では、背景は変わりません。')).toBeTruthy();
+    expect(screen.getByTestId('under-pattern-idle-band-rule-snow')).toBeTruthy();
+    expect(screen.getByTestId('background-shown-snow')).toBeTruthy();
+    expect(screen.queryByTestId('background-note')).toBeNull();
+
+    mockApp({ settings: createSettings(true, true, 'wave') });
+    await screen.rerender(app(moving));
+    expect(screen.queryAllByTestId(/^under-pattern-/)).toHaveLength(0);
+    expect(screen.getByText('時計と歌詞カードの画面では、この背景は出ません。')).toBeTruthy();
+
+    mockApp({ settings: createSettings(true, true, 'bars') });
+    await screen.rerender(app(moving));
+    expect(screen.queryByTestId('background-note')).toBeNull();
 
     mockApp();
-    await screen.rerender(app());
+    await screen.rerender(app(moving));
     expect(screen.queryByTestId('background-note')).toBeNull();
   });
 

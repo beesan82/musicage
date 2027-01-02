@@ -1,7 +1,8 @@
 import { Group } from '@shopify/react-native-skia';
-import { useEffect, useMemo, useReducer, useRef } from 'react';
-import { interpolateColor, useDerivedValue, useSharedValue } from 'react-native-reanimated';
-import type { SharedValue } from 'react-native-reanimated';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { interpolateColor, useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-reanimated';
+import type { FrameInfo, SharedValue } from 'react-native-reanimated';
 
 import { DEFAULT_INTENSITY } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
@@ -10,6 +11,8 @@ import type { PrintArea } from '../typesetting/layout';
 import type { BeatSharedValues } from '../typesetting/useBeatSharedValues';
 import { LINE_CUTOUT_EDGE } from './cutout';
 import type { CutoutEdge, CutoutHole } from './cutout';
+import type { VisualizerBudget, VisualizerPresence } from './discipline';
+import { follow } from './follow';
 import { LineCutout } from './LineCutout';
 import { flashAccentShare, HANDOVER_WAIT_MAX_MS, handoverDue, linkStrength, surgeReach } from './link';
 import type { PendingHandover } from './link';
@@ -24,7 +27,9 @@ import {
 } from './patterns';
 import type { Box, VisualizerKey, VisualizerStage } from './patterns';
 import { isDrawable, rendererFor } from './registry';
-import type { PatternLink, PatternRendererProps } from './registry';
+import type { PatternLink, PatternRenderer, PatternRendererProps } from './registry';
+import { planUnderlay, UNDERLAY_FOOT_SCALE, UNDERLAY_TAU_MS, underlayOpacityShare } from './underlay';
+import type { UnderlayPlan } from './underlay';
 
 /** Slack on the timer that drops the outgoing pattern after its crossfade, ms. */
 const CROSSFADE_SLACK_MS = 80;
@@ -33,7 +38,7 @@ const NO_HOLES: readonly CutoutHole[] = [];
 export interface StageVisualizerProps {
   songSeed: number;
   stage: VisualizerStage;
-  /** The song's chosen pattern; null until it is chosen (and on the clock). */
+  /** The song's chosen pattern; null until it is chosen (and on the clock of a song not recognised yet). */
   songPattern: VisualizerKey | null;
   /**
    * The owner's choice (null: the draw). When it changes, the back is swapped
@@ -83,6 +88,48 @@ export interface StageVisualizerProps {
   intensity?: Intensity;
 }
 
+/** A pattern's worst case as the stage draws it. */
+function budgetAt(renderer: PatternRenderer, presence: VisualizerPresence, bold: boolean): VisualizerBudget {
+  if (presence === 'plate') return bold ? renderer.boldPlateBudget : renderer.plateBudget;
+  return bold ? renderer.boldBudget : renderer.budget;
+}
+
+interface UnderlayProps {
+  /** The underlay's opacity while the room has sound (underlay.ts underlayOpacityShare). */
+  share: number;
+  silence: SharedValue<number>;
+  /** When it began to go out with its foot pattern, on `clock`; null while it stays. */
+  leavingFromMs: number | null;
+  clock: SharedValue<number>;
+  testID: string;
+  children: ReactNode;
+}
+
+/** The underlay's group: there with the sound, gone in silence, by one follower on the UI thread. */
+function Underlay({ share, silence, leavingFromMs, clock, testID, children }: UnderlayProps) {
+  const heard = useSharedValue(silence.value >= 0.5 ? 0 : 1);
+  const onFrame = useCallback(
+    (info: FrameInfo) => {
+      'worklet';
+      const target = silence.value >= 0.5 ? 0 : 1;
+      // Settled: nothing is written, so nothing below is derived again.
+      if (heard.value === target) return;
+      heard.value = follow(heard.value, target, info.timeSincePreviousFrame ?? 0, UNDERLAY_TAU_MS);
+    },
+    [heard, silence],
+  );
+  useFrameCallback(onFrame);
+  const opacity = useDerivedValue(
+    () => share * heard.value * (leavingFromMs === null ? 1 : 1 - crossfadeIn(clock.value - leavingFromMs)),
+    [share, leavingFromMs],
+  );
+  return (
+    <Group opacity={opacity} {...({ testID } as object)}>
+      {children}
+    </Group>
+  );
+}
+
 interface Shown {
   key: VisualizerKey;
   /** When it replaced another pattern on this stage, on the stage clock; null if it was the first. */
@@ -117,6 +164,13 @@ interface Shown {
  * widens the back's beat-driven swing (`link.reach`); the kime line's landing
  * is answered once (`link.kimeAtMs`); the flash is drawn between the ink and
  * the accent by the surge; at the song's end the ties let go.
+ *
+ * Under a foot pattern that has nothing behind the type (the clock, the lyric
+ * sheet, any stage until the song's pattern is chosen) a back pattern is drawn
+ * as the underlay (underlay.ts, 2027-01-02), so there is always something in
+ * the print area that answers the music. It goes when the room is silent, and
+ * it runs on the same state, so a song that turns out to be `ripple` keeps the
+ * rings already out. Under reduced motion there is none.
  */
 export function StageVisualizer({
   songSeed,
@@ -173,10 +227,22 @@ export function StageVisualizer({
   }
   const pendingSinceMs = pendingRef.current?.sinceMs ?? null;
   const plan = planStageVisualizer(stage, appliedRef.current, isDrawable, intensity);
+  const underlay = reducedMotion
+    ? null
+    : planUnderlay(stage, appliedRef.current, fixedPattern, isDrawable, intensity);
   const state = usePatternState();
   const shownRef = useRef<Shown>({ key: plan.key, sinceMs: null });
   const stageRef = useRef<VisualizerStage>(stage);
-  const leavingRef = useRef<{ key: VisualizerKey; atMs: number } | null>(null);
+  const leavingRef = useRef<{
+    key: VisualizerKey;
+    atMs: number;
+    under: UnderlayPlan | null;
+    /** What it was dimmed by over its underlay: it fades out from there. */
+    footScale: number;
+  } | null>(null);
+  const underRef = useRef<UnderlayPlan | null>(underlay);
+  const underBefore = underRef.current;
+  underRef.current = underlay;
   if (shownRef.current.key !== plan.key) {
     const previous = shownRef.current.key;
     // A pick is answered at once. Otherwise only a foot pattern fades out: the
@@ -185,11 +251,17 @@ export function StageVisualizer({
     const fade =
       !picked && !reducedMotion && stageRef.current === stage && VISUALIZER_PLACE[previous] === 'foot';
     const now = performance.now();
-    leavingRef.current = fade ? { key: previous, atMs: now } : null;
+    // The underlay goes with the foot pattern it lay under, unless the
+    // incoming pattern is the same one: two of it would run one state twice.
+    const under = underlay === null && underBefore?.key !== plan.key ? underBefore : null;
+    const footScale = underBefore !== null ? UNDERLAY_FOOT_SCALE[stage] : 1;
+    leavingRef.current = fade ? { key: previous, atMs: now, under, footScale } : null;
     shownRef.current = { key: plan.key, sinceMs: fade ? now : null };
   }
   stageRef.current = stage;
-  const shownKey = plan.key;
+  // What the strip marks as on stage: the chosen background, even where it
+  // lies under the stage's own foot pattern. The stand-in underlay is nobody's choice.
+  const shownKey = underlay?.chosen === true ? underlay.key : plan.key;
   useEffect(() => {
     onPatternShown?.(shownKey);
   }, [onPatternShown, shownKey]);
@@ -251,9 +323,9 @@ export function StageVisualizer({
   const link = useMemo<PatternLink>(() => ({ reach, kimeAtMs: kimeAt, time }), [kimeAt, reach, time]);
 
   const sinceMs = shownRef.current.sinceMs;
-  const scale = plan.opacityScale;
-  // The outgoing pattern is always a foot pattern, which no stage dims.
-  const leavingScale = intensityOpacityScale(1, intensity);
+  const scale = plan.opacityScale * (underlay !== null ? UNDERLAY_FOOT_SCALE[stage] : 1);
+  // The outgoing pattern is always a foot pattern, which no stage dims but for its underlay.
+  const leavingScale = intensityOpacityScale(1, intensity) * (leaving?.footScale ?? 1);
   // The two opacities follow the stage clock only during a crossfade. A
   // derived value re-runs whenever a shared value its worklet captures
   // changes, whether or not the branch taken reads it, so outside a crossfade
@@ -294,8 +366,50 @@ export function StageVisualizer({
   };
   const Shown = rendererFor(plan.key).Component;
   const Leaving = leaving !== null ? rendererFor(leaving.key).Component : null;
+  // The underlay on stage, or the one going out with its foot pattern.
+  const under = underlay ?? leaving?.under ?? null;
+  const Under = under !== null ? rendererFor(under.key).Component : null;
+  const underBehindLine = stage === 'synced' || stage === 'interlude';
+  const underShare =
+    under === null
+      ? 0
+      : underlayOpacityShare(
+          stage,
+          budgetAt(rendererFor(underlay !== null ? plan.key : leaving!.key), plan.presence, plan.bold),
+          underlay !== null ? scale : leavingScale,
+          budgetAt(rendererFor(under.key), plan.presence, plan.bold),
+          plan.presence,
+          intensity,
+          viewport.width,
+          viewport.height,
+        );
   return (
     <>
+      {under !== null && Under !== null ? (
+        <Underlay
+          key={under.key}
+          share={underShare}
+          silence={beat.silence}
+          leavingFromMs={underlay === null ? leavingAtMs : null}
+          clock={underlay === null ? fadeClock : still}
+          testID={`under-pattern-${testIDPrefix}-${under.key}`}
+        >
+          <LineCutout
+            active={underBehindLine}
+            edge={cutoutEdge}
+            holes={holes}
+            time={time}
+            testID={`under-cutout-${testIDPrefix}`}
+          >
+            <Under
+              {...common}
+              clearance={underBehindLine && lineBounds !== null ? lineClearance(lineBounds) : null}
+              opacityScale={underShare}
+              testIDPrefix={`under-${testIDPrefix}`}
+            />
+          </LineCutout>
+        </Underlay>
+      ) : null}
       {Leaving !== null ? (
         <Group opacity={outgoing}>
           <Leaving {...common} clearance={null} opacityScale={leavingScale} testIDPrefix={`leaving-${testIDPrefix}`} />

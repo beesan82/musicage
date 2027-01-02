@@ -5,11 +5,13 @@ import { interpolateColor, makeMutable } from 'react-native-reanimated';
 import { DEFAULT_PALETTE } from '../../direction/types';
 import type { LineDirection } from '../../direction/types';
 import { GlyphLayer } from '../GlyphLayer';
+import { emptyWaves, swayBirth } from '../glyphSway';
 import { layoutLine, printArea } from '../layout';
 import type { GlyphMeasure } from '../layout';
 import * as motion from '../motion';
 import type { GlyphTransform, MotionInput } from '../motion';
 import type { BeatSharedValues } from '../useBeatSharedValues';
+import type { TypeSway } from '../useTypeSway';
 
 const vp = { width: 390, height: 844, insetTop: 59, insetBottom: 34 };
 const measure: GlyphMeasure = (_ch, size) => ({ advance: size, ascent: -size * 0.88, descent: size * 0.12 });
@@ -135,6 +137,46 @@ async function renderLayer(directionOverrides: Partial<LineDirection>, opts: Lay
   );
   return { view, layout };
 }
+
+test('a swaying block shifts and tilts its glyphs, each differently, and never changes their size', async () => {
+  const layout = layoutLine('夜の底', direction, vp, measure, AREA);
+  const b = layout.bounds;
+  const transformsWith = async (sway: TypeSway | null) => {
+    const view = await render(
+      <GlyphLayer
+        glyphs={layout.glyphs}
+        fontFor={(sizePx) => Skia.Font(undefined as never, sizePx)}
+        time={shared(60_000)}
+        lineStartedAtMs={0}
+        entrance="fade"
+        hold="still"
+        palette={DEFAULT_PALETTE}
+        accent={false}
+        beat={beat}
+        reducedMotion={false}
+        seed={7}
+        feel={1}
+        sway={sway}
+      />,
+    );
+    const all = (view.getAllByTestId(/^glyph-/) as unknown as Node[]).map(
+      (n) => Object.assign({}, ...(n.props.transform.value as Record<string, number>[])) as Record<string, number>,
+    );
+    await view.unmount();
+    return all;
+  };
+  const still = await transformsWith(null);
+  const swaying = await transformsWith({
+    field: { clock: shared(250), level: shared(1), waves: makeMutable(swayBirth(emptyWaves(), 100, 1)) },
+    kind: 'strong',
+    intensity: 'bold',
+    centre: { x: b.x + b.width / 2, y: b.y + b.height / 2 },
+  });
+  expect(still.every((t) => t.translateX === 0 && t.translateY === 0)).toBe(true);
+  expect(swaying.some((t) => Math.abs(t.translateY!) > 0.5)).toBe(true);
+  expect(new Set(swaying.map((t) => t.translateY!.toFixed(4))).size).toBeGreaterThan(1);
+  expect(swaying.map((t) => t.scale)).toEqual(still.map((t) => t.scale));
+});
 
 describe('the stroke twin on heavy lines', () => {
   test('a heavy layer draws a stroke twin under each glyph fill', async () => {

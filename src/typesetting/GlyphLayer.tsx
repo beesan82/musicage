@@ -6,11 +6,22 @@ import { interpolateColor, useDerivedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
 import type { Entrance, Hold, LineExit, Palette } from '../direction/types';
+import { swayAt, swayGlyph } from './glyphSway';
+import type { SwayGlyph } from './glyphSway';
 import type { PlacedGlyph } from './layout';
 import { derivePulse, entranceDurationMs, glyphTransform, leadsKanjiFirst, SETTLED_TRANSFORM } from './motion';
 import type { GlyphTransform } from './motion';
 import { BODY_FOOT, BODY_TOP } from './surgeColors';
 import type { BeatSharedValues } from './useBeatSharedValues';
+import type { TypeSway } from './useTypeSway';
+
+/** A glyph's fixed share in its block's sway; the same for the glyph and its glow. */
+export function swayShareOf(sway: TypeSway, glyph: PlacedGlyph): SwayGlyph {
+  // About the glyph's middle from its baseline origin: it only sets the phase.
+  const x = glyph.x + glyph.sizePx / 2;
+  const y = glyph.y - glyph.sizePx * 0.38;
+  return swayGlyph(sway.kind, sway.intensity, glyph.sizePx, x, y, sway.centre);
+}
 
 /**
  * The ink's body (visual overhaul spec §3c.1): top-to-bottom gradient colours
@@ -86,6 +97,8 @@ export interface GlyphLayerProps {
   seed: number;
   /** Amplitude coefficient for the song's tempo feel (motion's TEMPO_FEEL_FACTOR). */
   feel: number;
+  /** The block sways like type on water (glyphSway.ts), on top of its own motion; absent: it does not. */
+  sway?: TypeSway | null;
   /** testID of each glyph's Group is `${testIDPrefix}-${glyph.index}`. */
   testIDPrefix?: string;
 }
@@ -227,6 +240,7 @@ interface AnimatedGlyphProps extends Pick<
   | 'reducedMotion'
   | 'seed'
   | 'feel'
+  | 'sway'
 > {
   glyph: PlacedGlyph;
   /**
@@ -349,6 +363,7 @@ function AnimatedGlyph({
   reducedMotion,
   seed,
   feel,
+  sway = null,
 }: AnimatedGlyphProps) {
   const { bar, confidence, lastOnsetAtMs, nextBeatAtMs, periodMs, low, silence } = beat;
   const { emphasized, rotateDeg } = glyph;
@@ -448,25 +463,37 @@ function AnimatedGlyph({
       phaseOffset,
     ],
   );
+  // The sway is added to the motion: a shift and a tilt, never a size. A glyph
+  // that does not sway captures none of the field (see above).
+  const field = sway?.field ?? null;
+  const share = sway === null ? null : swayShareOf(sway, glyph);
+  const swayDistance = share?.distance ?? 0;
+  const swayDx = share?.dx ?? 0;
+  const swayDy = share?.dy ?? 0;
+  const swayDeg = share?.tiltDeg ?? 0;
+  const swayNow = useDerivedValue<number>(
+    () => (field === null ? 0 : swayAt(swayDistance, field.clock.value, field.level.value, field.waves.value)),
+    [field, swayDistance],
+  );
   const transform = useDerivedValue<Transforms3d>(
     () =>
       squeezed
         ? [
-            { translateX: motion.value.dx },
-            { translateY: motion.value.dy },
+            { translateX: motion.value.dx + swayDx * swayNow.value },
+            { translateY: motion.value.dy + swayDy * swayNow.value },
             // Before the turn, so a glyph turned for vertical setting is
             // still squeezed across the screen, not along its own advance.
             { scaleX: motion.value.scaleX ?? 1 },
-            { rotate: ((rotateDeg + motion.value.rotateDeg) * Math.PI) / 180 },
+            { rotate: ((rotateDeg + motion.value.rotateDeg + swayDeg * swayNow.value) * Math.PI) / 180 },
             { scale: motion.value.scale },
           ]
         : [
-            { translateX: motion.value.dx },
-            { translateY: motion.value.dy },
-            { rotate: ((rotateDeg + motion.value.rotateDeg) * Math.PI) / 180 },
+            { translateX: motion.value.dx + swayDx * swayNow.value },
+            { translateY: motion.value.dy + swayDy * swayNow.value },
+            { rotate: ((rotateDeg + motion.value.rotateDeg + swayDeg * swayNow.value) * Math.PI) / 180 },
             { scale: motion.value.scale },
           ],
-    [rotateDeg, squeezed],
+    [rotateDeg, squeezed, swayDx, swayDy, swayDeg],
   );
   const opacity = useDerivedValue(() => motion.value.opacity * alpha, [alpha]);
   // Emphasis migrates: across the line's span the emphasized glyphs take the

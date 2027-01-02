@@ -5,11 +5,14 @@ import { useDerivedValue } from 'react-native-reanimated';
 import type { SharedValue } from 'react-native-reanimated';
 
 import type { Entrance, Hold } from '../direction/types';
+import { swayShareOf } from './GlyphLayer';
+import { swayAt } from './glyphSway';
 import type { PlacedGlyph } from './layout';
 import { derivePulse, glyphTransform, leadsKanjiFirst } from './motion';
 import type { GlyphTransform } from './motion';
 import { GLOW_MAX_GLYPHS, glowAmount, glowOpacity, glowRadiusPx } from './surgeColors';
 import type { BeatSharedValues } from './useBeatSharedValues';
+import type { TypeSway } from './useTypeSway';
 
 export interface GlowLayerProps {
   /** The line's placed glyphs; only the emphasized ones (at most GLOW_MAX_GLYPHS) glow. */
@@ -26,6 +29,8 @@ export interface GlowLayerProps {
   beat: BeatSharedValues;
   seed: number;
   feel: number;
+  /** The line's sway, as GlyphLayer's: the twin sways with its glyph. */
+  sway?: TypeSway | null;
   /** testID of each glow's Group is `${testIDPrefix}-${glyph.index}`. */
   testIDPrefix?: string;
 }
@@ -70,7 +75,7 @@ export const GlowLayer = memo(function GlowLayer({
 
 interface GlowGlyphProps extends Pick<
   GlowLayerProps,
-  'time' | 'lineStartedAtMs' | 'lineLandsAtMs' | 'entrance' | 'hold' | 'beat' | 'seed' | 'feel' | 'color'
+  'time' | 'lineStartedAtMs' | 'lineLandsAtMs' | 'entrance' | 'hold' | 'beat' | 'seed' | 'feel' | 'color' | 'sway'
 > {
   glyph: PlacedGlyph;
   order: number;
@@ -94,6 +99,7 @@ function GlowGlyph({
   beat,
   seed,
   feel,
+  sway = null,
 }: GlowGlyphProps) {
   const { bar, confidence, lastOnsetAtMs, nextBeatAtMs, periodMs, low, surge, silence } = beat;
   const { rotateDeg, part } = glyph;
@@ -134,14 +140,24 @@ function GlowGlyph({
       }),
     [entrance, hold, anchorMs, anticipationMs, order, leadingGlyph, glyphCount, seed, feel, glyph.phaseOffset, part],
   );
+  const field = sway?.field ?? null;
+  const share = sway === null ? null : swayShareOf(sway, glyph);
+  const swayDistance = share?.distance ?? 0;
+  const swayDx = share?.dx ?? 0;
+  const swayDy = share?.dy ?? 0;
+  const swayDeg = share?.tiltDeg ?? 0;
+  const swayNow = useDerivedValue<number>(
+    () => (field === null ? 0 : swayAt(swayDistance, field.clock.value, field.level.value, field.waves.value)),
+    [field, swayDistance],
+  );
   const transform = useDerivedValue<Transforms3d>(
     () => [
-      { translateX: motion.value.dx },
-      { translateY: motion.value.dy },
-      { rotate: ((rotateDeg + motion.value.rotateDeg) * Math.PI) / 180 },
+      { translateX: motion.value.dx + swayDx * swayNow.value },
+      { translateY: motion.value.dy + swayDy * swayNow.value },
+      { rotate: ((rotateDeg + motion.value.rotateDeg + swayDeg * swayNow.value) * Math.PI) / 180 },
       { scale: motion.value.scale },
     ],
-    [rotateDeg],
+    [rotateDeg, swayDx, swayDy, swayDeg],
   );
   const amount = useDerivedValue<number>(() =>
     glowAmount(derivePulse(time.value, lastOnsetAtMs.value), surge.value, confidence.value),

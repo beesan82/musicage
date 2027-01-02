@@ -8,6 +8,7 @@ import {
   meterRuleX,
   meterTarget,
 } from '../typesetting/bandMeter';
+import { emptyWaves, swayAt, swayBirth, swayFrame } from '../typesetting/glyphSway';
 import { scrollRevealEdge, scrollRodPosition, toDotOpacity, underLiftFrame, underSinkFrame } from '../typesetting/lineParts';
 import { vizReading } from '../visualizer/discipline';
 import { louderBand } from '../visualizer/follow';
@@ -121,6 +122,9 @@ const STIPPLE_INPUT = {
   silence: 0,
   gain: 1.15,
 };
+const SWAY_TABLE = swayBirth(emptyWaves(), 1000, 0.8);
+const SWAY_FROM = { clock: 1300, level: 0.4, waves: SWAY_TABLE, onsetSeenAtMs: 900, lastWaveAtMs: 400 };
+const SWAY_INPUT = { energy: 0.6, low: 0.5, silence: 0, confidence: 0.9, onsetAtMs: 1000, gain: 1.15 };
 const STRINGS_INPUT = { onsetAtMs: 1000, low: 0.6, mid: 0.4, confidence: 0.9, silence: 0, gain: 1.15 };
 
 describe('worklets whose optional arguments have constant fallbacks run on the UI runtime with them left out', () => {
@@ -263,6 +267,14 @@ describe('worklets whose optional arguments have constant fallbacks run on the U
       () => tatewakuLinePoints(2, 0.6, 0.4, 1, area, true),
     ],
     ['landscapeRidgeY (bold)', () => onUiRuntime(landscapeRidgeY)(1, 120, 0.3, area, true), () => landscapeRidgeY(1, 120, 0.3, area, true)],
+    // The sway (2027-01-02): a wave under way, the field's frame, a wave born.
+    ['swayAt', () => onUiRuntime(swayAt)(80, 1300, 0.6, SWAY_TABLE), () => swayAt(80, 1300, 0.6, SWAY_TABLE)],
+    [
+      'swayFrame (a beat)',
+      () => onUiRuntime(swayFrame)(SWAY_FROM, SWAY_INPUT, 16),
+      () => swayFrame(SWAY_FROM, SWAY_INPUT, 16),
+    ],
+    ['swayBirth', () => onUiRuntime(swayBirth)(SWAY_TABLE, 1300, 0.7), () => swayBirth(SWAY_TABLE, 1300, 0.7)],
     ['landscapeRock (bold)', () => onUiRuntime(landscapeRock)(4, 0.3, area, true), () => landscapeRock(4, 0.3, area, true)],
   ];
   test.each(cases)('%s', (_name, onUi, inJest) => {

@@ -28,6 +28,7 @@ import {
   PLATE_METER_RULE_WIDTH,
 } from '../bandMeter';
 import * as fonts from '../fonts';
+import * as glyphSway from '../glyphSway';
 import * as idleComposition from '../idleComposition';
 import { composeClock, UNRECOGNIZED_IDLE_FACES } from '../idleComposition';
 import { layoutLine, printArea, SIZE_RATIO } from '../layout';
@@ -1844,6 +1845,12 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
   });
   const gridValues: BeatSharedValues = { ...beatValues, nextBeatAtMs: sv(10_300), periodMs: sv(500), confidence: sv(0.9) };
 
+  // For the heavy tests of this block only: seconds of frames over a whole
+  // sheet. Before its body swayed (build 39) three of them, measured alone on
+  // the build VM, already took 4.6, 4.8 and 10.9 s against Jest's default of
+  // 5 s, and under load they take longer.
+  const SHEET_TIMEOUT_MS = 60_000;
+
   // Every test here mounts the stage once and lets time pass by re-rendering
   // it (as MusicageApp does): the fake clock advances, performance.now()
   // follows it from START, and nowMonotonicMs is performance.now() at render.
@@ -1868,6 +1875,8 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
   type FrameRegistry = { activeFrameCallbacks: Set<number>; nextCallId: number; previousFrameTimestamp: number | null };
   let nowSpy: jest.SpyInstance;
   let jumpedMs = 0;
+  /** Which test is running (see `pass`). */
+  let testRun = 0;
   beforeAll(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -1878,6 +1887,7 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     registry.nextCallId += 1;
     registry.previousFrameTimestamp = null;
     jumpedMs = 0;
+    testRun += 1;
     const t0 = Date.now();
     nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => START + jumpedMs + (Date.now() - t0));
   });
@@ -1899,11 +1909,17 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
    * changes a derived value's dependencies restarts its mapper on a
    * setTimeout(0): the closing flush runs it, so what the test reads next is
    * derived from the new props.
+   *
+   * Jest does not stop a test that has timed out: its loop here would go on
+   * advancing the next test's clock (a scatter there is over before it is
+   * looked at). So the loop ends with the test that called it.
    */
   const pass = async (ms: number) => {
     if (!(ms > 0)) throw new Error(`pass(${ms}): the clock only moves forward`);
+    const mine = testRun;
     let left = ms;
     while (left > 0) {
+      if (testRun !== mine) throw new Error('pass: the test that called it is over');
       const step = Math.min(left, 1000);
       await act(async () => {
         jest.advanceTimersByTime(step);
@@ -1914,6 +1930,20 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
   };
   /** Lets the clock pass until performance.now() reads `at`. */
   const passTo = (at: number) => pass(at - performance.now());
+  /**
+   * `ms` later in one step, without the frames between (the app re-renders with
+   * the clock that much on, and the stage clock lands on the new anchor): for a
+   * test about what comes after a long while, not about the while itself.
+   */
+  const jump = async (
+    view: { rerender: (element: ReactElement) => Promise<unknown> },
+    source: LyricStageProps['source'],
+    ms: number,
+  ) => {
+    jumpedMs += ms;
+    await view.rerender(stage(source));
+    await pass(100);
+  };
   const inputsOf = (spy: jest.SpyInstance) => spy.mock.calls.map(([input]) => input as motion.MotionInput);
   const runTexts = (view: { getAllByTestId: (id: RegExp) => unknown[] }) =>
     (view.getAllByTestId(/^plain-body-run-/) as Node[]).map((n) => n.props.text as string);
@@ -1946,7 +1976,7 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     expect(view.queryAllByTestId(/^exit-/)).toHaveLength(0);
   });
 
-  test('the body is flat in the palette’s own ink (not the surge’s), unshadowed, and asks nothing of the motion', async () => {
+  test('the body is flat in the palette’s own ink (not the surge’s), unshadowed, and has no glyph motion of its own', async () => {
     const spy = jest.spyOn(motion, 'glyphTransform');
     const surging: BeatSharedValues = { ...gridValues, surge: sv(1), pulse: sv(1), energy: sv(1) };
     const view = await render(stage(plainSource(), { beatValues: surging }));
@@ -2005,12 +2035,15 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     expect(view.queryByTestId('plain-folio')).toBeNull();
   });
 
-  test('a long text is drawn whole at once, set a step smaller, and nothing in it changes as time passes (the beat grid notwithstanding)', async () => {
+  test('a long text is drawn whole at once, set a step smaller, and in a silent room nothing in it changes or moves as time passes (the beat grid notwithstanding)', async () => {
     const sheet = sheetOf(LONG);
     // Six paragraphs of four lines do not fit at s: the sheet steps the size down.
     expect(sheet.body.step).toBeGreaterThan(0);
     expect(sheet.body.sizePx).toBeLessThan(S);
-    const view = await render(stage(plainSource(LONG)));
+    // Silent since 2027-01-02, the grid still trusted: with sound the body
+    // sways (the next test), and the grid alone must not move it.
+    const quiet: BeatSharedValues = { ...gridValues, silence: sv(1) };
+    const view = await render(stage(plainSource(LONG), { beatValues: quiet }));
     await flushUI();
     // Every run of the text is on stage together, in the body's own size,
     // and every character of the text is among them.
@@ -2032,27 +2065,77 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     for (const at of [BODY_START + 16_200, BODY_START + 33_000]) {
       await passTo(at);
       expectWhole();
+      expect(shifts(view).every((v) => v === 0)).toBe(true);
       expect(bodyOpacity(view)).toBe(1);
       expect(view.queryByTestId('plain-folio')).toBeNull();
     }
-  }, 30_000);
+  }, SHEET_TIMEOUT_MS);
 
-  test('the lamp lies on the whole body, not on the heading, and does not move as time passes', async () => {
+  // 2027-01-02: the music reaches the body in one way, a shift of its pieces.
+  const shifts = (view: { getAllByTestId: (id: RegExp) => unknown[] }, id: RegExp = /^plain-body-sway-/) =>
+    (view.getAllByTestId(id) as Node[]).map((n) => {
+      const t = n.props.transform.value as Record<string, number>[];
+      // Only ever moved: not turned, and never scaled by the sound.
+      expect(t.map((step) => Object.keys(step)[0])).toEqual(['translateX', 'translateY']);
+      return Math.hypot(t[0]!.translateX!, t[1]!.translateY!);
+    });
+
+  test('with sound the body sways by a pixel or two, its pieces not together; in silence it stands still', async () => {
+    const loud: BeatSharedValues = { ...gridValues, energy: sv(0.7), low: sv(0.7), silence: sv(0), lastOnsetAtMs: sv(0) };
+    const view = await render(stage(plainSource(LONG), { beatValues: loud }));
+    await flushUI();
+    expect(shifts(view).every((v) => v === 0)).toBe(true);
+    let most = 0;
+    let apart = 0;
+    for (let i = 0; i < 12; i += 1) {
+      loud.lastOnsetAtMs.value = performance.now();
+      await pass(500);
+      const now = shifts(view);
+      most = Math.max(most, ...now);
+      apart = Math.max(apart, Math.max(...now) - Math.min(...now));
+      expect(runTexts(view)).toEqual(allRuns(LONG));
+    }
+    expect(most).toBeGreaterThan(0.1);
+    expect(most).toBeLessThanOrEqual(1.6);
+    expect(apart).toBeGreaterThan(0.1);
+
+    loud.silence.value = 1;
+    await pass(6_000);
+    expect(shifts(view).every((v) => v === 0)).toBe(true);
+    // At rest nothing is written: a while later they are the very same values.
+    const placed = () =>
+      (view.getAllByTestId(/^plain-body-sway-/) as unknown as Node[]).map((n) => n.props.transform.value as unknown);
+    const resting = placed();
+    await pass(100);
+    placed().forEach((transform, i) => expect(transform).toBe(resting[i]));
+  }, SHEET_TIMEOUT_MS);
+
+  test('the lamp lies on the whole body, not on the heading, and does not move with the sway or as time passes', async () => {
     const spy = jest.spyOn(textureBackground, 'TextureBackground');
     const focusNow = () =>
       (spy.mock.calls.at(-1)![0] as { focus?: { value: { x: number; y: number } } }).focus!.value;
-    const view = await render(stage(plainSource(LONG)));
+    const room: BeatSharedValues = { ...gridValues, energy: sv(0.7), low: sv(0.7), silence: sv(0) };
+    const view = await render(stage(plainSource(LONG), { beatValues: room }));
     await flushUI();
     const b = sheetOf(LONG).body.bounds;
     const expected = { x: (b.x + b.width / 2) / 390, y: (b.y + b.height / 2) / 844 };
-    expect(focusNow().x).toBeCloseTo(expected.x, 6);
-    expect(focusNow().y).toBeCloseTo(expected.y, 6);
+    const expectOnBody = () => {
+      expect(focusNow().x).toBeCloseTo(expected.x, 6);
+      expect(focusNow().y).toBeCloseTo(expected.y, 6);
+    };
+    expectOnBody();
 
+    // The body sways with the sound; the lamp does not follow it.
+    await pass(1_000);
+    expect(Math.max(...shifts(view))).toBeGreaterThan(0);
+    expectOnBody();
+
+    // Then a long while in a silent room.
+    room.silence.value = 1;
     await passTo(BODY_START + 16_200);
     expect(view.getByTestId('plain-body')).toBeTruthy();
-    expect(focusNow().x).toBeCloseTo(expected.x, 6);
-    expect(focusNow().y).toBeCloseTo(expected.y, 6);
-  }, 30_000);
+    expectOnBody();
+  }, SHEET_TIMEOUT_MS);
 
   test('the recognition drop: the clock scatters on the head and only the heading’s title drops; the body stays out of it', async () => {
     const spy = jest.spyOn(motion, 'glyphTransform');
@@ -2081,13 +2164,13 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     expect(bodyOpacity(view)).toBe(0);
     await passTo(BODY_START + PLAIN_BODY_FADE_MS + 500);
     expect(bodyOpacity(view)).toBe(1);
-  });
+  }, SHEET_TIMEOUT_MS);
 
   test('sheet → nameplate (the same song re-resolved): the title exits, the nameplate title rises, the body fades out, no drop', async () => {
     const view = await render(stage(plainSource(SHORT, null)));
     await flushUI();
     // Well into the sheet: its body is fully up.
-    await passTo(START + 10_000);
+    await jump(view, plainSource(SHORT, null), 10_000);
     expect(bodyOpacity(view)).toBe(1);
     const spy = jest.spyOn(motion, 'glyphTransform');
     await view.rerender(stage(nameplateSource));
@@ -2137,7 +2220,7 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     await passTo(sheetAt + PLAIN_BODY_DELAY_MS + PLAIN_BODY_FADE_MS + 500);
     expect(bodyOpacity(view)).toBe(1);
     expect(view.queryAllByTestId(/^exit-glyph-/)).toHaveLength(0);
-  });
+  }, SHEET_TIMEOUT_MS);
 
   test('sheet (dropped) → idle in a quiet room → the same sheet: the clock comes and goes, the title rises, the drop is not replayed', async () => {
     const view = await render(stage(idleWith(null)));
@@ -2176,7 +2259,7 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     expect(bodyOpacity(view)).toBe(0);
     await passTo(sheetBackAt + PLAIN_BODY_DELAY_MS + PLAIN_BODY_FADE_MS + 500);
     expect(bodyOpacity(view)).toBe(1);
-  }, 30_000);
+  }, SHEET_TIMEOUT_MS);
 
   test('synced line → (one idle render) → another song’s sheet: the line exits, the title drops, no half-risen clock scatters', async () => {
     const view = await render(stage(syncedA(null, START)));
@@ -2197,7 +2280,7 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
   test('sheet (a long text) → (one idle render) → another song’s synced line: the title exits, the whole body fades out, the line drops', async () => {
     const view = await render(stage(plainSource(LONG, null)));
     await flushUI();
-    await passTo(START + 10_000);
+    await jump(view, plainSource(LONG, null), 10_000);
     expect(bodyOpacity(view)).toBe(1);
     await view.rerender(stage(idleWith(songA)));
     await flushUI();
@@ -2214,7 +2297,7 @@ describe('a recognised song with plain lyrics only: the lyric sheet, the whole t
     const line = inputsOf(spy).filter((i) => !i.exiting);
     expect(line.length).toBeGreaterThan(0);
     for (const i of line) expect(i.entrance).toBe('drop');
-  });
+  }, SHEET_TIMEOUT_MS);
 
   test('under reduced motion the body is simply shown, and simply gone when the sheet leaves', async () => {
     const view = await render(stage(plainSource(), { reducedMotion: true }));
@@ -2741,12 +2824,138 @@ describe('the stage’s visualizer (design spec §9.1, build 15a)', () => {
     expect(view.getAllByTestId(/^idle-band-rule-/)).toHaveLength(METER_RULE_COUNT);
     // The clock swaps the pattern at once (no crossfade) …
     expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
-    expect(life.unmounts).toBe(1);
-    // … and the song's comes straight back with the next line.
+    // … and lays the song's own under its row (2027-01-02), the second mount.
+    expect(view.getByTestId('under-pattern-idle-band-rule-ripple')).toBeTruthy();
+    expect(life).toEqual({ mounts: 2, unmounts: 1 });
+    // The song's comes straight back with the next line.
     await view.rerender(at(withPattern(synced(texts, 0), 'ripple')));
     expect(view.getByTestId('pattern-line-band-rule-ripple')).toBeTruthy();
+    expect(view.queryAllByTestId(/^under-/)).toHaveLength(0);
     expect(view.queryAllByTestId(/^leaving-/)).toHaveLength(0);
-    expect(life.mounts).toBe(2);
+    expect(life).toEqual({ mounts: 3, unmounts: 2 });
+  });
+
+  describe('a back pattern under the row, on the stages that had none (2027-01-02)', () => {
+    const under = (view: { queryAllByTestId: (id: RegExp) => unknown[] }) =>
+      (view.queryAllByTestId(/^under-pattern-/) as Node[]).map((n) => n.props.testID as string);
+    const opacityOf = (view: { getByTestId: (id: string) => unknown }, id: string) =>
+      (view.getByTestId(id) as Node).props.opacity.value as number;
+
+    test('with sound, every stage has something behind the type before the song’s pattern is chosen', async () => {
+      const stages: [LyricStageProps['source'], string][] = [
+        [{ kind: 'idle', direction: null, track: null }, 'under-pattern-idle-band-rule-ripple'],
+        [nameplate(null), 'under-pattern-band-rule-ripple'],
+        [sheet(null), 'under-pattern-band-rule-ripple'],
+        [withPattern(synced(TEXTS, 0), null), 'under-pattern-line-band-rule-ripple'],
+      ];
+      for (const [source, id] of stages) {
+        const view = await render(at(source));
+        expect(under(view)).toEqual([id]);
+        expect(opacityOf(view, id)).toBeGreaterThan(0.2);
+        await view.unmount();
+      }
+    });
+
+    test('the sheet lays the song’s back pattern under its row, fainter than any other stage', async () => {
+      const view = await render(at(sheet('snow')));
+      expect(under(view)).toEqual(['under-pattern-band-rule-snow']);
+      expect(opacityOf(view, 'under-pattern-band-rule-snow')).toBeCloseTo(0.35, 9);
+      expect(view.getByTestId('pattern-band-rule-bars-bold').props.opacity.value).toBeCloseTo(0.7, 9);
+    });
+
+    test('in a silent room it is not seen, and under reduced motion or 控えめ it is not drawn', async () => {
+      const idle: LyricStageProps['source'] = { kind: 'idle', direction: null, track: null };
+      beatValues.silence.value = 1;
+      try {
+        const quiet = await render(at(idle));
+        expect(opacityOf(quiet, 'under-pattern-idle-band-rule-ripple')).toBe(0);
+        await quiet.unmount();
+      } finally {
+        beatValues.silence.value = 0;
+      }
+      const still = await render(
+        inProvider(<LyricStage beatValues={beatValues} source={idle} beat={beat} nowMonotonicMs={10_000} reducedMotion />),
+      );
+      expect(under(still)).toEqual([]);
+      await still.unmount();
+      const subtle = await render(atIntensity(idle, 'subtle'));
+      expect(under(subtle)).toEqual([]);
+    });
+
+    test('it goes out with `bars` when the song’s pattern comes, unless that is the same one', async () => {
+      const view = await render(at(nameplate(null)));
+      await view.rerender(at(nameplate('wave')));
+      expect(under(view)).toEqual(['under-pattern-band-rule-ripple']);
+      await act(async () => {
+        jest.advanceTimersByTime(1300);
+      });
+      expect(under(view)).toEqual([]);
+      await view.unmount();
+
+      const same = await render(at(nameplate(null)));
+      await same.rerender(at(nameplate('ripple')));
+      expect(under(same)).toEqual([]);
+      expect(same.getByTestId('pattern-band-rule-ripple')).toBeTruthy();
+    });
+
+    test('the stage reports the chosen background it lays there, not the stand-in', async () => {
+      const onPatternShown = jest.fn();
+      const shown = (source: LyricStageProps['source'], fixedPattern: LyricStageProps['fixedPattern']) =>
+        inProvider(
+          <LyricStage
+            beatValues={beatValues}
+            source={source}
+            beat={beat}
+            fixedPattern={fixedPattern}
+            nowMonotonicMs={10_000}
+            onPatternShown={onPatternShown}
+          />,
+        );
+      const idle: LyricStageProps['source'] = { kind: 'idle', direction: null, track: null };
+      const view = await render(shown(idle, null));
+      expect(onPatternShown).toHaveBeenLastCalledWith('bars');
+      await view.rerender(shown(idle, 'snow'));
+      expect(onPatternShown).toHaveBeenLastCalledWith('snow');
+      await view.rerender(shown(idle, 'wave'));
+      expect(onPatternShown).toHaveBeenLastCalledWith('bars');
+      expect(under(view)).toEqual([]);
+    });
+  });
+
+  test('the title, the sheet’s body and a chosen line sway, each in its own kind; nothing does under reduced motion (2027-01-02)', async () => {
+    const spy = jest.spyOn(glyphSway, 'swayGlyph');
+    const kinds = () => [...new Set(spy.mock.calls.map(([kind]) => kind))];
+    const plain: SongDirection = {
+      ...direction,
+      lines: direction.lines.map((line) => ({
+        ...line,
+        entrance: 'rise' as const,
+        hold: 'still' as const,
+        exit: 'auto' as const,
+        ornament: 'none' as const,
+      })),
+    };
+    const stages: [LyricStageProps['source'], string[]][] = [
+      [nameplate('ripple'), ['plate']],
+      // The sheet's heading stands still; only the body sways.
+      [sheet('ripple'), ['sheet']],
+      // The first line that can sway does; 「夜の底で」 is no kime line.
+      [withPattern(synced(TEXTS, 0, plain), 'ripple'), ['soft']],
+      [{ kind: 'idle', direction: null, track: null }, []],
+    ];
+    for (const [source, expected] of stages) {
+      spy.mockClear();
+      const view = await render(at(source));
+      expect(kinds()).toEqual(expected);
+      await view.unmount();
+
+      spy.mockClear();
+      const still = await render(
+        inProvider(<LyricStage beatValues={beatValues} source={source} beat={beat} nowMonotonicMs={10_000} reducedMotion />),
+      );
+      expect(kinds()).toEqual([]);
+      await still.unmount();
+    }
   });
 
   test('a new song mounts a new visualizer (its state starts over)', async () => {

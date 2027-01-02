@@ -15,6 +15,9 @@ import { DEFAULT_PALETTE } from '../direction/types';
 import type { LineDirection, SongDirection } from '../direction/types';
 import { RECOGNITION_COPY, unsyncedNote } from '../recognition/recognitionCopy';
 import type { LyricLine, UnsyncedKind } from '../recognition/types';
+import { canSway, swayLines } from '../direction/swayLines';
+import type { LineSway } from '../direction/swayLines';
+import { DEFAULT_INTENSITY } from '../settings/intensity';
 import type { Intensity } from '../settings/intensity';
 import type { ScheduledLine } from '../sync/lineScheduler';
 import { IDLE_FOCUS } from '../textures/surfaceModel';
@@ -34,6 +37,7 @@ import { fitGuard, lineDisplayMs } from './fitGuard';
 import { GlowLayer } from './GlowLayer';
 import { GlyphLayer } from './GlyphLayer';
 import type { GlyphBody } from './GlyphLayer';
+import type { SwayKind } from './glyphSway';
 import { captionText, CLOCK_TEXT_FACE, CLOCK_TIME_FACE, composeClock, idleFaces } from './idleComposition';
 import type { IdleComposition, IdleTrack } from './idleComposition';
 import { layoutLine, printArea, SIZE_RATIO } from './layout';
@@ -85,6 +89,8 @@ import {
 import type { PlainRun, PlainSheet } from './plainSheet';
 import { accentBody, contextInk, inkBody, surgeAccent, surgeInk } from './surgeColors';
 import type { BeatSharedValues } from './useBeatSharedValues';
+import { useSwayField, useSwayFrames } from './useTypeSway';
+import type { TypeSway } from './useTypeSway';
 
 export type StageSource =
   | {
@@ -146,7 +152,7 @@ export type StageSource =
       text: string;
       /** As for `synced`; on the sheet only its heading's title takes the drop. */
       dropAtMs?: number | null;
-      /** As for `synced`, though the sheet always shows `bars-bold` (design spec §9.1). */
+      /** As for `synced`, though the sheet keeps `bars-bold` at its foot and lays a back pattern under it (design spec §9.1). */
       pattern?: VisualizerKey | null;
     }
   | { kind: 'idle'; direction: SongDirection | null; track: IdleTrack };
@@ -412,6 +418,10 @@ function captionGlyphs(caption: NonNullable<IdleComposition['caption']>, measure
   return glyphs;
 }
 
+function centreOf(b: { x: number; y: number; width: number; height: number }): { x: number; y: number } {
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
 interface LineScene {
   /** Identifies the line on stage across renders: `line:<index>` for a lyric line, `title:<song>` for a nameplate. */
   key: string;
@@ -439,6 +449,9 @@ interface ShownBody {
   startMs: number;
   font: FontKey;
   sizePx: number;
+  vertical: boolean;
+  /** The block's centre, where its sway starts. */
+  centre: { x: number; y: number };
 }
 
 /**
@@ -761,6 +774,50 @@ export function LyricStage({
     [lineScene, isDropLine],
   );
 
+  // The sway (glyphSway.ts, 2027-01-02): one field for the whole stage, and
+  // how the block on stage answers it. The nameplate's title always sways a
+  // little; a synced line does when it is one of the chosen ones
+  // (direction/swayLines.ts) and the parts it really wears here (after the fit
+  // check) leave its glyphs free. A lyric line's choice and strength are
+  // latched with the line, so the setting changed halfway waits for the next
+  // one instead of making this one jump. Nothing sways under reduced motion.
+  const strength = intensity ?? DEFAULT_INTENSITY;
+  const swayField = useSwayField();
+  const lineSways = useMemo(
+    () =>
+      lines === null || songDirection === null
+        ? null
+        : swayLines(lines.map((l) => l.text), songDirection.lines, strength, songDirection.repeatMode),
+    [lines, songDirection, strength],
+  );
+  const lineSwayRef = useRef<{ lines: readonly LyricLine[] | null; index: number; sway: LineSway; strength: Intensity }>({
+    lines: null,
+    index: Number.NaN,
+    sway: 'none',
+    strength,
+  });
+  if (lineSwayRef.current.index !== lineIndex || lineSwayRef.current.lines !== lines) {
+    lineSwayRef.current = { lines, index: lineIndex, sway: lineSways?.[lineIndex] ?? 'none', strength };
+  }
+  const chosenSway = lineSwayRef.current.sway;
+  const isPlate = nameplate !== null;
+  const swayStrength = isPlate || sheet !== null ? strength : lineSwayRef.current.strength;
+  const swayKind: SwayKind | null =
+    scene === null || reducedMotion || sheet !== null
+      ? null
+      : isPlate
+        ? 'plate'
+        : chosenSway !== 'none' && canSway(scene.direction)
+          ? chosenSway
+          : null;
+  const sceneSway = useMemo<TypeSway | null>(
+    () =>
+      scene === null || swayKind === null
+        ? null
+        : { field: swayField, kind: swayKind, intensity: swayStrength, centre: centreOf(scene.layout.bounds) },
+    [scene, swayField, swayKind, swayStrength],
+  );
+
   // The drop's bounded stage presence: the scattering idle glyphs and the
   // caption's trace are removed by timers once they have run.
   const [dropPlay, setDropPlay] = useState<DropPlay | null>(null);
@@ -825,14 +882,21 @@ export function LyricStage({
     furinDeg: number;
     notanAtExitMs: number;
     ruleAtExit?: number;
+    /** It goes on swaying as it leaves, instead of snapping to its place. */
+    sway: TypeSway | null;
   } | null>(null);
-  const lastSceneRef = useRef<{ scene: LineScene; anchorMs: number; underGrowStartMs: number | null } | null>(null);
+  const lastSceneRef = useRef<{
+    scene: LineScene;
+    anchorMs: number;
+    underGrowStartMs: number | null;
+    sway: TypeSway | null;
+  } | null>(null);
   // When the furin hold of the scene in `lastSceneRef` began (written by an
   // effect further down, after this one has read it for the leaving line).
   const lastFurinRef = useRef<{ key: string; startMs: number } | null>(null);
   useEffect(() => {
     const last = lastSceneRef.current;
-    lastSceneRef.current = scene === null ? null : { scene, anchorMs: lineAnchorMs, underGrowStartMs };
+    lastSceneRef.current = scene === null ? null : { scene, anchorMs: lineAnchorMs, underGrowStartMs, sway: sceneSway };
     if (last === null) return;
     const prev = last.scene;
     if (scene?.key === prev.key) return;
@@ -861,8 +925,16 @@ export function LyricStage({
         : startedAtMs >= last.underGrowStartMs
           ? underGrowScale(startedAtMs - last.underGrowStartMs)
           : undefined;
-    setExiting({ scene: prev, startedAtMs, durationMs: duration, furinDeg, notanAtExitMs: elapsed, ruleAtExit });
-  }, [scene, lineAnchorMs, underGrowStartMs, beatValues, scheduled, reducedMotion]);
+    setExiting({
+      scene: prev,
+      startedAtMs,
+      durationMs: duration,
+      furinDeg,
+      notanAtExitMs: elapsed,
+      ruleAtExit,
+      sway: last.sway,
+    });
+  }, [scene, sceneSway, lineAnchorMs, underGrowStartMs, beatValues, scheduled, reducedMotion]);
   useEffect(() => {
     if (exiting === null) return undefined;
     const id = setTimeout(
@@ -874,10 +946,10 @@ export function LyricStage({
 
   // The lyric sheet's body (design spec §7, 2026-11-11): the whole text at
   // once, fading in from PLAIN_BODY_DELAY_MS after the sheet came on (wall
-  // clock) and then staying as it is. Nothing switches it on a timer, and
-  // nothing the music does reaches it (not the beat, the bands, the surge,
-  // nor the drop's head). The fade is derived on the UI thread from the stage
-  // clock; React does not re-render for the body after it is laid out.
+  // clock) and then staying as it is. Nothing switches it on a timer. The
+  // music only sways it a pixel or two (2027-01-02); the surge, the song's
+  // position and the drop's head do not reach it. Both are derived on the UI
+  // thread; React does not re-render for the body after it is laid out.
   const bodyStartMs = sheet !== null && plateKey !== null ? plateStartedAtRef.current + PLAIN_BODY_DELAY_MS : null;
   const shownBody = useMemo<ShownBody | null>(
     () =>
@@ -889,9 +961,16 @@ export function LyricStage({
             startMs: bodyStartMs,
             font: sheet.body.font,
             sizePx: sheet.body.sizePx,
+            vertical: sheet.body.orientation === 'vertical',
+            centre: centreOf(sheet.body.bounds),
           },
     [bodyStartMs, plateKey, sheet],
   );
+  const bodySwayOf = (shown: ShownBody | null): TypeSway | null =>
+    shown === null || reducedMotion
+      ? null
+      : { field: swayField, kind: 'sheet', intensity: strength, centre: shown.centre };
+  const bodySway = useMemo(() => bodySwayOf(shownBody), [reducedMotion, shownBody, strength, swayField]);
   const bodyTiming = useMemo<PlainBodyProps['timing'] | null>(
     () => (shownBody === null ? null : { kind: 'shown', startMs: shownBody.startMs }),
     [shownBody],
@@ -903,6 +982,15 @@ export function LyricStage({
     body: ShownBody;
     timing: Extract<PlainBodyProps['timing'], { kind: 'leaving' }>;
   } | null>(null);
+  const leavingSway = useMemo(
+    () => bodySwayOf(leavingBody?.body ?? null),
+    [leavingBody, reducedMotion, strength, swayField],
+  );
+  // The field moves only while something on stage, or leaving it, sways.
+  const anySways =
+    !reducedMotion &&
+    (sceneSway !== null || bodySway !== null || leavingSway !== null || (exiting !== null && exiting.sway !== null));
+  useSwayFrames(swayField, beatValues, strength, anySways);
   const lastBodyRef = useRef<ShownBody | null>(null);
   useEffect(() => {
     const prev = lastBodyRef.current;
@@ -1124,7 +1212,8 @@ export function LyricStage({
   // The stage's one visualizer (design spec §9.1, build 15): the clock's
   // `bars`, the nameplate's and the synced line's song pattern, the sheet's
   // `bars-bold`; a foot pattern in the band at the foot of the print area, a
-  // back pattern behind the type. It is drawn first in the type canvas (above
+  // back pattern behind the type (on every stage while there is sound, as the
+  // pattern itself or as its underlay: visualizer/underlay.ts). It is drawn first in the type canvas (above
   // the texture, below every glyph). It belongs to the song, not to the stage
   // kind (§9.5 step 1): keyed by the track, so the clock of an interlude or a
   // quiet spell swaps its pattern at most, and its state goes on.
@@ -1392,6 +1481,7 @@ export function LyricStage({
       notanAtExitMs={exiting.notanAtExitMs}
       dotCenters={dotCenters}
       seed={exiting.scene.index + 1}
+      sway={exiting.sway}
       testIDPrefix="exit-glyph"
     />
   ) : null;
@@ -1611,6 +1701,7 @@ export function LyricStage({
                   beat={beatValues}
                   seed={scene.index + 1}
                   feel={feel}
+                  sway={sceneSway}
                 />
               ) : null}
               {/* The grounding shadow (spec §3c.2): one offscreen layer for the
@@ -1636,6 +1727,7 @@ export function LyricStage({
                   accent={scene.direction.accent}
                   heavy={lineHeavy}
                   seed={scene.index + 1}
+                  sway={sceneSway}
                 />
               </Group>
                 </>,
@@ -1710,6 +1802,8 @@ export function LyricStage({
           {leavingBody !== null ? (
             <PlainBody
               runs={leavingBody.body.runs}
+              vertical={leavingBody.body.vertical}
+              sway={leavingSway}
               font={fonts(leavingBody.body.font, 'regular', leavingBody.body.sizePx)}
               color={palette.ink}
               time={time}
@@ -1722,13 +1816,15 @@ export function LyricStage({
             <>
               {/* The lyric sheet (plainSheet.ts), beside its heading's title
                   that the block above draws as the line on stage: the whole
-                  body at once in the palette's own ink (flat, no shadow, no
-                  motion, never highlighted, never turned), the artist small
+                  body at once in the palette's own ink (flat, no shadow, a
+                  faint sway, never highlighted, never turned), the artist small
                   and flat, the accent rule under the heading, the note on the
                   caption row (its `bars-bold` is drawn first, above). */}
               {shownBody !== null && bodyTiming !== null ? (
                 <PlainBody
                   runs={shownBody.runs}
+                  vertical={shownBody.vertical}
+                  sway={bodySway}
                   font={fonts(shownBody.font, 'regular', shownBody.sizePx)}
                   color={palette.ink}
                   time={time}

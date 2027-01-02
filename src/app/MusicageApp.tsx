@@ -40,7 +40,7 @@ import { LyricStage } from '../typesetting/LyricStage';
 import type { StageSource } from '../typesetting/LyricStage';
 import { fixedPatternOf } from '../visualizer/patternChoice';
 import type { PatternChoice } from '../visualizer/patternChoice';
-import { VISUALIZER_PLACE } from '../visualizer/patterns';
+import { DEFAULT_PATTERN, SHEET_PATTERN, VISUALIZER_PLACE } from '../visualizer/patterns';
 import type { VisualizerKey } from '../visualizer/patterns';
 import { useLyricOffset } from './useLyricOffset';
 import { useStageSource } from './useStageSource';
@@ -63,14 +63,14 @@ const NO_FONTS: ChromeFonts = {};
 /** The fixture among the songs the preview mode chooses for. */
 const FIXTURE_SONG_KEY = 'fixture';
 
-const OWN_BACKGROUND_COPY = '時計と歌詞カードの画面では、背景は変わりません。';
+const OWN_FOOT_COPY = '時計と歌詞カードの画面では、この背景は出ません。';
 /** `subtle` draws no back pattern (design spec §9.1). */
 const SUBTLE_BACKGROUND_COPY = '演出の強さが「控えめ」の間、この背景は出ません。';
 
 /**
- * Whether the stage draws the song's pattern (design spec §9.1). The clock and
- * the lyric sheet have their own, so a background picked there changes nothing
- * in view, and the strip says why.
+ * Whether the song's pattern is the stage's own (design spec §9.1). The clock
+ * and the lyric sheet keep their own row at the foot: a back pattern picked
+ * there lies under it (2027-01-02), a foot pattern picked there does not show.
  */
 function showsSongPattern(source: StageSource): boolean {
   switch (source.kind) {
@@ -83,11 +83,16 @@ function showsSongPattern(source: StageSource): boolean {
   }
 }
 
+/** The row the clock or the lyric sheet keeps at the foot. */
+function ownFoot(source: StageSource): VisualizerKey {
+  return source.kind === 'plain' ? SHEET_PATTERN : DEFAULT_PATTERN;
+}
+
 /** Why the background the owner fixed is not in view, or null while it is (or none is fixed). */
 function backgroundNote(source: StageSource, fixed: VisualizerKey | null, intensity: Intensity): string | null {
   if (fixed === null) return null;
-  if (!showsSongPattern(source)) return OWN_BACKGROUND_COPY;
-  return intensity === 'subtle' && VISUALIZER_PLACE[fixed] === 'back' ? SUBTLE_BACKGROUND_COPY : null;
+  if (VISUALIZER_PLACE[fixed] === 'back') return intensity === 'subtle' ? SUBTLE_BACKGROUND_COPY : null;
+  return showsSongPattern(source) || fixed === ownFoot(source) ? null : OWN_FOOT_COPY;
 }
 
 type StatusMark = 'hollow' | 'filled' | 'ringed';

@@ -7,7 +7,7 @@
 // Which pattern a stage shows (§9.1 "舞台ごとの出し方", decided 2026-11-16):
 // - the clock: always `bars`, the quiet default;
 // - the nameplate: the song's pattern;
-// - the lyric sheet: always `bars-bold` (no back pattern behind the body);
+// - the lyric sheet: always `bars-bold`;
 // - the synced stage: the song's pattern; a back pattern at 0.6 × its opacity
 //   and never within LINE_CLEARANCE_PX of the line on stage;
 // - the synced song's interlude or blank line (§9.4 decision 5, 2026-12-03):
@@ -18,6 +18,11 @@
 // Until a song's pattern is chosen (selectPattern.ts) it is `bars`. A pattern
 // without a renderer yet (build 15b fills them in, see registry.tsx) is drawn
 // as `bars`.
+//
+// Since 2027-01-02 a stage whose pattern here is a foot one because the clock
+// or the sheet asks for it, or because the song's is not chosen yet, also has
+// a back pattern under it (underlay.ts). What is said here is the stage's own
+// pattern, which that one never replaces.
 //
 // The nameplate (design spec §9.6, 2026-12-05) differs in two ways: its
 // pattern is drawn at the `plate` presence (discipline.ts: darker, thicker, a

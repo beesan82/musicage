@@ -11,9 +11,11 @@ import { fitRow, NAMEPLATE_RULE_HEIGHT, NAMEPLATE_RULE_WIDTH, rowGlyphs, rowWidt
 // LRCLIB has only as plain text, without times. The stage does not know which
 // line is being sung, so it does not pretend to: the whole text is set as one
 // printed sheet, like the lyric card in a record sleeve, and all of it stays
-// on view. Nothing in the body changes with time once it is in (no pages, no
-// turning, no scrolling), nothing in it is ever highlighted, and nothing in
-// the music (beat, bar, energy, bands, surge, song position) reaches it.
+// on view. What is set here does not change with time once it is in (no pages,
+// no turning, no scrolling) and nothing in it is ever highlighted. The music
+// reaches the body in one way only (2027-01-02): it sways by a pixel or two
+// (glyphSway.ts, drawn by PlainBody.tsx), which says nothing of where the song
+// is.
 //
 // Vertical bands inside the print area, top to bottom:
 //   the heading: the title (primary face, s, one row), TITLE_ARTIST_GAP,
