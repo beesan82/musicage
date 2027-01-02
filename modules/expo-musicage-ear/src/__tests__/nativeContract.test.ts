@@ -47,6 +47,40 @@ test('the audio session is released on every stop, including a setup that failed
   expect(stop).toContain('deactivateAudioSession()');
   expect(stop).not.toMatch(/guard let engine = engine else \{ return \}/);
 });
+describe('the transcript (design spec §13), as text only: nothing here compiles or runs the Swift', () => {
+  const src = ios('ExpoMusicageEarModule.swift');
+  const section = (from: string, to: string) => {
+    expect(src).toContain(from);
+    return src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+  };
+  const begin = section('private func beginTranscript', 'private func transcriptDidUpdate');
+
+  test('it is written on the device or not at all', () => {
+    expect(begin).toMatch(/recognizer\.supportsOnDeviceRecognition[\s\S]*else \{ return \}/);
+    expect(begin.indexOf('supportsOnDeviceRecognition')).toBeLessThan(begin.indexOf('recognitionTask('));
+    expect(src.match(/requiresOnDeviceRecognition = true/g)).toHaveLength(1);
+    expect(src).not.toContain('requiresOnDeviceRecognition = false');
+  });
+  test('the event carries the text alone, cut to its end', () => {
+    expect(src.match(/sendEvent\("onTranscript"/g)).toHaveLength(1);
+    expect(src).toContain('sendEvent("onTranscript", ["text": String(text.suffix(transcriptMaxCharacters))])');
+  });
+  test('it starts on request only, and ends with the listening', () => {
+    expect(src.match(/self\.startTranscript\(\)/g)).toHaveLength(1);
+    expect(section('AsyncFunction("startTranscript")', 'runOnQueue')).toContain('self.startTranscript()');
+    const listen = section('private func stopListening()', '// MARK: - Audio session');
+    expect(listen).toContain('stopTranscript()');
+  });
+  test('where it cannot run it stays silent: no error event, no prompt outside startTranscript', () => {
+    const transcript = section('// MARK: - Transcript', '// MARK: - Interruptions');
+    expect(transcript).not.toContain('onEarError');
+    expect(src.match(/SFSpeechRecognizer\.requestAuthorization/g)).toHaveLength(1);
+    expect(transcript).toContain('SFSpeechRecognizer.requestAuthorization');
+  });
+  test('the pod links Speech', () => {
+    expect(ios('ExpoMusicageEar.podspec')).toMatch(/s\.frameworks\s*=.*'Speech'/);
+  });
+});
 test('the module config targets apple only and names the module class', () => {
   const config = JSON.parse(readFileSync(`${MODULE_ROOT}/expo-module.config.json`, 'utf8'));
   expect(config).toEqual({ platforms: ['apple'], apple: { modules: ['ExpoMusicageEarModule'] } });

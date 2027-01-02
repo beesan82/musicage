@@ -150,6 +150,7 @@ const createRecognition = (
   report,
   manualSyncs,
   recognize: jest.fn(),
+  adopt: jest.fn(),
   cancel: jest.fn(),
 }) satisfies EarRecognitionController;
 
@@ -1089,6 +1090,107 @@ describe('MusicageApp', () => {
       await emit(1_000, 0);
       expect(screen.getByText('LISTENING')).toBeTruthy();
       expect(screen.queryByText(RECOGNITION_COPY.retrying)).toBeNull();
+    });
+
+    describe('a guess at a song not found (design spec §13)', () => {
+      const guess = { title: '架空の灯台', artist: '架空の楽団' };
+      const reply = {
+        candidate: { ...guess, confidence: 0.8, reason: '聞き取れた「灯台」と「錨」の語から、港の歌と判断した。' },
+      };
+
+      /** Two matches have found nothing while some words were heard. */
+      const renderMissed = async (stored: object = {}) => {
+        let transcribe: (t: { text: string }) => void = () => undefined;
+        const recognizer = {
+          startTranscript: jest.fn().mockResolvedValue(undefined),
+          stopTranscript: jest.fn().mockResolvedValue(undefined),
+          addTranscriptListener: jest.fn((l: typeof transcribe) => {
+            transcribe = l;
+            return { remove: () => undefined };
+          }),
+        };
+        const emitter = createEarEmitter();
+        const ear: Ear = { ...createEar({ emitter }), recognizer: recognizer as unknown as Ear['recognizer'] };
+        const settings = createSettings();
+        Object.assign(settings.settings, { previewMaster: true, museMode: true }, stored);
+        const send = jest.fn(async (_text: string) => ({ ok: true, text: JSON.stringify(reply) }) as const);
+        const museLink = createMuseLink({
+          available: true,
+          status: { pairing: 'paired', advertisedName: null, nodeId: 'fake-node', hasToken: true, error: null },
+          send,
+        });
+        const recognition = createRecognition();
+        const show = (state: Partial<RecognitionViewState>) =>
+          mockApp({ ear, settings, museLink, recognition: { ...recognition, state: { ...IDLE_STATE, ...state } } });
+        show({});
+        const screen = await renderApp();
+        for (let t = 0; t < 300; t += 20) {
+          clockMs += 20;
+          await act(async () => emitter.emit(frame(t, 0.3)));
+        }
+        const rerender = async (state: Partial<RecognitionViewState>) => {
+          show(state);
+          await screen.rerender(app());
+        };
+        for (let i = 0; i < 2; i += 1) {
+          await rerender({ phase: 'listening' });
+          await rerender({ message: RECOGNITION_COPY.match_timeout, retryable: true });
+        }
+        await act(async () => transcribe({ text: '架空の港に灯がともる' }));
+        return { screen, recognition, recognizer, send, rerender };
+      };
+
+      it('stands on the stage without the controls, and a tap takes it', async () => {
+        const { screen, recognition, send } = await renderMissed();
+        await waitFor(() => expect(screen.getByText('これ？ 架空の灯台／架空の楽団')).toBeTruthy(), { timeout: 3_000 });
+        expect(screen.queryByTestId('controls-stack')).toBeNull();
+        expect(screen.getByText('RETRYING')).toBeTruthy();
+        // The stage underneath is the one that answers the sound without a song.
+        expect(lastStageProps().source.kind).toBe('idle');
+        expect(send).toHaveBeenCalledTimes(1);
+        // Nothing is confirmed by itself.
+        expect(recognition.adopt).not.toHaveBeenCalled();
+        await fireEvent.press(screen.getByTestId('guess-confirm'));
+        expect(recognition.adopt).toHaveBeenCalledWith(expect.objectContaining(guess));
+      });
+
+      it('the cross turns it down without stopping the search', async () => {
+        const { screen, recognition } = await renderMissed();
+        await waitFor(() => expect(screen.getByTestId('guess-bar')).toBeTruthy(), { timeout: 3_000 });
+        await fireEvent.press(screen.getByTestId('guess-reject'));
+        expect(screen.queryByTestId('guess-bar')).toBeNull();
+        expect(screen.getByText('RETRYING')).toBeTruthy();
+        expect(recognition.adopt).not.toHaveBeenCalled();
+        expect(recognition.cancel).not.toHaveBeenCalled();
+      });
+
+      it('goes as soon as ShazamKit has an answer', async () => {
+        const { screen, rerender } = await renderMissed();
+        await waitFor(() => expect(screen.getByTestId('guess-bar')).toBeTruthy(), { timeout: 3_000 });
+        await rerender({ phase: 'listening' });
+        expect(screen.getByTestId('guess-bar')).toBeTruthy();
+        await rerender({ phase: 'resolving_lyrics' });
+        expect(screen.queryByTestId('guess-bar')).toBeNull();
+      });
+
+      it.each([
+        ['the preview mode off', { previewMaster: false }],
+        ['the Muse connection off', { museMode: false }],
+        ['automatic recognition off', { autoRecognize: false }],
+      ])('%s: nothing is written down, asked or shown', async (_name, stored) => {
+        const { screen, recognizer, send } = await renderMissed(stored);
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 1_500)));
+        expect(recognizer.startTranscript).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('guess-bar')).toBeNull();
+      });
+
+      it('taken, its lyrics are the sheet that follows nothing, and the note says why', async () => {
+        const result: LyricResult = { kind: 'plain', track, text: '夜の底で', unplaced: true };
+        mockApp({ recognition: createRecognition({ ...IDLE_STATE, result }) });
+        const screen = await renderApp();
+        await waitFor(() => expect(screen.getByTestId('plain-note').props.text).toBe(RECOGNITION_COPY.lyrics_unplaced));
+      });
     });
 
     describe('the preview mode (design spec §11)', () => {

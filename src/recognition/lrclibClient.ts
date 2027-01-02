@@ -153,6 +153,11 @@ export function normalizeName(name: string): string {
   return (unbracketed.trim() === '' ? folded : unbracketed).replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
+/** One song by its names, however they are spelled (normalizeName); a name of symbols only stands as it is. */
+export function nameKey({ title, artist }: Pick<Track, 'title' | 'artist'>): string {
+  return [title, artist].map((name) => normalizeName(name) || name.trim()).join('/');
+}
+
 /** Whether the hit's normalised title and artist both equal the track's; a blank title equals nothing. */
 function hasSameNames(track: Track, candidate: LrclibSearchCandidate): boolean {
   const title = normalizeName(track.title);
@@ -208,11 +213,13 @@ export function japaneseRatio(record: LrclibLyricsRecord): number {
  * Ties go to the hit with synced lyrics, then plain text, then an
  * instrumental mark; then to the one with the higher japaneseRatio (LRCLIB
  * often holds a romaji transcription next to the original); then search order.
- * Hits with no lyrics and no instrumental mark never count.
+ * Hits with no lyrics and no instrumental mark never count. `namesFit` is the
+ * names' rule without a length, for a search whose hits were held to another one.
  */
 export function pickSearchCandidate(
   track: Track,
   candidates: readonly LrclibSearchCandidate[],
+  namesFit: (track: Track, candidate: LrclibSearchCandidate) => boolean = hasSameNames,
 ): LrclibLyricsRecord | null {
   const usable = candidates
     .map((candidate, order) => ({
@@ -237,7 +244,7 @@ export function pickSearchCandidate(
   }
 
   const named = usable
-    .filter((c) => hasSameNames(track, c.candidate))
+    .filter((c) => namesFit(track, c.candidate))
     .sort((a, b) => b.rank - a.rank || b.japanese - a.japanese || a.order - b.order);
   return named[0]?.candidate.record ?? null;
 }
@@ -328,6 +335,30 @@ function isFiledUnder(track: Track, candidate: LrclibSearchCandidate): boolean {
   const titleFits =
     filedTitle === title || (filedTitle.includes(title) && filedTitle.replace(title, '').includes(artist));
   return titleFits && (filedArtist.includes(artist) || artist.includes(filedArtist));
+}
+
+/**
+ * For a track the exact lookup has no record of: the title and artist search,
+ * and only if that finds nothing either, the free-text one. A free-text hit
+ * must be filed under the track's names (isFiledUnder), also where the length
+ * is known, since that search answers with other songs too; among those that
+ * are, pickSearchCandidate's order decides. Without an artist it is not sent.
+ * A search that fails is passed on: it is no proof that there are no lyrics.
+ */
+async function findBySearch(
+  track: Track,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal | undefined,
+): Promise<LrclibLyricsRecord | null> {
+  const byField = await searchLrclib(track, fetchImpl, signal);
+  if (byField !== null) return byField;
+  if (normalizeName(track.title) === '' || normalizeName(track.artist) === '') return null;
+  const byText = await fetchSearchCandidates(buildFreeTextSearchUrl(track), fetchImpl, signal);
+  return pickSearchCandidate(
+    track,
+    byText.filter((candidate) => isFiledUnder(track, candidate)),
+    () => true,
+  );
 }
 
 /** A rescue search's hits; a failed one has none, and only a cancelled one is passed on. */
@@ -428,8 +459,10 @@ function lengthDisagrees(track: Track, payload: unknown): boolean {
 }
 
 /**
- * The track's lyrics record: the exact /api/get match, else the best
- * /api/search hit (see pickSearchCandidate), else null (lyrics unavailable).
+ * The track's lyrics record: the exact /api/get match, else (LRCLIB may have
+ * the song under another album) the exact match without the album, else the
+ * best /api/search hit (see findBySearch), else null (lyrics unavailable).
+ * Each step is a request only when the one before found nothing.
  * With the track's length known, an exact match whose own length is more than
  * SEARCH_DURATION_TOLERANCE_MS away is another recording filed under the same
  * names: it is passed over for the search, which applies the same rule. (An
@@ -442,10 +475,13 @@ export async function lookupLrclib(
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<LrclibLyricsRecord | null> {
-  const payload = await requestJson(buildLookupUrl(track), fetchImpl, signal);
+  let payload = await requestJson(buildLookupUrl(track), fetchImpl, signal);
 
+  if (payload === NOT_FOUND && track.album) {
+    payload = await requestJson(buildLookupUrl({ ...track, album: null }), fetchImpl, signal);
+  }
   if (payload === NOT_FOUND) {
-    return searchLrclib(track, fetchImpl, signal);
+    return findBySearch(track, fetchImpl, signal);
   }
 
   const exact = toSearchCandidate(payload);
@@ -455,7 +491,7 @@ export async function lookupLrclib(
   }
 
   if (lengthDisagrees(track, payload)) {
-    return searchLrclib(track, fetchImpl, signal);
+    return findBySearch(track, fetchImpl, signal);
   }
 
   return preferJapaneseVersion(track, exact, fetchImpl, signal);

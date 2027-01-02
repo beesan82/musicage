@@ -158,6 +158,8 @@ export type StageSource =
       track: NonNullable<IdleTrack>;
       direction: SongDirection;
       text: string;
+      /** A song taken from a guess: the note says its place is not known, not that the lyrics have no times. */
+      unplaced?: true;
       /** As for `synced`; on the sheet only its heading's title takes the drop. */
       dropAtMs?: number | null;
       /** As for `synced`, though the sheet keeps `bars-bold` at its foot and lays a back pattern under it (design spec §9.1). */
@@ -1899,7 +1901,7 @@ export function LyricStage({
               <Text
                 x={sheet.note.x}
                 y={sheet.note.y}
-                text={RECOGNITION_COPY.lyrics_plain_sheet}
+                text={plain?.unplaced ? RECOGNITION_COPY.lyrics_unplaced : RECOGNITION_COPY.lyrics_plain_sheet}
                 font={gothic(sheet.note.sizePx)}
                 color={inkNow}
                 opacity={CAPTION_OPACITY}

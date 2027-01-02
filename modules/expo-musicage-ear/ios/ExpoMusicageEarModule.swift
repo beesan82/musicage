@@ -2,22 +2,30 @@ import AVFoundation
 import ExpoModulesCore
 import Foundation
 import ShazamKit
+import Speech
+
+/// How much of the transcript's end an event carries.
+private let transcriptMaxCharacters = 200
+/// The wait before a recognition task that ended is followed by another.
+private let transcriptRestartSeconds: Double = 2
 
 /// Microphone "ear" for MUSICAGE.
 ///
 /// Graph: inputNode -> analysisMixer (48 kHz mono) -> mainMixerNode (outputVolume 0) -> outputNode.
-/// One tap on analysisMixer feeds ShazamKit while a match is requested and
+/// One tap on analysisMixer feeds ShazamKit while a match is requested, the
+/// on-device speech recognizer while a transcript is, and
 /// the 20 ms feature analyzer all the time. The tap sits before the mute, so it
 /// hears the mic while the speaker stays silent.
 ///
 /// Threading: every piece of module state is read and written on `controlQueue`
 /// (all functions run there via `runOnQueue`). The tap thread only touches the
-/// analyzer it captured and `matchSink` (lock-protected). Feature events hop to
+/// analyzer it captured, `matchSink` and `transcriptSink` (lock-protected). Feature events hop to
 /// `eventQueue` before `sendEvent`.
 public final class ExpoMusicageEarModule: Module {
   private let controlQueue = DispatchQueue(label: "musicage.ear.control")
   private let eventQueue = DispatchQueue(label: "musicage.ear.events")
   private let matchSink = MatchSink()
+  private let transcriptSink = TranscriptSink()
 
   private var engine: AVAudioEngine?
   private var analysisMixer: AVAudioMixerNode?
@@ -37,10 +45,20 @@ public final class ExpoMusicageEarModule: Module {
   private var sessionDelegate: EarSessionDelegate?
   private var matchTimer: DispatchWorkItem?
 
+  private var transcriptWanted = false
+  /// Bumped by every start, stop and restart of a transcript: an answer that
+  /// carries an older number (a permission, a task's callback) is dropped.
+  private var transcriptGeneration: UInt64 = 0
+  private var speechRecognizer: SFSpeechRecognizer?
+  private var speechTask: SFSpeechRecognitionTask?
+  /// What the tasks before the current one wrote, and what the current one has so far.
+  private var transcriptDone = ""
+  private var transcriptCurrent = ""
+
   public func definition() -> ModuleDefinition {
     Name("ExpoMusicageEar")
 
-    Events("onFeatures", "onRecognition", "onEarError")
+    Events("onFeatures", "onRecognition", "onEarError", "onTranscript")
 
     Function("now") {
       ProcessInfo.processInfo.systemUptime * 1_000
@@ -72,6 +90,14 @@ public final class ExpoMusicageEarModule: Module {
 
     AsyncFunction("cancelMatch") {
       self.cancelMatch()
+    }.runOnQueue(controlQueue)
+
+    AsyncFunction("startTranscript") {
+      self.startTranscript()
+    }.runOnQueue(controlQueue)
+
+    AsyncFunction("stopTranscript") {
+      self.stopTranscript()
     }.runOnQueue(controlQueue)
 
     OnDestroy {
@@ -138,6 +164,7 @@ public final class ExpoMusicageEarModule: Module {
         throw EarSetupError.analyzerUnavailable
       }
       let sink = matchSink
+      let speechSink = transcriptSink
       let eventQueue = self.eventQueue
 
       // Assign before installing the tap so a setup failure can clean up.
@@ -149,6 +176,7 @@ public final class ExpoMusicageEarModule: Module {
         if let shazam = sink.current() {
           shazam.matchStreamingBuffer(pcm, at: when)
         }
+        speechSink.current()?.append(pcm)
         guard let channels = pcm.floatChannelData else { return }
         let frameCount = Int(pcm.frameLength)
         let hostTime = when.isHostTimeValid ? when.hostTime : mach_absolute_time()
@@ -180,6 +208,7 @@ public final class ExpoMusicageEarModule: Module {
   private func stopListening() {
     listenGeneration &+= 1
     cancelMatch()
+    stopTranscript()
     if let observer = interruptionObserver {
       NotificationCenter.default.removeObserver(observer)
       interruptionObserver = nil
@@ -207,6 +236,91 @@ public final class ExpoMusicageEarModule: Module {
     guard sessionActive else { return }
     sessionActive = false
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+  }
+
+  // MARK: - Transcript (controlQueue only)
+
+  /// The words in the sound, written down on the device while JS asks for it.
+  /// Where that is not possible nothing happens and nothing is reported: the
+  /// matching goes on as if it had not been asked for.
+  private func startTranscript() {
+    guard !transcriptWanted, let engine = engine, engine.isRunning else { return }
+    transcriptWanted = true
+    transcriptGeneration &+= 1
+    transcriptDone = ""
+    transcriptCurrent = ""
+    let generation = transcriptGeneration
+    SFSpeechRecognizer.requestAuthorization { [weak self] status in
+      guard status == .authorized else { return }
+      self?.controlQueue.async {
+        self?.beginTranscript(generation: generation)
+      }
+    }
+  }
+
+  private func stopTranscript() {
+    transcriptWanted = false
+    transcriptGeneration &+= 1
+    endSpeechTask()
+    speechRecognizer = nil
+    transcriptDone = ""
+    transcriptCurrent = ""
+  }
+
+  private func endSpeechTask() {
+    transcriptSink.current()?.endAudio()
+    transcriptSink.set(nil)
+    speechTask?.cancel()
+    speechTask = nil
+  }
+
+  private func beginTranscript(generation: UInt64) {
+    guard transcriptWanted, generation == transcriptGeneration else { return }
+    // Without on-device recognition the sound would go to Apple's servers.
+    guard let recognizer = speechRecognizer ?? SFSpeechRecognizer(locale: Locale(identifier: "ja-JP")),
+      recognizer.isAvailable, recognizer.supportsOnDeviceRecognition
+    else { return }
+    speechRecognizer = recognizer
+
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    request.requiresOnDeviceRecognition = true
+    request.shouldReportPartialResults = true
+    request.taskHint = .dictation
+    transcriptSink.set(request)
+    speechTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+      // Read plain values here so nothing non-Sendable crosses queues.
+      let text = result?.bestTranscription.formattedString
+      let ended = error != nil || result?.isFinal == true
+      self?.controlQueue.async {
+        self?.transcriptDidUpdate(text: text, ended: ended, generation: generation)
+      }
+    }
+  }
+
+  private func transcriptDidUpdate(text: String?, ended: Bool, generation: UInt64) {
+    guard transcriptWanted, generation == transcriptGeneration else { return }
+    if let text = text, !text.isEmpty {
+      transcriptCurrent = text
+      sendTranscript()
+    }
+    guard ended else { return }
+    // A task ends by itself, e.g. when it hears no words for a while. What it
+    // wrote is kept, and another one goes on.
+    if !transcriptCurrent.isEmpty {
+      transcriptDone = String((transcriptDone + transcriptCurrent + " ").suffix(transcriptMaxCharacters))
+      transcriptCurrent = ""
+    }
+    endSpeechTask()
+    transcriptGeneration &+= 1
+    let next = transcriptGeneration
+    controlQueue.asyncAfter(deadline: .now() + transcriptRestartSeconds) { [weak self] in
+      self?.beginTranscript(generation: next)
+    }
+  }
+
+  private func sendTranscript() {
+    let text = transcriptDone + transcriptCurrent
+    sendEvent("onTranscript", ["text": String(text.suffix(transcriptMaxCharacters))])
   }
 
   // MARK: - Interruptions
@@ -374,6 +488,25 @@ private final class MatchSink {
     lock.lock()
     defer { lock.unlock() }
     return session
+  }
+}
+
+/// The speech request the tap should feed, or nil while no transcript is wanted.
+/// Read on the audio thread, written on the control queue.
+private final class TranscriptSink {
+  private let lock = NSLock()
+  private var request: SFSpeechAudioBufferRecognitionRequest?
+
+  func set(_ newRequest: SFSpeechAudioBufferRecognitionRequest?) {
+    lock.lock()
+    request = newRequest
+    lock.unlock()
+  }
+
+  func current() -> SFSpeechAudioBufferRecognitionRequest? {
+    lock.lock()
+    defer { lock.unlock() }
+    return request
   }
 }
 

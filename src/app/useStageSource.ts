@@ -328,6 +328,7 @@ export function useStageSource({
   // Plain lyrics with something printable get the lyric sheet instead (design
   // spec §7, 2026-11-10); blank text stays the nameplate.
   const plainText = result?.kind === 'plain' ? result.text : null;
+  const unplaced = result?.kind === 'plain' && result.unplaced === true;
   const printablePlain = useMemo(
     () => (plainText !== null && plainParagraphs(plainText).length > 0 ? plainText : null),
     [plainText],
@@ -573,6 +574,7 @@ export function useStageSource({
           track: recognizedTrack,
           direction: recognizedDirection,
           text: printablePlain,
+          ...(unplaced ? ({ unplaced: true } as const) : {}),
           dropAtMs,
           pattern: songPattern,
         };
@@ -602,6 +604,7 @@ export function useStageSource({
     roomQuiet,
     songPattern,
     timedLines,
+    unplaced,
     unsyncedKind,
   ]);
 

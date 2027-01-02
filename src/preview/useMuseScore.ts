@@ -52,11 +52,15 @@ export interface MuseScoreInput {
   /** There is a song, but without synced lyrics. */
   untimed: boolean;
   link: MuseLink;
+  /** Muse is answering another question of the app's (a song guess): this one waits its turn. */
+  held?: boolean;
 }
 
 export interface MuseScoreControl {
   state: MuseState;
   view: MuseView;
+  /** A score is being written, for this song or an earlier one. */
+  asking: boolean;
   toggleView(): void;
   retry(): void;
   /** Keeps the score on the device, or deletes the kept one. */
@@ -81,7 +85,7 @@ interface Entry {
  * One request is out at a time; an answer that comes after its song has gone
  * is kept for its return.
  */
-export function useMuseScore({ enabled, song, untimed, link }: MuseScoreInput): MuseScoreControl {
+export function useMuseScore({ enabled, song, untimed, link, held = false }: MuseScoreInput): MuseScoreControl {
   const entriesRef = useRef(new Map<string, Entry>());
   const askingRef = useRef<string | null>(null);
   const [, bump] = useReducer((n: number) => n + 1, 0);
@@ -177,15 +181,15 @@ export function useMuseScore({ enabled, song, untimed, link }: MuseScoreInput): 
   const songRef = useRef(song);
   songRef.current = song;
   useEffect(() => {
-    if (canAsk && singable && untried && asking === null && songRef.current !== null) ask(songRef.current);
-  }, [ask, asking, canAsk, singable, songKey, untried]);
+    if (canAsk && !held && singable && untried && asking === null && songRef.current !== null) ask(songRef.current);
+  }, [ask, asking, canAsk, held, singable, songKey, untried]);
 
   const retry = useCallback(() => {
     const wanted = songRef.current;
-    if (!canAsk || wanted === null) return;
+    if (!canAsk || held || wanted === null) return;
     const phase = entriesRef.current.get(wanted.key)?.phase;
     if (phase?.kind === 'failed' && !phase.resting) ask(wanted);
-  }, [ask, canAsk]);
+  }, [ask, canAsk, held]);
 
   const toggleView = useCallback(
     () =>
@@ -229,12 +233,12 @@ export function useMuseScore({ enabled, song, untimed, link }: MuseScoreInput): 
           retry:
             attempts >= ATTEMPTS_PER_SONG_MAX
               ? 'spent'
-              : phase.resting || asking !== null || !canAsk
+              : phase.resting || asking !== null || held || !canAsk
                 ? 'resting'
                 : 'ready',
         };
     }
   })();
 
-  return { state, view, toggleView, retry, toggleSaved };
+  return { state, view, asking: asking !== null, toggleView, retry, toggleSaved };
 }

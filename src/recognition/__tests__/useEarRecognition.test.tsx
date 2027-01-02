@@ -59,6 +59,9 @@ describe('useEarRecognition', () => {
       stopListening: jest.fn().mockResolvedValue(undefined),
       listenForMatch: jest.fn().mockResolvedValue(undefined),
       cancelMatch: jest.fn().mockResolvedValue(undefined),
+      startTranscript: jest.fn().mockResolvedValue(undefined),
+      stopTranscript: jest.fn().mockResolvedValue(undefined),
+      addTranscriptListener: jest.fn(() => ({ remove: jest.fn() })),
       addFeaturesListener: jest.fn(() => ({ remove: jest.fn() })),
       addRecognitionListener: jest.fn((l) => {
         recognitionListeners.push(l);
@@ -204,6 +207,80 @@ describe('useEarRecognition', () => {
       const second = await setup();
       await recognizeAs(second.result, rec());
       expect(lookup).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('a song taken from a guess (design spec §13)', () => {
+    const song = { title: '架空の歌', artist: '架空の人' };
+
+    test('ends the match under way and looks the lyrics up; without a place no line is followed', async () => {
+      const { result } = await setup();
+      await act(async () => result.current.recognize('auto'));
+      await act(async () => result.current.adopt(song));
+      expect(fake.cancelMatch).toHaveBeenCalledTimes(1);
+      expect(lookup).toHaveBeenCalledWith(
+        { trackId: expect.stringMatching(/^guess:/), ...song, album: null, artworkUrl: null },
+        undefined,
+        expect.anything(),
+      );
+      expect(result.current.state).toMatchObject({
+        phase: 'idle',
+        message: null,
+        result: { kind: 'plain', track: song, text: 'first line', unplaced: true },
+      });
+      expect(result.current.report).toBeNull();
+    });
+
+    test('ShazamKit finding the song afterwards brings its place, and the synced lyrics', async () => {
+      const { result } = await setup();
+      await act(async () => result.current.adopt(song));
+      await act(async () => result.current.recognize());
+      await emitRecognition(rec(song));
+      expect(result.current.state.result).toMatchObject({
+        kind: 'timestamped',
+        track: { trackId: 't1' },
+        anchor: { offsetMs: 12_345, anchoredAtMonotonicMs: 10_000 },
+      });
+    });
+
+    test('an answer of the ended match still on its way goes before the guess; its error is not the guess’s', async () => {
+      let resolveGuess: (value: unknown) => void = () => undefined;
+      lookup.mockImplementationOnce(() => new Promise((done) => (resolveGuess = done)));
+      const { result } = await setup();
+      await act(async () => result.current.recognize('auto'));
+      await act(async () => result.current.adopt(song));
+      await emitError({ code: 'match_timeout' });
+      expect(result.current.state).toMatchObject({ phase: 'resolving_lyrics', message: null });
+
+      await emitRecognition(rec());
+      expect((lookup.mock.calls[0]![2] as AbortSignal).aborted).toBe(true);
+      await act(async () => resolveGuess(null));
+      expect(result.current.state.result).toMatchObject({ kind: 'timestamped', track: { trackId: 't1' } });
+    });
+
+    test('does nothing while a found song’s lyrics are on their way, or with the ear stopped', async () => {
+      lookup.mockImplementationOnce(() => new Promise(() => undefined));
+      const { result } = await setup();
+      await act(async () => result.current.recognize());
+      await emitRecognition(rec());
+      await act(async () => result.current.adopt(song));
+      expect(lookup).toHaveBeenCalledTimes(1);
+
+      const stopped = await setup('idle');
+      await act(async () => stopped.result.current.adopt(song));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(stopped.result.current.state.phase).toBe('idle');
+    });
+
+    test('a failed lookup leaves the name on stage and says why', async () => {
+      lookup.mockRejectedValueOnce(new LrclibRequestError('network'));
+      const { result } = await setup();
+      await act(async () => result.current.adopt(song));
+      expect(result.current.state).toMatchObject({
+        phase: 'idle',
+        message: RECOGNITION_COPY.lyrics_failed,
+        result: { kind: 'lyrics_unavailable', track: song },
+      });
     });
   });
 

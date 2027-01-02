@@ -59,14 +59,24 @@ export interface NativeRecognitionEvent {
   durationMs?: number | null;
 }
 
+/**
+ * What the speech recognizer on the device has made of the sound so far: the
+ * end of it, in its own words, mishearings included. Text only.
+ */
+export interface EarTranscript {
+  text: string;
+}
+
 export const NATIVE_MODULE_NAME = 'ExpoMusicageEar';
-export const NATIVE_EVENTS = ['onFeatures', 'onRecognition', 'onEarError'] as const;
+export const NATIVE_EVENTS = ['onFeatures', 'onRecognition', 'onEarError', 'onTranscript'] as const;
 export const NATIVE_FUNCTIONS = [
   'now',
   'startListening',
   'stopListening',
   'listenForMatch',
   'cancelMatch',
+  'startTranscript',
+  'stopTranscript',
 ] as const;
 
 export interface NativeEarModule {
@@ -75,6 +85,9 @@ export interface NativeEarModule {
   stopListening(): Promise<void>;
   listenForMatch(timeoutMs: number): Promise<void>;
   cancelMatch(): Promise<void>;
+  startTranscript(): Promise<void>;
+  stopTranscript(): Promise<void>;
+  addListener(name: 'onTranscript', l: (e: EarTranscript) => void): Subscription;
   addListener(name: 'onFeatures', l: (e: NativeFeaturesEvent) => void): Subscription;
   addListener(name: 'onRecognition', l: (e: NativeRecognitionEvent) => void): Subscription;
   addListener(name: 'onEarError', l: (e: EarError) => void): Subscription;

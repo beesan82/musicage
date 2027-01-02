@@ -31,6 +31,7 @@
       },
       "infoPlist": {
         "NSMicrophoneUsageDescription": "周囲で流れている音楽を聴き取り、曲を認識して歌詞を表示するためにマイクを使用します。音声は端末の外に送らず、保存もしません（曲の照合には ShazamKit のフィンガープリントだけを使います）。",
+        "NSSpeechRecognitionUsageDescription": "照合で見つからない曲を推測するために、聴こえた歌声を文字にします。文字にする処理はこのiPhoneの中だけで行い、音声は端末の外に送りません。プレビューモードの「Muse接続」がオンで、曲が見つからない間だけ動き、聞き取った文字の一部を曲の推測のためにMuseへ送ります。",
         "NSBluetoothAlwaysUsageDescription": "演出案を作るMuseとの初回のペアリングで、もう1台のiPhoneのMuseアプリとつなぐためにBluetoothを使用します。",
         "ITSAppUsesNonExemptEncryption": false
       }

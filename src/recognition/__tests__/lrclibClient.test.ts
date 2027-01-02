@@ -56,15 +56,18 @@ describe('lookupLrclib', () => {
     });
   });
 
-  it('maps LRCLIB 404 on both the exact lookup and the search to no record', async () => {
+  it('maps LRCLIB 404 on every lookup and search to no record', async () => {
     const fetchMock = jest.fn().mockResolvedValue(jsonResponse({ ignored: true }, 404));
 
     await expect(lookupLrclib(testTrack, fetchMock as unknown as typeof fetch)).resolves.toBeNull();
 
-    // The exact lookup, then the search fallback.
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/get?');
-    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/search?');
+    // The exact lookup, the same without the album, then the two searches.
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://lrclib.net/api/get?track_name=Test+Track&artist_name=Test+Artist&album_name=Test+Album',
+      'https://lrclib.net/api/get?track_name=Test+Track&artist_name=Test+Artist',
+      'https://lrclib.net/api/search?track_name=Test+Track&artist_name=Test+Artist',
+      'https://lrclib.net/api/search?q=Test+Track+Test+Artist',
+    ]);
   });
 
   it.each([undefined, 'not-a-number'])(
@@ -129,19 +132,21 @@ describe('the /api/search fallback', () => {
   it('after a 404 on /api/get, searches by track and artist only (no album, no duration) and resolves the hit', async () => {
     const fetchMock = jest
       .fn()
+      // With the album, then without it.
+      .mockResolvedValueOnce(jsonResponse({ ignored: true }, 404))
       .mockResolvedValueOnce(jsonResponse({ ignored: true }, 404))
       .mockResolvedValueOnce(jsonResponse([hit()]));
 
     await expect(lookupLrclib(testTrack, fetchMock as unknown as typeof fetch)).resolves.toEqual(recordOf(hit()));
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const searchUrl = String(fetchMock.mock.calls[1][0]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const searchUrl = String(fetchMock.mock.calls[2][0]);
     expect(searchUrl).toContain('https://lrclib.net/api/search?');
     expect(searchUrl).toContain('track_name=Test+Track');
     expect(searchUrl).toContain('artist_name=Test+Artist');
     expect(searchUrl).not.toContain('album_name=');
     expect(searchUrl).not.toContain('duration=');
-    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({
       headers: { 'Lrclib-Client': 'MUSICAGE/1.0' },
     });
   });
@@ -201,7 +206,8 @@ describe('the /api/search fallback', () => {
       const fetchMock = jest
         .fn()
         .mockResolvedValueOnce(jsonResponse(hit({ id: 1, duration: 245 })))
-        .mockResolvedValueOnce(jsonResponse([hit({ id: 1, duration: 245 }), hit({ id: 3, duration: 150 })]));
+        // The same hits from both searches.
+        .mockResolvedValue(jsonResponse([hit({ id: 1, duration: 245 }), hit({ id: 3, duration: 150 })]));
       await expect(lookupLrclib(known, fetchMock as unknown as typeof fetch)).resolves.toBeNull();
     });
 
@@ -247,6 +253,73 @@ describe('the /api/search fallback', () => {
     const fetchMock = jest.fn();
     await expect(searchLrclib({ ...testTrack, title: ' ' }, fetchMock as unknown as typeof fetch)).resolves.toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('a song the exact lookup does not find', () => {
+  /** Answers by URL; what is not given is a 404 (get) or an empty search, and a null search fails. */
+  const lookupWith = (
+    answers: { withoutAlbum?: unknown; byField?: unknown[]; byText?: unknown[] | null },
+    track: Track = testTrack,
+  ) => {
+    const fetchMock = jest.fn(async (url: string): Promise<Response> => {
+      if (url.includes('/api/get?')) {
+        return url.includes('album_name=') || answers.withoutAlbum === undefined
+          ? jsonResponse({}, 404)
+          : jsonResponse(answers.withoutAlbum);
+      }
+      if (!url.includes('?q=')) return jsonResponse(answers.byField ?? []);
+      return answers.byText === null ? jsonResponse({}, 500) : jsonResponse(answers.byText ?? []);
+    });
+    return { fetchMock, result: lookupLrclib(track, fetchMock as unknown as typeof fetch) };
+  };
+  const noAlbum: Track = { ...testTrack, album: null };
+
+  it('filed under another album: found without the album, and nothing is searched', async () => {
+    const other = hit({ id: 21, albumName: 'Another Album', ...JA });
+    const { fetchMock, result } = lookupWith({ withoutAlbum: other });
+    await expect(result).resolves.toEqual(recordOf(other));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a track without an album is looked up once, not twice', async () => {
+    const { fetchMock, result } = lookupWith({ byField: [hit()] }, noAlbum);
+    await expect(result).resolves.toEqual(recordOf(hit()));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('in the free-text search only: the hit under both names is taken, synced and Japanese first', async () => {
+    const plain = hit({ id: 22, ...JA, syncedLyrics: null });
+    const romaji = hit({ id: 23, ...ROMAJI });
+    const japanese = hit({ id: 24, ...JA, artistName: 'Test Artist feat. Guest' });
+    const { fetchMock, result } = lookupWith({ byText: [plain, romaji, japanese] }, noAlbum);
+    await expect(result).resolves.toEqual(recordOf(japanese));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['another title by the same artist', { trackName: '架空の別の歌' }],
+    ['a longer title by the same artist', { trackName: 'Test Track II' }],
+    ['the same title by another artist', { artistName: 'Someone Else' }],
+  ])('another song in the free-text search is not taken: %s', async (_name, names) => {
+    const other = hit({ id: 25, ...JA, ...names });
+    await expect(lookupWith({ byText: [other] }).result).resolves.toBeNull();
+    // Nor for having the right length.
+    await expect(lookupWith({ byText: [other] }, { ...testTrack, durationMs: 200_000 }).result).resolves.toBeNull();
+  });
+
+  it('the free-text search is not sent when the other finds the song, nor without an artist', async () => {
+    const found = lookupWith({ byField: [hit()] });
+    await found.result;
+    const nameless = lookupWith({}, { ...testTrack, artist: ' ' });
+    await expect(nameless.result).resolves.toBeNull();
+    for (const { fetchMock } of [found, nameless]) {
+      expect(fetchMock.mock.calls.some(([url]) => url.includes('?q='))).toBe(false);
+    }
+  });
+
+  it('a free-text search that fails is a failed lookup, not a song without lyrics', async () => {
+    await expect(lookupWith({ byText: null }).result).rejects.toMatchObject({ kind: 'http' });
   });
 });
 

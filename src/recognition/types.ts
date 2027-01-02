@@ -33,6 +33,8 @@ export type LyricResult =
       kind: 'plain';
       track: Track;
       text: string;
+      /** The lyrics do have times, but where the song is now is not known (a song taken from a guess). */
+      unplaced?: true;
     }
   | { kind: 'instrumental'; track: Track }
   | { kind: 'lyrics_unavailable'; track: Track }

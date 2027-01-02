@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { ListeningStatus } from '../audio/types';
 import { useEar } from '../audio/useEar';
 import { BackgroundStrip } from '../components/BackgroundStrip';
+import { GuessBar } from '../components/GuessBar';
 import { ListeningControls } from '../components/ListeningControls';
 import { MuseScoreSheet } from '../components/MuseScoreSheet';
 import { MuseStageBar } from '../components/MuseStageBar';
@@ -26,6 +27,7 @@ import { useMuseLink } from '../preview/useMuseLink';
 import { useMuseScore } from '../preview/useMuseScore';
 import { useMuseStage } from '../preview/useMuseStage';
 import { usePreviewDecisions } from '../preview/usePreviewDecisions';
+import { useSongGuess } from '../preview/useSongGuess';
 import { createSongFollower } from '../recognition/songFollow';
 import { lastSyncText, syncReportText } from '../recognition/syncReport';
 import type { RecognitionPhase } from '../recognition/types';
@@ -216,12 +218,36 @@ export function MusicageApp({
         : { key: songKeyOf(timedTrack), track: timedTrack, lines: timedLines },
     [timedLines, timedTrack],
   );
+  // A song ShazamKit does not find (design spec §13): while the app goes on
+  // listening for it by itself, Muse may name one guess, and a tap takes it. It
+  // ends the moment ShazamKit has an answer. Muse takes one question at a time,
+  // so this one and the staging score wait for each other.
+  const scoreAskingRef = useRef(false);
+  const songGuess = useSongGuess({
+    enabled:
+      museOn &&
+      settings.autoRecognize &&
+      ear.kind === 'native' &&
+      ear.status === 'listening' &&
+      songId === null &&
+      phase !== 'resolving_lyrics' &&
+      !playback.active,
+    phase,
+    message: recognition.state.message,
+    link: museLink,
+    scoreAskingRef,
+    recognizer: ear.recognizer,
+    earStream: ear.earStream,
+    beat: stage.beat,
+  });
   const muse = useMuseScore({
     enabled: museOn,
     song: museSong,
     untimed: !playback.active && songId !== null && timed === null,
     link: museLink,
+    held: songGuess.asking,
   });
+  scoreAskingRef.current = muse.asking;
   const museReady = muse.state.kind === 'ready' ? muse.state : null;
   const museStage = useMuseStage({
     source: stage.source,
@@ -487,6 +513,20 @@ export function MusicageApp({
             </View>
           </View>
           <View pointerEvents="box-none" style={styles.content}>
+            {songGuess.candidate === null ? null : (
+              <GuessBar
+                guess={songGuess.candidate}
+                onConfirm={() => {
+                  keepControls();
+                  if (songGuess.candidate !== null) recognition.adopt(songGuess.candidate);
+                }}
+                onReject={() => {
+                  keepControls();
+                  songGuess.reject();
+                }}
+                theme={theme}
+              />
+            )}
             {/* Also with the controls gone: the mode is there to see who chose what. */}
             {previewText.length === 0 ? null : (
               <View pointerEvents="none" style={[styles.syncLine, { backgroundColor: theme.scrim }]}>

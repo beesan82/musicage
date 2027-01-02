@@ -91,6 +91,18 @@ describe('useMuseScore', () => {
     expect(asked).toHaveLength(0);
   });
 
+  test('while Muse answers a song guess the question waits, and goes out after it', async () => {
+    const { result, rerender } = await setup({ held: true });
+    await pass(60_000);
+    expect(asked).toHaveLength(0);
+    expect(result.current).toMatchObject({ state: { kind: 'loading' }, asking: false });
+    await rerender({ ...base, held: false });
+    expect(asked).toHaveLength(1);
+    expect(result.current.asking).toBe(true);
+    await answer(0, GOOD);
+    expect(result.current.asking).toBe(false);
+  });
+
   test('a failure waits for a press, rests in between, and ends at the song’s limit', async () => {
     const { result } = await setup();
     await answer(0, { ok: false, code: 'timeout' });

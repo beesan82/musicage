@@ -21,6 +21,13 @@ test('the Bluetooth copy says what it is for: pairing with Muse (design spec §1
   for (const word of ['Muse', 'ペアリング', 'Bluetooth']) expect(copy).toContain(word);
 });
 
+test('the speech copy says what it is for, where it happens, and that the text goes to Muse (design spec §13)', () => {
+  const copy = appJson.expo.ios.infoPlist.NSSpeechRecognitionUsageDescription;
+  for (const part of ['曲を推測するため', 'このiPhoneの中だけ', '音声は端末の外に送りません', '文字の一部', 'Museへ送ります']) {
+    expect(copy).toContain(part);
+  }
+});
+
 test('the launch screen stands on the ground the stage starts with', () => {
   expect(appJson.expo.splash.backgroundColor).toBe(DEFAULT_PALETTE.background);
   // Drawn by scripts/generate_icon.py, in the same build step as the icon.

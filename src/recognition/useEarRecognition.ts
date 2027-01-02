@@ -3,14 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EarModule } from '../../modules/expo-musicage-ear/src';
 import type { ListeningStatus } from '../audio/types';
 import { anchorFromRecognition, anchorShiftMs } from '../sync/lyricClock';
-import { lookupLrclib } from './lrclibClient';
+import type { LyricAnchor } from '../sync/lyricClock';
+import { lookupLrclib, nameKey } from './lrclibClient';
 import { createLyricsCache } from './lyricsCache';
 import type { LyricsCache } from './lyricsCache';
 import { RECOGNITION_COPY } from './recognitionCopy';
 import { resolveLyrics } from './resolveLyrics';
 import type { SyncFailure, SyncReport } from './syncReport';
 import { trackFromRecognition } from './types';
-import type { LyricResult, RecognitionViewState } from './types';
+import type { LyricResult, RecognitionViewState, Track } from './types';
 
 export const MATCH_TIMEOUT_MS = 20_000;
 /**
@@ -30,6 +31,12 @@ export interface EarRecognitionController {
   /** How many presses have set a song's clock so far. */
   manualSyncs: number;
   recognize(source?: RecognizeSource): void;
+  /**
+   * Puts a song on stage that the owner confirmed by a tap, not ShazamKit
+   * (design spec §13). Its place is not known, so no line is followed. A match
+   * under way ends; while a song's lyrics are on their way nothing happens.
+   */
+  adopt(song: Pick<Track, 'title' | 'artist'>): void;
   cancel(): void;
 }
 
@@ -52,6 +59,8 @@ interface Attempt {
   listenAgain: boolean;
   /** The song is found, its lyrics are being looked up. */
   resolving: boolean;
+  /** The song is the owner's pick of a guess: an answer of ShazamKit's goes before it. */
+  adopted?: true;
   watchdog?: ReturnType<typeof setTimeout>;
 }
 
@@ -180,24 +189,9 @@ export function useEarRecognition(
     [listen, recognizer],
   );
 
-  useEffect(() => {
-    if (!recognizer) return undefined;
-
-    // An attempt lives only while the ear listens (the effect below ends it
-    // otherwise), so an event that finds one is always answered, never dropped.
-    const recognitionSub = recognizer.addRecognitionListener((r) => {
-      const attempt = activeRef.current;
-      if (attempt === null) return;
-      clearTimeout(attempt.watchdog);
-
-      const anchor = anchorFromRecognition(r);
-      const current = stateRef.current.result;
-      if (current?.kind === 'timestamped' && current.track.trackId === r.trackId) {
-        succeed(attempt, { ...current, anchor }, anchorShiftMs(current.anchor, anchor));
-        return;
-      }
-
-      const track = trackFromRecognition(r);
+  /** Asks LRCLIB for the song of an attempt and ends the attempt with what it says. */
+  const resolve = useCallback(
+    (attempt: Attempt, track: Track, anchor: LyricAnchor | null) => {
       // Asked before this session (with or without lyrics): answer from
       // memory, re-anchored on this match, without another LRCLIB request.
       const known = cache.get(track.trackId);
@@ -221,12 +215,68 @@ export function useEarRecognition(
           fail(attempt, 'lyrics_failed', { kind: 'lyrics_unavailable', track });
         },
       );
+    },
+    [cache, fail, succeed],
+  );
+
+  const adopt = useCallback(
+    (song: Pick<Track, 'title' | 'artist'>) => {
+      if (!recognizer || earStatusRef.current !== 'listening' || activeRef.current?.resolving) return;
+      stop(null);
+      const attempt: Attempt = {
+        controller: new AbortController(),
+        manual: false,
+        listenAgain: false,
+        resolving: true,
+        adopted: true,
+      };
+      activeRef.current = attempt;
+      // An id of its own, so that the same song found by ShazamKit later is a
+      // confirmation like any other: looked up under its names, and anchored.
+      const track: Track = {
+        trackId: `guess:${nameKey(song)}`,
+        title: song.title,
+        artist: song.artist,
+        album: null,
+        artworkUrl: null,
+      };
+      resolve(attempt, track, null);
+    },
+    [recognizer, resolve, stop],
+  );
+
+  useEffect(() => {
+    if (!recognizer) return undefined;
+
+    // An attempt lives only while the ear listens (the effect below ends it
+    // otherwise), so an event that finds one is always answered, never dropped.
+    const recognitionSub = recognizer.addRecognitionListener((r) => {
+      let attempt = activeRef.current;
+      if (attempt === null) return;
+      if (attempt.adopted) {
+        // The match the tap ended had its answer on the way already. It knows
+        // the song's place too, so it goes before the guess.
+        attempt.controller.abort();
+        attempt = { ...attempt, controller: new AbortController(), resolving: false, adopted: undefined };
+        activeRef.current = attempt;
+      }
+      clearTimeout(attempt.watchdog);
+
+      const anchor = anchorFromRecognition(r);
+      const current = stateRef.current.result;
+      if (current?.kind === 'timestamped' && current.track.trackId === r.trackId) {
+        succeed(attempt, { ...current, anchor }, anchorShiftMs(current.anchor, anchor));
+        return;
+      }
+
+      resolve(attempt, trackFromRecognition(r), anchor);
     });
 
     const errorSub = recognizer.addErrorListener(({ code }) => {
       if (code !== 'match_timeout' && code !== 'match_failed' && code !== 'invalid_match') return;
       const attempt = activeRef.current;
-      if (attempt === null) return;
+      // A guess is not being matched: a late error is the ended match's.
+      if (attempt === null || attempt.adopted) return;
       if (code === 'match_timeout' && attempt.listenAgain && !attempt.resolving) {
         attempt.listenAgain = false;
         listen(attempt);
@@ -239,7 +289,7 @@ export function useEarRecognition(
       recognitionSub.remove();
       errorSub.remove();
     };
-  }, [cache, fail, listen, recognizer, succeed]);
+  }, [fail, listen, recognizer, resolve, succeed]);
 
   useEffect(() => {
     if (previousStatusRef.current === 'listening' && earStatus !== 'listening') {
@@ -257,6 +307,7 @@ export function useEarRecognition(
     report,
     manualSyncs,
     recognize,
+    adopt,
     cancel,
   };
 }

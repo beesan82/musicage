@@ -32,6 +32,9 @@ describe('useNativeEar', () => {
       stopListening: jest.fn().mockResolvedValue(undefined),
       listenForMatch: jest.fn().mockResolvedValue(undefined),
       cancelMatch: jest.fn().mockResolvedValue(undefined),
+      startTranscript: jest.fn().mockResolvedValue(undefined),
+      stopTranscript: jest.fn().mockResolvedValue(undefined),
+      addTranscriptListener: jest.fn(() => ({ remove: jest.fn() })),
       addFeaturesListener: jest.fn((l) => {
         featureListeners.push(l);
         return { remove: removeFeatures };

@@ -180,6 +180,22 @@ export function featureInput({
   ].join(' ');
 }
 
+/** The sound alone, in the same pairs of numbers and codes, for the song guess (design spec §13). */
+export function soundInput(summary: AcousticSummary): string {
+  const classes = quantize(summary);
+  return [
+    `tempo=${code(classes.tempo, TEMPOS)}`,
+    `bpm=${num(summary.bpm)}`,
+    `energy=${code(classes.energy, ENERGIES)}`,
+    `energy_dbfs=${num(levelDb(summary.energy))}`,
+    `balance=${code(classes.balance, BALANCES)}`,
+    `low_dbfs=${num(levelDb(summary.low))}`,
+    `mid_dbfs=${num(levelDb(summary.mid))}`,
+    `high_dbfs=${num(levelDb(summary.high))}`,
+    `stability=${code(classes.stability, STABILITIES)}`,
+  ].join(' ');
+}
+
 function shuffled<T>(items: readonly T[], random: () => number): T[] {
   const out = [...items];
   for (let i = out.length - 1; i > 0; i -= 1) {

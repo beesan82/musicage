@@ -12,6 +12,7 @@ export const RECOGNITION_COPY: Record<
   | 'lyrics_unavailable'
   | 'lyrics_unsynced'
   | 'lyrics_plain_sheet'
+  | 'lyrics_unplaced'
   | 'instrumental',
   string
 > = {
@@ -32,6 +33,10 @@ export const RECOGNITION_COPY: Record<
   // and the note says plainly that it carries no timing, so nothing on the
   // sheet reads as following the song.
   lyrics_plain_sheet: '同期情報のない歌詞です',
+  // Under the same sheet for a song taken from a guess (design spec §13): its
+  // lyrics have times, but where the song is now is not known. Kept as short
+  // as the note above, whose place it takes.
+  lyrics_unplaced: '歌詞の位置は未確認です',
   instrumental: '歌のない曲として登録されています',
 };
 

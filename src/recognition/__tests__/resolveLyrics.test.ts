@@ -32,6 +32,15 @@ describe('resolveLyrics', () => {
     });
   });
 
+  it('without an anchor follows no line: the lyrics come as the plain sheet, marked as unplaced if they have times', () => {
+    const sheet = { kind: 'plain', track, text: 'first\nsecond' };
+    for (const plainLyrics of ['first\nsecond', null, ' ']) {
+      expect(resolveLyrics(track, { ...lyricRecord, plainLyrics }, null)).toEqual({ ...sheet, unplaced: true });
+    }
+    expect(resolveLyrics(track, { ...lyricRecord, syncedLyrics: null }, null)).toEqual(sheet);
+    expect(resolveLyrics(track, null, null)).toEqual({ kind: 'lyrics_unavailable', track });
+  });
+
   it('maps absent and instrumental lyric records to their explicit result kinds', () => {
     expect(resolveLyrics(track, null, anchor)).toEqual({ kind: 'lyrics_unavailable', track });
     expect(resolveLyrics(track, { ...lyricRecord, instrumental: true }, anchor)).toEqual({

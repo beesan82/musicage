@@ -7,6 +7,7 @@ import {
   type EarError,
   type EarFeatures,
   type EarRecognition,
+  type EarTranscript,
   type NativeEarModule,
   type Subscription,
 } from './types';
@@ -19,6 +20,15 @@ export interface EarModule {
   stopListening(): Promise<void>;
   listenForMatch(timeoutMs: number): Promise<void>;
   cancelMatch(): Promise<void>;
+  /**
+   * Writes down the words in the sound next to everything else the ear does,
+   * on the device only, until stopTranscript or the end of listening. Asks for
+   * the permission the first time. Where it cannot run (no permission, no
+   * on-device recognition) no transcript comes, and nothing else changes.
+   */
+  startTranscript(): Promise<void>;
+  stopTranscript(): Promise<void>;
+  addTranscriptListener(l: (t: EarTranscript) => void): Subscription;
   addFeaturesListener(l: (f: EarFeatures) => void): Subscription;
   addRecognitionListener(l: (r: EarRecognition) => void): Subscription;
   addErrorListener(l: (e: EarError) => void): Subscription;
@@ -38,6 +48,10 @@ export function createEarModule(native: NativeEarModule, converter: ClockConvert
     stopListening: () => native.stopListening(),
     listenForMatch: (timeoutMs) => native.listenForMatch(timeoutMs),
     cancelMatch: () => native.cancelMatch(),
+    // `async`: a development build older than these functions rejects, not throws.
+    startTranscript: async () => native.startTranscript(),
+    stopTranscript: async () => native.stopTranscript(),
+    addTranscriptListener: (l) => native.addListener('onTranscript', ({ text }) => l({ text })),
     addFeaturesListener: (l) =>
       native.addListener('onFeatures', (e) => l(mapNativeFeatures(e, converter.toJsMs))),
     addRecognitionListener: (l) =>

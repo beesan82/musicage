@@ -358,18 +358,22 @@ export function readScore(value: unknown, sections: number = SECTIONS_MAX, whole
   };
 }
 
-/** Reads Muse's answer: the JSON object in it (a code fence around it is let pass), then the form. */
-export function parseReply(reply: string, sections: number): ScoreOutcome {
+/** The JSON object in an answer of Muse's (a code fence around it is let pass); undefined without one. */
+export function jsonOf(reply: string): unknown {
   const from = reply.indexOf('{');
   const to = reply.lastIndexOf('}');
-  if (reply.length > REPLY_MAX_CHARS || from < 0 || to < from) return { ok: false, reason: 'not_json' };
-  let value: unknown;
+  if (reply.length > REPLY_MAX_CHARS || from < 0 || to < from) return undefined;
   try {
-    value = JSON.parse(reply.slice(from, to + 1));
+    return JSON.parse(reply.slice(from, to + 1));
   } catch {
-    return { ok: false, reason: 'not_json' };
+    return undefined;
   }
-  return readScore(value, sections, true);
+}
+
+/** Reads Muse's answer: the JSON object in it, then the form. */
+export function parseReply(reply: string, sections: number): ScoreOutcome {
+  const value = jsonOf(reply);
+  return value === undefined ? { ok: false, reason: 'not_json' } : readScore(value, sections, true);
 }
 
 /**

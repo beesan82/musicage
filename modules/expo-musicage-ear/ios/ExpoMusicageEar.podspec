@@ -10,5 +10,5 @@ Pod::Spec.new do |s|
   s.source         = { :git => 'https://example.invalid/musicage/expo-musicage-ear.git', :tag => s.version.to_s }
   s.source_files   = '*.swift'
   s.dependency     'ExpoModulesCore'
-  s.frameworks     = 'ShazamKit', 'AVFoundation', 'Accelerate'
+  s.frameworks     = 'ShazamKit', 'AVFoundation', 'Accelerate', 'Speech'
 end

@@ -3,7 +3,7 @@ import { ExpoMusicageEar, createEarModule } from '../index';
 
 function makeNative() {
   const listeners: Record<string, (e: unknown) => void> = {};
-  const native = { now: () => 0, startListening: jest.fn(), stopListening: jest.fn(), listenForMatch: jest.fn(), cancelMatch: jest.fn(),
+  const native = { now: () => 0, startListening: jest.fn(), stopListening: jest.fn(), listenForMatch: jest.fn(), cancelMatch: jest.fn(), startTranscript: jest.fn(), stopTranscript: jest.fn(),
     addListener: jest.fn((name: string, l: (e: unknown) => void) => { listeners[name] = l; return { remove: jest.fn() }; }) };
   const converter = { offsetMs: 100, toJsMs: (ms: number) => ms - 100, recalibrate: jest.fn() };
   const ear = createEarModule(native as never, converter);
@@ -55,4 +55,18 @@ test('commands pass straight through to the native module', async () => {
   expect(native.startListening).toHaveBeenCalledTimes(1);
   expect(native.stopListening).toHaveBeenCalledTimes(1);
   expect(native.cancelMatch).toHaveBeenCalledTimes(1);
+  await ear.startTranscript(); await ear.stopTranscript();
+  expect(native.startTranscript).toHaveBeenCalledTimes(1);
+  expect(native.stopTranscript).toHaveBeenCalledTimes(1);
+});
+test('a transcript is its text and nothing else the native side might add', () => {
+  const { listeners, ear } = makeNative();
+  const onTranscript = jest.fn();
+  ear.addTranscriptListener(onTranscript);
+  listeners.onTranscript!({ text: '架空の断片', audio: [0.1] });
+  expect(onTranscript).toHaveBeenCalledWith({ text: '架空の断片' });
+});
+test('a build without the transcript functions rejects instead of throwing', async () => {
+  const ear = createEarModule({ now: () => 0 } as never, createClockConverter(() => 0));
+  await expect(ear.startTranscript()).rejects.toThrow();
 });

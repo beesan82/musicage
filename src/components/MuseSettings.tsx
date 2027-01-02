@@ -52,6 +52,9 @@ export function MuseSettings({ enabled, onToggle, link, theme }: MuseSettingsPro
       <Text style={noteStyle}>
         曲ごとの演出案をMuseが作ります。送るのは曲名、アーティスト名、アルバム名、曲の長さと構成の数値で、歌詞は送りません。
       </Text>
+      <Text style={noteStyle} testID="muse-guess-note">
+        曲が見つからないときは、Museが曲名を推測して候補を1つ出します。そのためにiPhoneの中で歌声を文字にし、聞き取った言葉の一部と音の特徴を送ります。音声は送りません。
+      </Text>
       {!enabled ? null : !link.available ? (
         <Text style={noteStyle} testID="muse-unavailable">
           このビルドではMuseに接続できません。演出は既定のままです。
