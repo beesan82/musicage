@@ -117,9 +117,11 @@ function StatusDot({ mark, theme }: { mark: StatusMark; theme: ChromeTheme }) {
   );
 }
 
-function statusLabel(status: ListeningStatus, phase: RecognitionPhase): string {
+/** `retrying`: nothing found so far, and the app will listen again by itself. */
+function statusLabel(status: ListeningStatus, phase: RecognitionPhase, retrying: boolean): string {
   if (phase === 'listening') return 'MATCHING';
   if (phase === 'resolving_lyrics') return 'LYRICS';
+  if (retrying) return 'RETRYING';
   switch (status) {
     case 'listening':
       return 'LISTENING';
@@ -290,6 +292,8 @@ export function MusicageApp({
   // answered match from an unanswered one by this count: every answer puts a
   // new `result` object in the recognition state (also the same song,
   // re-anchored), a timeout or a failure keeps the one it had.
+  //
+  // With no song found yet it keeps searching for as long as there is sound.
   const followerRef = useRef(createSongFollower());
   const handledResumeRef = useRef(0);
   const answersRef = useRef({ result, count: 0 });
@@ -307,6 +311,7 @@ export function MusicageApp({
       resumed,
       nowMs: performance.now(),
       silence: stage.beat.silence,
+      energy: stage.beat.energy,
       pastOutro: stage.pastOutro,
       afterLyrics: stage.afterLyrics,
       shiftCount: stage.shiftCount,
@@ -318,6 +323,18 @@ export function MusicageApp({
     });
     if (cue !== null) current.recognize('auto');
   }, [stage.beat, stage.pastOutro, stage.afterLyrics, stage.shiftCount, phase, ready, settings.autoRecognize, ear.status, ear.longResumeCount]);
+
+  // The last match found nothing and the follower will ask again: said on the
+  // stage's face too. In a silent room it waits for sound, which is LISTENING.
+  const retrying =
+    ready &&
+    settings.autoRecognize &&
+    ear.kind === 'native' &&
+    ear.status === 'listening' &&
+    phase === 'idle' &&
+    songId === null &&
+    recognition.state.message !== null &&
+    !stage.beat.silence;
 
   // An update before the stored settings load would be overwritten by them.
   const toggleAutoRecognize = useCallback(
@@ -438,7 +455,7 @@ export function MusicageApp({
             <View style={styles.statusGroup}>
               <StatusDot mark={statusMark(ear.status, phase)} theme={theme} />
               <Text style={[styles.status, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
-                {statusLabel(ear.status, phase)}
+                {statusLabel(ear.status, phase, retrying)}
               </Text>
             </View>
           </View>
@@ -500,6 +517,7 @@ export function MusicageApp({
                         recognition.recognize('manual');
                       }}
                       pressed={report?.status === 'listening'}
+                      retrying={retrying}
                       state={recognition.state}
                       theme={theme}
                     />

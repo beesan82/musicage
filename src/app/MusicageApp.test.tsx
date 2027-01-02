@@ -16,7 +16,7 @@ import { LINES as MUSE_LINES, SCORE, SONG } from '../preview/__tests__/museFixtu
 import type { MuseLink } from '../preview/useMuseLink';
 import { parseLrc } from '../recognition/lrc';
 import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
-import { FOLLOW_PATROL_MS } from '../recognition/songFollow';
+import { FOLLOW_PATROL_MS, SEARCH_BASE_MS } from '../recognition/songFollow';
 import type { SyncReport } from '../recognition/syncReport';
 import type {
   LyricResult,
@@ -1001,6 +1001,53 @@ describe('MusicageApp', () => {
       const { source } = lastStageProps();
       if (source.kind !== 'synced') throw new Error(`expected a synced source, got ${source.kind}`);
       expect(source.lines).toBe(result.lines);
+    });
+
+    it.each([true, false])('no song found with the music going on: listens again by itself only with automatic recognition (%s), and says so', async (auto) => {
+      const emitter = createEarEmitter();
+      const ear = createEar({ emitter });
+      const settings = createSettings(auto);
+      const recognition = createRecognition();
+      const show = (state: Partial<RecognitionViewState>) =>
+        mockApp({ ear, settings, recognition: { ...recognition, state: { ...IDLE_STATE, ...state } } });
+      show({});
+      const screen = await renderApp();
+
+      let frameMs = 0;
+      const emit = async (forMs: number, level = 0.3) => {
+        for (const end = frameMs + forMs; frameMs < end; frameMs += 20) {
+          clockMs += 20;
+          await act(async () => emitter.emit(frame(frameMs, level)));
+        }
+      };
+      const asked = auto ? 1 : 0;
+      await emit(300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(asked);
+
+      show({ phase: 'listening' });
+      await screen.rerender(app());
+      expect(screen.getByText('MATCHING')).toBeTruthy();
+      clockMs += 20_000;
+      show({ message: RECOGNITION_COPY.match_timeout, retryable: true });
+      await screen.rerender(app());
+      expect(screen.getByText(auto ? 'RETRYING' : 'LISTENING')).toBeTruthy();
+      // No blinking: the same still dot as while listening.
+      expect(screen.getByTestId('status-dot-filled')).toBeTruthy();
+      await showControls(screen);
+      expect(screen.queryAllByText(RECOGNITION_COPY.retrying)).toHaveLength(asked);
+
+      clockMs += SEARCH_BASE_MS - 1_000;
+      await emit(300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(asked);
+      clockMs += 1_000;
+      await emit(300);
+      expect(recognition.recognize).toHaveBeenCalledTimes(asked * 2);
+      if (auto) expect(recognition.recognize).toHaveBeenLastCalledWith('auto');
+
+      // A silent room is waited on, not retried in.
+      await emit(1_000, 0);
+      expect(screen.getByText('LISTENING')).toBeTruthy();
+      expect(screen.queryByText(RECOGNITION_COPY.retrying)).toBeNull();
     });
 
     describe('the preview mode (design spec §11)', () => {

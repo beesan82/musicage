@@ -5,6 +5,7 @@ export const RECOGNITION_COPY: Record<
   | 'match_timeout'
   | 'match_failed'
   | 'invalid_match'
+  | 'retrying'
   | 'lyrics_failed'
   | 'mic_not_ready'
   | 'mic_stopped'
@@ -18,6 +19,8 @@ export const RECOGNITION_COPY: Record<
   match_timeout: '曲が分かりませんでした。スピーカーに近づけてもう一度。',
   match_failed: '曲の照合に失敗しました。通信を確認してもう一度。',
   invalid_match: '曲の位置を読めませんでした。もう一度。',
+  // With the controls up, while the app waits to listen again by itself.
+  retrying: '曲が見つかるまで、自動で聴き直します。',
   lyrics_failed: '歌詞を取得できませんでした。もう一度。',
   mic_not_ready: 'マイクが動いていないため、聴き取れませんでした。',
   mic_stopped: '途中でマイクが止まり、聴き取れませんでした。',

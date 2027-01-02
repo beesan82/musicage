@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 
+import { RECOGNITION_COPY } from '../recognition/recognitionCopy';
 import type { RecognitionViewState } from '../recognition/types';
 import { DEFAULT_CHROME_THEME, chromeFont } from '../theme/chrome';
 import type { ChromeTheme } from '../theme/chrome';
@@ -15,6 +16,8 @@ export interface RecognitionControlsProps {
   pressed?: boolean;
   /** The message is already printed elsewhere on the controls. */
   messageShown?: boolean;
+  /** No song yet, and the app will listen again by itself: said in one line. */
+  retrying?: boolean;
   onRecognize(): void;
   onOpenSettings(): void;
   theme?: ChromeTheme;
@@ -24,6 +27,7 @@ export function RecognitionControls({
   state,
   pressed = false,
   messageShown = false,
+  retrying = false,
   onRecognize,
   onOpenSettings,
   theme = DEFAULT_CHROME_THEME,
@@ -56,6 +60,11 @@ export function RecognitionControls({
       {state.message && !messageShown ? (
         <Text style={[styles.message, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
           {state.message}
+        </Text>
+      ) : null}
+      {retrying ? (
+        <Text style={[styles.message, chromeFont(theme, 'regular'), { color: theme.inkMuted }]}>
+          {RECOGNITION_COPY.retrying}
         </Text>
       ) : null}
       <View style={styles.row}>

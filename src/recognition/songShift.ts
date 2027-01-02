@@ -41,7 +41,7 @@ export interface SongShiftWatch {
 type Vec = [number, number, number];
 
 /** An ear level in dBFS, held inside the ear's range (0 and broken values sit on the floor). */
-function levelDb(level: number): number {
+export function levelDb(level: number): number {
   const db = earLevelDb(level);
   if (Number.isNaN(db)) return EAR_FLOOR_DB;
   return Math.min(EAR_CEILING_DB, Math.max(EAR_FLOOR_DB, db));

@@ -59,7 +59,8 @@ test('never fires when disabled, and reset forgets the arming', () => {
   expect(u.push(at(60))).toBe(true);
 });
 
-test('after a failed attempt (no result) it waits for the next silence-to-sound edge, not a timer', () => {
+// Asking again while the sound goes on is the follower's search (songFollow.ts).
+test('after a failed attempt (no result) this trigger itself waits for the next silence-to-sound edge', () => {
   const t = createAutoRecognitionTrigger();
   t.push(at(0));
   for (let ms = 20; ms < 25_000; ms += 20) {

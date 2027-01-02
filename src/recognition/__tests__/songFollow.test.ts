@@ -1,3 +1,4 @@
+import { earLevelFromDb } from '../../audio/earLevel';
 import { SILENCE_REARM_MS } from '../autoRecognition';
 import {
   FOLLOW_BASE_INTERVAL_MS,
@@ -6,6 +7,9 @@ import {
   FOLLOW_PATROL_MS,
   FOLLOW_PENDING_MS,
   FOLLOW_SETTLE_MS,
+  SEARCH_BASE_MS,
+  SEARCH_COOLDOWN_MS,
+  SEARCH_MAX_MS,
   createSongFollower,
   type FollowCue,
   type SongFollowInput,
@@ -17,6 +21,7 @@ const STEP_MS = 20;
 const at = (nowMs: number, over: Partial<SongFollowInput> = {}): SongFollowInput => ({
   nowMs,
   silence: false,
+  energy: 0.6,
   pastOutro: false,
   afterLyrics: false,
   shiftCount: 0,
@@ -80,8 +85,6 @@ describe('the sure reasons (as before)', () => {
     const follower = createSongFollower();
     expect(follower.push(at(0, { silence: true, trackId: null }))).toBeNull();
     expect(follower.push(at(20, { trackId: null }))).toBe('sound_returned');
-    // Music going on without a result is not asked about again on a timer.
-    expect(run(follower, 40, 600_000, { trackId: null })).toEqual([]);
   });
 
   test('sound returning after 4 s of silence fires, also with a song on stage', () => {
@@ -176,11 +179,13 @@ describe('the limits on guesses', () => {
     const times = fired.map(([ms]) => ms);
     expect(times[0]).toBe(40 + FOLLOW_SETTLE_MS);
     const intervals = times.slice(1).map((ms, i) => ms - times[i]!);
-    expect(intervals).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 480_000]);
+    expect(intervals.slice(0, 3)).toEqual([30_000, 60_000, 120_000]);
+    expect(intervals.length).toBeGreaterThan(5);
+    expect(new Set(intervals.slice(3))).toEqual(new Set([180_000]));
     expect(FOLLOW_BASE_INTERVAL_MS).toBe(30_000);
-    expect(FOLLOW_MAX_INTERVAL_MS).toBe(480_000);
-    // The rate limit as the spec states it: at most 5 guesses in the first 10 minutes.
-    expect(times.filter((ms) => ms < 600_000)).toHaveLength(5);
+    expect(FOLLOW_MAX_INTERVAL_MS).toBe(180_000);
+    // The rate limit as the spec states it: at most 6 guesses in the first 10 minutes.
+    expect(times.filter((ms) => ms < 600_000)).toHaveLength(6);
   });
 
   test('a quiet song full of rests is asked about no more often than the interval allows', () => {
@@ -192,11 +197,11 @@ describe('the limits on guesses', () => {
       if (cue !== null) fired.push([ms, cue]);
     }
     const gaps = signs(fired);
-    expect(gaps.length).toBeLessThanOrEqual(5);
+    expect(gaps.length).toBeLessThanOrEqual(6);
     expect(gaps.every(([, cue]) => cue === 'gap')).toBe(true);
     // With the patrol beside them, still never more than one cue per patrol
-    // interval plus those 5.
-    expect(fired.length).toBeLessThanOrEqual(5 + Math.ceil(600_000 / FOLLOW_PATROL_MS));
+    // interval plus those 6.
+    expect(fired.length).toBeLessThanOrEqual(6 +Math.ceil(600_000 / FOLLOW_PATROL_MS));
   });
 
   test('a guess that has to wait is acted on when the interval opens', () => {
@@ -357,13 +362,9 @@ describe('the patrol: a song change that gives no sign (continuous playback)', (
 
     const times = fired.map(([ms]) => ms);
     const waits = times.slice(1).map((ms, i) => ms - (times[i]! + TIMEOUT_MS));
-    expect(waits).toEqual([
-      FOLLOW_PATROL_MS * 2,
-      FOLLOW_PATROL_MS * 4,
-      FOLLOW_PATROL_MS * 8,
-      FOLLOW_MAX_INTERVAL_MS,
-      FOLLOW_MAX_INTERVAL_MS,
-    ]);
+    expect(waits[0]).toBe(FOLLOW_PATROL_MS * 2);
+    expect(waits.length).toBeGreaterThan(5);
+    expect(new Set(waits.slice(1))).toEqual(new Set([FOLLOW_MAX_INTERVAL_MS]));
   });
 
   test('an answer brings the wait back to the base interval', () => {
@@ -388,17 +389,13 @@ describe('the patrol: a song change that gives no sign (continuous playback)', (
     expect(follower.push(at(34_000 + FOLLOW_PATROL_MS, { answers: 1 }))).toBe('patrol');
   });
 
-  test('it does not ask during silence, when disabled, or without a song', () => {
+  test('it does not ask during silence or when disabled', () => {
     const quiet = following();
     expect(run(quiet, 40, 45_000)).toEqual([]);
     expect(run(quiet, 45_000, 48_000, { silence: true })).toEqual([]);
 
     const disabled = following();
     expect(run(disabled, 40, 300_000, { enabled: false })).toEqual([]);
-
-    const nothing = createSongFollower();
-    expect(nothing.push(at(0, { trackId: null }))).toBe('sound_returned');
-    expect(run(nothing, 20, 300_000, { trackId: null })).toEqual([]);
   });
 
   test('a sign of a change is still acted on between patrols', () => {
@@ -408,6 +405,142 @@ describe('the patrol: a song change that gives no sign (continuous playback)', (
     // 11 s after that answer the shift watch reports: no waiting for the patrol.
     expect(run(follower, 60_000, 60_020, { answers: 1 })).toEqual([]);
     expect(follower.push(at(60_020, { answers: 1, shiftCount: 1 }))).toBe('shift');
+  });
+});
+
+describe('the search: no song found yet (2027-01-02)', () => {
+  const TIMEOUT_MS = 20_000;
+
+  /**
+   * Plays from `fromMs` to `toMs` with no song: every cue starts a match that
+   * takes `matchMs` and finds nothing. `room` is the sound at each moment.
+   */
+  const listen = (
+    follower: SongFollower,
+    fromMs: number,
+    toMs: number,
+    room: (ms: number) => Partial<SongFollowInput> = () => ({}),
+    matchMs = TIMEOUT_MS,
+  ): Fired[] => {
+    const fired: Fired[] = [];
+    let endsAtMs = -Infinity;
+    for (let ms = fromMs; ms < toMs; ms += STEP_MS) {
+      const cue = follower.push(at(ms, { trackId: null, recognizing: ms < endsAtMs, ...room(ms) }));
+      if (cue !== null) {
+        fired.push([ms, cue]);
+        endsAtMs = ms + matchMs;
+      }
+    }
+    return fired;
+  };
+  const waitsOf = (fired: Fired[], matchMs = TIMEOUT_MS) =>
+    fired.slice(1).map(([ms], i) => ms - (fired[i]![0] + matchMs));
+
+  test('with sound going on it never stops asking: the wait after a match doubles up to the ceiling', () => {
+    const HOUR_MS = 3_600_000;
+    const fired = listen(createSongFollower(), 0, HOUR_MS);
+
+    expect(fired[0]).toEqual([0, 'sound_returned']);
+    expect(fired.slice(1).every(([, cue]) => cue === 'search')).toBe(true);
+    const waits = waitsOf(fired);
+    expect(waits.slice(0, 4)).toEqual([10_000, 20_000, 40_000, 80_000]);
+    expect(new Set(waits.slice(4))).toEqual(new Set([SEARCH_MAX_MS]));
+    expect(SEARCH_BASE_MS).toBe(10_000);
+    expect(SEARCH_MAX_MS).toBe(120_000);
+    // Still asking at the end of the hour.
+    expect(HOUR_MS - fired[fired.length - 1]![0]).toBeLessThanOrEqual(SEARCH_MAX_MS + TIMEOUT_MS);
+  });
+
+  test('matches that fail at once (no network) back off the same way', () => {
+    const waits = waitsOf(listen(createSongFollower(), 0, 600_000, undefined, 0), 0);
+    expect(waits.slice(0, 5)).toEqual([10_000, 20_000, 40_000, 80_000, 120_000]);
+  });
+
+  // After the asks at 0, 30, 70, 130 and 230 s the match ends at 250 s and the
+  // wait is at its ceiling: the next ask on the timer would be at 370 s.
+  const LONG_WAIT_FROM_MS = 250_000;
+  const TIMER_MS = LONG_WAIT_FROM_MS + SEARCH_MAX_MS;
+
+  test('sound after a pause does not wait for the timer', () => {
+    const fired = listen(createSongFollower(), 0, TIMER_MS, (ms) => ({
+      silence: ms >= 290_000 && ms < 291_000,
+    }));
+    expect(fired[fired.length - 1]).toEqual([291_000, 'sound_returned']);
+  });
+
+  test('the level stepping up over the noise of the room does not wait for it either', () => {
+    const fired = listen(createSongFollower(), 0, 300_000, (ms) => ({
+      energy: earLevelFromDb(ms < 290_000 ? -66 : -50),
+    }));
+    const [ms, cue] = fired[fired.length - 1]!;
+    expect(cue).toBe('sound_rose');
+    // Once the rise has held for its second.
+    expect(Math.abs(ms - 291_000)).toBeLessThanOrEqual(100);
+  });
+
+  test('new sound right after a match waits for the cooldown', () => {
+    const fired = listen(createSongFollower(), 0, TIMER_MS, (ms) => ({
+      silence: ms >= LONG_WAIT_FROM_MS + 1_000 && ms < LONG_WAIT_FROM_MS + 2_000,
+    }));
+    expect(fired[fired.length - 1]).toEqual([LONG_WAIT_FROM_MS + SEARCH_MAX_MS / 4, 'sound_returned']);
+  });
+
+  test('a restless room cannot keep it listening back to back', () => {
+    // A 1 s pause every 5 s, for an hour.
+    const fired = listen(createSongFollower(), 0, 3_600_000, (ms) => ({ silence: ms % 5_000 < 1_000 }));
+    expect(Math.min(...waitsOf(fired))).toBeGreaterThanOrEqual(SEARCH_COOLDOWN_MS);
+    expect(fired.length).toBeLessThanOrEqual(80);
+  });
+
+  test('sound that began late in a match is asked about again; sound that began early is not', () => {
+    const lastCue = (pauseAtMs: number) => {
+      // The match asked for at 230 s runs to 250 s.
+      const fired = listen(createSongFollower(), 0, TIMER_MS, (ms) => ({
+        silence: ms >= pauseAtMs && ms < pauseAtMs + 1_000,
+      }));
+      return fired[fired.length - 1]!;
+    };
+    expect(lastCue(245_000)).toEqual([LONG_WAIT_FROM_MS + SEARCH_MAX_MS / 4, 'sound_returned']);
+    expect(lastCue(232_000)[0]).toBe(230_000);
+  });
+
+  test('a real pause starts the waits over', () => {
+    const fired = listen(createSongFollower(), 0, 400_000, (ms) => ({
+      silence: ms >= 290_000 && ms < 290_000 + SILENCE_REARM_MS,
+    }));
+    const from = fired.findIndex(([ms]) => ms >= 290_000);
+    expect(fired[from]).toEqual([294_000, 'sound_returned']);
+    expect(waitsOf(fired.slice(from)).slice(0, 2)).toEqual([10_000, 20_000]);
+  });
+
+  test('an answer brings the waits back to the start', () => {
+    const follower = createSongFollower();
+    listen(follower, 0, LONG_WAIT_FROM_MS);
+    run(follower, LONG_WAIT_FROM_MS, 260_000, { answers: 1 }); // t1 is found
+    const fired = listen(follower, 260_000, 400_000, () => ({ answers: 1 }));
+    expect(fired[0]).toEqual([260_000 + SEARCH_BASE_MS, 'search']);
+    expect(waitsOf(fired).slice(0, 2)).toEqual([10_000, 20_000]);
+  });
+
+  test('silence, a switched-off setting or a stopped mic asks nothing, and switching it on asks at once', () => {
+    const quiet = createSongFollower();
+    expect(run(quiet, 0, 600_000, { trackId: null, silence: true })).toEqual([]);
+
+    const off = createSongFollower();
+    expect(run(off, 0, 600_000, { trackId: null, enabled: false })).toEqual([]);
+    expect(off.push(at(600_000, { trackId: null }))).toBe('search');
+
+    const stopped = createSongFollower();
+    listen(stopped, 0, LONG_WAIT_FROM_MS);
+    expect(run(stopped, LONG_WAIT_FROM_MS, 900_000, { trackId: null, enabled: false })).toEqual([]);
+  });
+
+  test('a match asked for by hand pushes the next one back', () => {
+    const follower = createSongFollower();
+    expect(follower.push(at(0, { trackId: null }))).toBe('sound_returned');
+    expect(run(follower, 20, 25_000, { trackId: null, recognizing: true })).toEqual([]);
+    expect(run(follower, 25_000, 25_000 + SEARCH_BASE_MS, { trackId: null })).toEqual([]);
+    expect(follower.push(at(25_000 + SEARCH_BASE_MS, { trackId: null }))).toBe('search');
   });
 });
 
